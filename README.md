@@ -32,7 +32,8 @@
 
 - **Lucia Street Escort, Stripper Pole Dancing & Street Twerk (Lucia, Mandy & Vicki):**
   - **Native Stripper Pole Dancing:** Walk up to real stripper poles (including Jack of Hearts stage poles on shift and Lucia's apartment pole) for native `CUiPrompt` controls (`[Y / E]` Dance / Next Move, `[X / G]` Strip Top / Strip Naked / Restore, `[B]` Stop) with VI CBBE & jiggle physics.
-  - **Street Twerk & Paid Client Pickups:** Press **`T`** (KB) or **`LB + D-Pad Down`** (Controller) outdoors to twerk and attract a male driver. He pulls over, exits, walks up to negotiate (**`$200`** Keep Outfit / **`$350`** Nude via the game's native choice modal), waits for you to board passenger via **`[Y / E]`**, and drives you to a secluded spot (or pull over early via **`[X / G]`** *Tell Client to Park Here*).
+  - **Street Twerk & Paid Client Pickups (Works on ANY Outdoor Street in Leonida):** Stand **on foot outdoors** as Lucia (or Character-Swapped Mandy/Vicki) with **no active companion** and nearby road traffic or a parked car (`~10–48 m`), then press **`T`** on keyboard *(release `Shift` / `Ctrl` / `Alt`)* or **`LB + D-Pad Down`** on controller *(if also running **VI OBody**, rebind OBody in Mod Settings since it defaults to `LB + D-Pad Down`)*. Note: this is separate from the **Lucia Emotes** wheel (`EMOTES` tab plays solo emotes only — use **`T`** / **`LB + D-Pad Down`** to solicit paid street clients).
+  - **Client Flow & Controls:** While twerking, use **`[Y / E]`** *Next Twerk Style*, **`[X / G]`** *Strip Top / Naked / Restore*, or **`[B]`** *Stop Twerking*. When a male driver spots you, he pulls over, gets out, and walks up — press **`[Y / E]`** to negotiate (**`$200`** Keep Outfit / **`$350`** Nude via the game's native choice modal) or **`[X / G]`** to wave him off, then **`[Y / E]`** to board the passenger seat as he drives to a secluded spot (or press **`[X / G]`** *Tell Client to Park Here* anytime).
   - **Secluded-Spot Car, Hood, Wall & Street Sessions + Real Payout:** Once parked at the secluded spot, start inside the car (**`[X / G]`** Front Seat, **`[B]`** Backseat / Truck Bed) **or** step out of the car so he follows you on foot (`CPedGroup`) for paid **Car Hood / Trunk / Truck Bed / Side**, **Wall**, or open **Street** scenes (`[Y / E]`), crediting real persisted cash (`+$200` / `+$350`) on completion.
 
 - **Playable Lucia Protagonist Support (Including Character-Swapped Mandy & Vicki):**
@@ -136,7 +137,7 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 | Action | Keyboard | Controller |
 | --- | --- | --- |
 | Jack of Hearts Strip Club Shift (Clock In / Stage Pole / Private Dance / VIP Booth) | Native `CUiPrompt` (`E` / `G` / `B`) & Choice Modal | Native `CUiPrompt` (`Y` / `X` / `B`) & Choice Modal |
-| Lucia Street Twerk (Attract Client) | `T` (on foot as Lucia/Mandy/Vicki) | `LB + D-Pad Down` |
+| Lucia Street Twerk & Solicitation (Any Outdoor Street) | `T` *(on foot outdoors as Lucia/Mandy/Vicki, no Shift/Ctrl/Alt, no active companion)* | `LB + D-Pad Down` *(rebind VI OBody if using both)* |
 | Stripper Pole / Street Client Prompts | Native `CUiPrompt` (`E` / `G` / `B`) | Native `CUiPrompt` (`Y` / `X` / `B`) |
 | Open Pester / Fappages / WhatUp! | Phone controls (`Up` → select tile) | Phone controls (`D-Pad Up` → select tile) |
 | Pester Swipe (Like / Dislike / Back) | Native on-screen hotkeys (`Enter` / `Backspace` / arrows) | Native on-screen buttons (`A` / `X` / `B`) |
@@ -157,6 +158,8 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 | End Scene Cleanly | `Backspace` (recommended on VODKA) or `F10` | `LB + B` |
 
 > **VODKA note:** VODKA binds `F7` (First Person) and `F10` (Overlay) natively — use the native in-game prompt/modal to start scenes and **`Backspace`** (or controller **`LB + B`**) to exit cleanly on VODKA.
+>
+> **Street Solicitation note:** Street Twerk & Solicitation works on **any outdoor street across Leonida** (it is not limited to a single street) — stand on foot outdoors near road traffic or a parked car (`~10–48 m`) with no active companion and press **`T`** (KB, without holding `Shift`/`Ctrl`/`Alt`) or **`LB + D-Pad Down`** (Controller). Using the `EMOTES` radial wheel plays solo animations only and does not attract street clients.
 
 ---
 
