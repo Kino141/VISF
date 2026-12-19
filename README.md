@@ -11,7 +11,14 @@
 
 ---
 
-## Current Features (v0.1.19-wip)
+## Current Features (v0.1.20-wip)
+
+- **NEW (BIG WIP) — Lucia Reversed Escort / Stripper Incall App & Apartment Client Shows (Lucia, Mandy & Vicki):**
+  - **Reversed Fappages Listing & Client Requests:** Play as Lucia (or Character-Swapped Mandy/Vicki) and open **Fappages** to manage your own live incall listing (**Row 0:** Standard `$250–$450`, VIP High-Roller `$400–$750`, or Paused) and accept any of **9 paying male clients** via reversed **WhatUp!** chat (with ambient incoming client phone alerts; switch back to legacy `Hire Male Escorts` anytime under **Pause Menu → Mod Settings → Intimacy → Lucia Fappages Mode**).
+  - **Apartment Pole Shows + Live 3D Cash Tips:** Approach your Crosstown apartment stripper pole with a paying client (`[Y / E] Dance on Pole for Client`) — he plays `makeitrain`, tosses live 3D `anm_paper` flying dollar bills, tips real Wallet cash (`+$25–$75`), and pays his full booking rate on completion (`>= 8s`).
+  - **Private Floor / Twerk & Strip Shows (Works Without a Pole in Any Safehouse):** Press **`[Y / E] Entertain <Name> (Dance / VIP)`** (or **`T`** / **`LB + D-Pad Down`**) in any apartment or house to perform a private twerk & strip show for live 3D cash tips and full payout — no stripper pole required.
+  - **Apartment Couch / Chair Lap Dances & Full VIP Upsell:** Use any safehouse couch or chair with a paying client to launch a native paired `1m_1f` **Private Lap Dance** (`[Y / E]` Next Move, `[X / G]` VIP Happy Ending `+$250` / Strip, `[B]` Finish & Collect Cash) or jump straight into a **Full VIP VISF Session** for real persisted Wallet cash (zero deduction on **Send Home**).
+- **DualSense Support, Thrust-Impact Haptics & 4-Level Controller Rumble:** Native DualSense input/adaptive triggers/haptics and 4-level Controller Rumble (`Off / Low / Medium / High`) across Xbox & PlayStation controllers.
 
 - **Native Jack of Hearts Strip Club Job (Lucia, Mandy & Vicki):**
   - **Clock-In & Outfit Choice:** Walk inside **Jack of Hearts** as Lucia (including Character-Swapped Mandy & Vicki) to clock in via a native 3-choice modal (**Put on Work Outfit** / **Keep Current Outfit** / **Not Now**), automatically clearing ambient stage pole dancers for your shift and restoring your original outfit cleanly on clock-out.
