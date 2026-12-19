@@ -1,5 +1,19 @@
 # VISF Changelog
 
+## v0.1.21-wip (2026-12-19)
+- **NEW — Dedicated SFM First-Person POV Pack (`sfm_pov_pack` — 7 First-Person Positions, 15 Packs / 142 Total Positions):**
+  - Added a brand-new standalone 7-stage First-Person POV animation pack (`packs/sfm_pov_pack/`: *SFM Doggy POV*, *SFM Kneeling Blowjob POV*, *SFM Mating Press POV*, *SFM Cowgirl Ride POV*, *SFM Reverse Cowgirl POV*, *SFM Prone Bone POV*, *SFM Standing Rear POV*) on top of all **14 existing 3rd-person packs** (which stay 100% untouched).
+  - **Scoped First-Person POV Camera & Automatic Torso/Chest-Hair Hiding (`"first_person_pack": true`):**
+    - Entering `sfm_pov_pack` (via pack switch or swiping across stages) saves your current 3rd-person camera mode, switches automatically into the pose-aware **SFM First-Person POV** camera (with C1-continuous clearance guards, subtle thrust-impact lunge nod, and automatic temporary hiding of `BODYUPPERS` + verified upper body/chest-hair slots while keeping `BODYLOWERS` and `MALE_GENITALS` 100% visible), and stays active while swiping through all 7 POV stages.
+    - Leaving `sfm_pov_pack` (jumping packs, swiping past Stage 7 or back past Stage 1, cycling camera manually via `F6` / `LB + RB`, or exiting the scene) immediately restores your saved 3rd-person camera (`Orbit` / `Cinematic Close-Up` / etc.) and restores Jason's upper body and chest hair atomically.
+    - All **14 existing 3rd-person packs** keep their exact default 3rd-person `Orbit` camera and never auto-switch into POV or hide upper-body meshes.
+- **NEW — Whole-Pack Skipping Hotkeys (Keyboard + Controller + Pause Menu Mod Settings):**
+  - Jump directly between whole animation packs mid-scene without swiping through every stage:
+    - **Keyboard:** **`\` (Backslash) / `Insert`** for **Next Pack** (`Insert` on TKL/60%) and **`Delete`** for **Previous Pack** (live-rebindable in `intimacy-keys.ini` and **Pause Menu → Mod Settings → Intimacy**).
+    - **Controller:** **`LB + X` / `L1 + Square`** for **Next Pack** and **`LB + A` / `L1 + Cross`** for **Previous Pack** (`RB + X` / `RB + A` when controller modifiers are swapped).
+  - Scene notifications now display the full pack name and index (`Pack X/Y: <Pack Name>`) alongside stage and pack controls.
+- **Live-verified in-game** on **VODKA** across pack switching, stage swiping, camera transitions, and upper-body/chest-hair hide & restore.
+
 ## v0.1.20-wip (2026-12-19) — HUGE WIP Update
 - **NEW (BIG WIP) — Lucia Reversed Escort / Stripper Incall App & Apartment Client Entertainment Loop (Lucia, Mandy & Vicki):**
   - **Reversed Lucia Fappages Mode (`Take Paying Clients (Earn Cash)` — Default for Lucia):** List **Lucia** directly on **Fappages** (`Row 0: Manage My Escort Listing` via native 3-choice modal: **Standard `$250–$450`**, **VIP High-Roller `$400–$750`**, or **Paused / Offline**) and accept any of **9 paying male clients** requesting **Private Pole Shows**, **Private Couch Lap Dances**, or **Full VIP Incalls** (with periodic ambient incoming client phone alerts + native `Text_Alert` chime). Legacy `Hire Male Escorts (Pay Cash)` mode stays available anytime under **Pause Menu → Mod Settings → Intimacy → Lucia Fappages Mode**.
