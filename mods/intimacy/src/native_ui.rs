@@ -485,7 +485,7 @@ pub fn take_club_upsell_choice() -> Option<KitchenChoice> {
 /// Intercepts `UI_EVENT_CHANNEL_FEED` (`channel == 0`) button events ONLY while our native kitchen
 /// choice modal is open, records the chosen option, dismisses the modal cleanly, and swallows the
 /// event so no vanilla feed handler reacts to our custom modal.
-pub extern "system" fn hook_ui_event_dispatch(bus: usize, event: usize) {
+pub extern "win64" fn hook_ui_event_dispatch(bus: usize, event: usize) {
     if is_modal_open() && is_valid_ptr(event) {
         let channel = unsafe { rd::<u32>(event + 0x08) }.unwrap_or(u32::MAX);
         if channel == UI_CHANNEL_FEED {
@@ -509,7 +509,7 @@ pub extern "system" fn hook_ui_event_dispatch(bus: usize, event: usize) {
 
     let orig_addr = ORIG_UI_EVENT_DISPATCH.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(usize, usize) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(usize, usize) = unsafe { std::mem::transmute(orig_addr) };
         orig(bus, event);
     }
 }

@@ -116,8 +116,8 @@ static INJECT_TRIES: AtomicU32 = AtomicU32::new(0);
 static INJECT_DISABLED: AtomicBool = AtomicBool::new(false);
 
 unsafe fn lookup_live_pause_view(base: usize) -> *mut c_void {
-    type ResolveHash = unsafe extern "system" fn(u32, *mut u32);
-    type LookupView = unsafe extern "system" fn(u32) -> *mut c_void;
+    type ResolveHash = unsafe extern "win64" fn(u32, *mut u32);
+    type LookupView = unsafe extern "win64" fn(u32) -> *mut c_void;
     let resolve: ResolveHash = unsafe { std::mem::transmute(base + RVA_RESOLVE_HASH) };
     let lookup: LookupView = unsafe { std::mem::transmute(base + RVA_LOOKUP_UIVIEW) };
     let mut resolved = 0u32;
@@ -133,7 +133,7 @@ unsafe fn as_container(base: usize, widget: *mut c_void) -> *mut c_void {
     if widget.is_null() {
         return std::ptr::null_mut();
     }
-    type AsContainer = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
+    type AsContainer = unsafe extern "win64" fn(*mut c_void) -> *mut c_void;
     let f: AsContainer = unsafe { std::mem::transmute(base + RVA_AS_CONTAINER) };
     unsafe { f(widget) }
 }
@@ -451,15 +451,15 @@ unsafe fn clone_settings_button(
     label_hash: u32,
     dst_idx: u32,
 ) -> *mut c_void {
-    type GetCloneDesc = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
+    type GetCloneDesc = unsafe extern "win64" fn(*mut c_void) -> *mut c_void;
     type DeepCloneFn =
-        unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void, *mut c_void) -> u8;
-    type InitWidgetFn = unsafe extern "system" fn(*mut c_void);
-    type AssignIdFn = unsafe extern "system" fn(*mut c_void, *mut c_void, u32);
-    type InsertChildFn = unsafe extern "system" fn(*mut c_void, *mut c_void, i32) -> u8;
-    type DestroyWidget = unsafe extern "system" fn(*mut c_void);
-    type RefreshText = unsafe extern "system" fn(*mut c_void) -> u8;
-    type SetFocused = unsafe extern "system" fn(*mut c_void, u8) -> u8;
+        unsafe extern "win64" fn(*mut c_void, *mut c_void, *mut *mut c_void, *mut c_void) -> u8;
+    type InitWidgetFn = unsafe extern "win64" fn(*mut c_void);
+    type AssignIdFn = unsafe extern "win64" fn(*mut c_void, *mut c_void, u32);
+    type InsertChildFn = unsafe extern "win64" fn(*mut c_void, *mut c_void, i32) -> u8;
+    type DestroyWidget = unsafe extern "win64" fn(*mut c_void);
+    type RefreshText = unsafe extern "win64" fn(*mut c_void) -> u8;
+    type SetFocused = unsafe extern "win64" fn(*mut c_void, u8) -> u8;
 
     let btn_vt = unsafe { *(settings_btn as *const *const usize) };
     if btn_vt.is_null() {
@@ -625,7 +625,7 @@ unsafe fn destroy_after_unshare(base: usize, src: *mut c_void, clone: *mut c_voi
         }
     }
     unsafe { unshare(base, src, clone, 0) };
-    type DestroyWidget = unsafe extern "system" fn(*mut c_void);
+    type DestroyWidget = unsafe extern "win64" fn(*mut c_void);
     let destroy_widget: DestroyWidget = unsafe { std::mem::transmute(base + RVA_DESTROY_WIDGET) };
     unsafe { destroy_widget(clone) };
 }
@@ -721,7 +721,7 @@ unsafe fn focused_button(base: usize) -> (u32, String) {
         return (0, format!("path {path:#x} count {count}"));
     }
     let ids: Vec<String> = (0..count).map(|i| format!("{:#x}", unsafe { *((path + i * 4) as *const u32) })).collect();
-    type PathKey = unsafe extern "system" fn(usize, usize, *mut [u32; 2]);
+    type PathKey = unsafe extern "win64" fn(usize, usize, *mut [u32; 2]);
     let path_key: PathKey = unsafe { std::mem::transmute(base + RVA_PATH_KEY) };
     let mut key = [0u32; 2];
     unsafe { path_key(path, count, &mut key) };
@@ -931,7 +931,7 @@ pub fn set_label(hash: u32, text: Option<&'static std::ffi::CStr>) {
     }
 }
 
-unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u32) -> *const c_char {
+unsafe extern "win64" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u32) -> *const c_char {
     if let Some(m) = DYN_LABELS.get()
         && let Ok(d) = m.try_lock()
         && let Some(&(_, ptr)) = d.entries.iter().find(|(h, _)| *h == hash)
@@ -949,14 +949,14 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
     if let Some(text) = crate::native_screen::text_for(hash) {
         return text;
     }
-    type Orig = unsafe extern "system" fn(*mut c_void, u32, u32) -> *const c_char;
+    type Orig = unsafe extern "win64" fn(*mut c_void, u32, u32) -> *const c_char;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_TEXT_LOOKUP.load(Ordering::Acquire)) };
     unsafe { orig(ctx, hash, flag) }
 }
 
 /// `page host enter slot` (ticks every frame while a page is up).
-unsafe extern "system" fn hook_page_enter(host: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
-    type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;
+unsafe extern "win64" fn hook_page_enter(host: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
+    type Orig = unsafe extern "win64" fn(*mut c_void, usize, usize, usize) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_PAGE_HOST_ENTER.load(Ordering::Acquire)) };
     let ret = unsafe { orig(host, a1, a2, a3) };
     let base = IMAGE_BASE.load(Ordering::Acquire);
@@ -989,7 +989,7 @@ unsafe extern "system" fn hook_page_enter(host: *mut c_void, a1: usize, a2: usiz
 }
 
 /// `page host exit slot`: the landing page leaves.
-unsafe extern "system" fn hook_page_exit(host: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
+unsafe extern "win64" fn hook_page_exit(host: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
     if !host.is_null() && unsafe { *((host as usize + 0x188) as *const u32) } == PAUSE_LANDING_PAGE_KEY {
         if HOST_LOGS.fetch_add(1, Ordering::AcqRel) < 40 {
             tracing::info!(host = format_args!("{:#x}", host as usize), "pause_menu: landing page host +0x50");
@@ -1012,7 +1012,7 @@ unsafe extern "system" fn hook_page_exit(host: *mut c_void, a1: usize, a2: usize
         INJECT_TRIES.store(0, Ordering::Release);
         clear_behaviours();
     }
-    type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;
+    type Orig = unsafe extern "win64" fn(*mut c_void, usize, usize, usize) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_PAGE_HOST_EXIT.load(Ordering::Acquire)) };
     unsafe { orig(host, a1, a2, a3) }
 }
@@ -1045,7 +1045,7 @@ fn focus_flags(base: usize, set: &[AtomicUsize; MAX_BEHS]) -> (bool, bool, usize
 /// 13:56), so which button it is comes from the buttons' own focus flags at this moment: one of
 /// our entries focused (and stock Settings not) opens our screen and returns 1, as the title
 /// does for an app that is already open (`0x4032105`). The first launches are traced in the log.
-unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
+unsafe extern "win64" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
     let base = IMAGE_BASE.load(Ordering::Acquire);
     if !node.is_null() && base != 0 {
         let app = unsafe { *((node as usize + 0x20) as *const u32) };
@@ -1088,7 +1088,7 @@ unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2
             }
         }
     }
-    type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;
+    type Orig = unsafe extern "win64" fn(*mut c_void, usize, usize, usize) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_LAUNCH_NODE_EXEC.load(Ordering::Acquire)) };
     unsafe { orig(node, a1, a2, a3) }
 }

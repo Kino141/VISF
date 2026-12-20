@@ -1,6 +1,11 @@
 # VISF Changelog
 
 ## Unreleased
+- **Native Linux Build for PengVIn (WIP, Untested In-Game):**
+  - New `pengvin/` crate builds VISF as `libvisf.so` for PengVIn's Native Mod ABI 1.4 (no Wine or Proton). It uses PengVIn's pre-boot entry, `install_detour_into` (chaining ahead of existing `E9` / `FF 25` hooks), its guarded memory writes, and its key, pad and mouse input. Settings live in `.pengvin/data/visf/`, packs in `<title.mods>/visf/packs/`, and the log in `.pengvin/logs/visf.log`. Every VISF switch and selector is also shown in **Settings → PengVIn → Mods**, kept in sync both ways.
+  - New OS layer `bbc_mods::platform` (`src/platform.rs`): memory queries and writes, key and pad state, window focus, and config/packs folder overrides, with Windows and Linux backends. `windows-sys` is now a Windows-only dependency.
+  - All calls into title code and all title-called hooks now declare `extern "win64"`. This replaced 117 `extern "system"` and 9 `extern "C"` declarations, which mean the System V convention on Linux. No change on Windows, where all three are the same.
+  - `pengvin/package.sh` builds and assembles or installs the mod folder.
 - **More Varied Scene Vocals (Native Screams, Whimpers & Grunts):**
   - New **Mod Settings → Intimacy → Vocal Intensity** choice (`intimacy.vocal_intensity`): **Soft** (moans only, previous behavior), **Normal** (default), **Wild**.
   - Scenes now track a **heat** level that builds during sex/oral and cools during foreplay. As it rises, the partner occasionally voices the game's own `scream_panic_short`, `whimper`, `pain_low`, and (at high heat) `scream_panic` lines; the male partner adds `pain_low` / `pain_medium` grunts. No screams while a partner's mouth is busy (giving oral / 69) or during kissing.

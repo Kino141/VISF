@@ -129,6 +129,16 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 3. Run **`Pester-UI-Patcher.exe`** once (for Pester's 50 AI portraits + custom Pester & Fappages phone icons) and **`Mandy-Areola-Patcher.exe`** once (for Mandy's matching chest areolas).
 4. Launch the Xbox title, open **Pause Menu → Mod Settings → Intimacy**, and toggle **Intimacy Framework** ON (or set `intimacy.enabled=1` in `mods.ini`).
 
+### Option 3: PengVIn (Native Linux — WIP, Untested In-Game)
+
+VISF also builds as a native Linux mod (`libvisf.so`) for **[PengVIn](https://git.gtahub.st/Panzanella/PengVIn)** (Native Mod ABI 1.4+, game build 1.0.2.1). No Wine or Proton is needed.
+
+1. On Linux: `sh pengvin/package.sh /path/to/your/PengVIn/mods` (builds `libvisf.so` and installs `visf/{mod.toml, libvisf.so, packs/}`).
+2. Set `[title] mods = "/path/to/your/PengVIn/mods"` in `~/.config/PengVIn/config.toml` and enable **VISF** in the PengVIn launcher.
+3. In game, turn on **Intimacy Framework** in **Pause → Mod Settings → Intimacy** or **Settings → PengVIn → Mods → VISF**.
+
+Full details, file locations and known gaps: **[pengvin/README.md](pengvin/README.md)**.
+
 ---
 
 ## In-Game Controls (Fully Customizable via `intimacy-keys.ini`, Pause Menu & BBC Mod Manager)

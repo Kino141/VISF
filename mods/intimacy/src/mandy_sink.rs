@@ -202,7 +202,7 @@ pub fn pause_skip_counts() -> (u64, u64, u64, u64) {
 /// Detour of `CConversationDirector::Update(CConversationDirector*)` (`0x140AD6640`).
 /// Freezes scripted speech timelines (`ig7_crash1..4`) in lockstep with `scrThread::UpdateAll`
 /// while the Pipework choice dialog or intimacy scene is active.
-pub extern "system" fn hook_conv_dir_update(this: usize) {
+pub extern "win64" fn hook_conv_dir_update(this: usize) {
     if is_valid_ptr(this) {
         LAST_CONV_DIR_PTR.store(this, Ordering::Release);
     }
@@ -211,7 +211,7 @@ pub extern "system" fn hook_conv_dir_update(this: usize) {
     }
     let orig_addr = ORIG_CONV_DIR_UPDATE.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
         orig(this);
     }
 }
@@ -590,13 +590,13 @@ unsafe fn shift_active_mission_deadlines(
 /// Detour of `rage::scrFiberScheduler::DrainPending() -> u8` (`0x141D608B0`).
 /// Freezes all 8 pre-/post-physics and worker script fiber pumps in lockstep with `scrThread::UpdateAll`
 /// so Pipework's mission fibers cannot advance or teleport Mandy while the choice modal or scene is active.
-pub extern "system" fn hook_scr_fiber_drain() -> u8 {
+pub extern "win64" fn hook_scr_fiber_drain() -> u8 {
     if is_engine_paused() {
         return 0;
     }
     let orig_addr = ORIG_SCR_FIBER_DRAIN.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn() -> u8 = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn() -> u8 = unsafe { std::mem::transmute(orig_addr) };
         orig()
     } else {
         0
@@ -605,13 +605,13 @@ pub extern "system" fn hook_scr_fiber_drain() -> u8 {
 
 /// Detour of `CAnimSceneManager::UpdateStage(u32 stage)` (`0x143158910`).
 /// Prevents active `CAnimScene`s from pushing stale entity transforms onto Mandy or props while paused.
-pub extern "system" fn hook_anim_scene_update_stage(stage: u32) {
+pub extern "win64" fn hook_anim_scene_update_stage(stage: u32) {
     if is_engine_paused() {
         return;
     }
     let orig_addr = ORIG_ANIM_SCENE_UPDATE_STAGE.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(u32) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(u32) = unsafe { std::mem::transmute(orig_addr) };
         orig(stage);
     }
 }
@@ -623,19 +623,19 @@ pub extern "system" fn hook_anim_scene_update_stage(stage: u32) {
 /// main-thread deferred callback queue (`0x140C387B0`, `[0x14A9ECAC8 + 0x1D8]`) so worker-thread
 /// cleanup callbacks never go stale and UAF on resume, then return early before `g_AnimSceneManager`
 /// (`0x148003108`) event updates execute.
-pub extern "system" fn hook_anim_scene_events_stage(stage: u32) {
+pub extern "win64" fn hook_anim_scene_events_stage(stage: u32) {
     if is_engine_paused() {
         SKIP_EVENTS_STAGE.fetch_add(1, Ordering::Relaxed);
         let b = base();
         if b != 0 {
-            let drain: unsafe extern "system" fn() = unsafe { std::mem::transmute(b + RVA_ANIM_SCENE_DRAIN_CMDS) };
+            let drain: unsafe extern "win64" fn() = unsafe { std::mem::transmute(b + RVA_ANIM_SCENE_DRAIN_CMDS) };
             unsafe { drain() };
         }
         return;
     }
     let orig_addr = ORIG_ANIM_SCENE_EVENTS_STAGE.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(u32) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(u32) = unsafe { std::mem::transmute(orig_addr) };
         orig(stage);
     }
 }
@@ -643,14 +643,14 @@ pub extern "system" fn hook_anim_scene_events_stage(stage: u32) {
 /// Detour of `CAnimSceneEntity::UpdateAllStages(u32 stage)` (`0x14552D250`).
 /// Called directly from `0x143156970` across stages 0, 1, 2, 4, 8 to tick the active
 /// `CAnimSceneEntity` linked list (`0x148002EF8`). Returning early matches the engine's own pause check.
-pub extern "system" fn hook_anim_scene_entity_stage(stage: u32) {
+pub extern "win64" fn hook_anim_scene_entity_stage(stage: u32) {
     if is_engine_paused() {
         SKIP_ENTITY_STAGE.fetch_add(1, Ordering::Relaxed);
         return;
     }
     let orig_addr = ORIG_ANIM_SCENE_ENTITY_STAGE.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(u32) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(u32) = unsafe { std::mem::transmute(orig_addr) };
         orig(stage);
     }
 }
@@ -775,13 +775,13 @@ pub extern "win64" fn hook_anim_dir_update_motion(anim_dir: usize, dt: f32, arg2
 /// Freezes Mandy's cigar-box `CAnimScene` and Bert's car-crash `CAnimScene` at their exact frame
 /// in lockstep with `scrThread::UpdateAll` without wiping `g_AnimSceneManager->m_Scenes`, so
 /// Pipework resumes seamlessly when the scene ends.
-pub extern "system" fn hook_anim_scene_mgr_update() {
+pub extern "win64" fn hook_anim_scene_mgr_update() {
     if is_engine_paused() {
         return;
     }
     let orig_addr = ORIG_ANIM_SCENE_MGR_UPDATE.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn() = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn() = unsafe { std::mem::transmute(orig_addr) };
         orig();
     }
 }
@@ -824,7 +824,7 @@ pub extern "win64" fn hook_control_update() {
 /// script thread! When `MISSION_PAUSED` clears, we drain pending unlocks/prop restores FIRST and
 /// only THEN clear `WAS_PAUSED` so `CAnimScene::Update`, `CConversationDirector::Update`, and
 /// `scrThread::UpdateAll` resume together in exact lockstep after Mandy & the cigar box are back.
-pub extern "system" fn hook_scr_update_all(ins_count: u32) {
+pub extern "win64" fn hook_scr_update_all(ins_count: u32) {
     let want_pause = MISSION_PAUSED.load(Ordering::Acquire);
     let was_paused = WAS_PAUSED.load(Ordering::Acquire);
 
@@ -929,7 +929,7 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
 
     let orig_addr = ORIG_SCR_UPDATE_ALL.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(u32) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(u32) = unsafe { std::mem::transmute(orig_addr) };
         orig(ins_count);
     }
 
@@ -1075,7 +1075,7 @@ pub(crate) fn is_mandy_reject_context(s: &str) -> bool {
 }
 
 /// Detour of `aud_speech_line_play_q(line, params) -> u8` (`0x141AA9BB0`).
-pub extern "system" fn hook_speech_line_play(line: usize, params: usize) -> u8 {
+pub extern "win64" fn hook_speech_line_play(line: usize, params: usize) -> u8 {
     if TRIGGER_ENABLED.load(Ordering::Relaxed) && is_valid_ptr(line) {
         let desc = unsafe { rd::<usize>(line + 48) }.unwrap_or(0);
         if is_valid_ptr(desc) {
@@ -1171,7 +1171,7 @@ pub extern "system" fn hook_speech_line_play(line: usize, params: usize) -> u8 {
 
     let orig_addr = ORIG_SPEECH_PLAY.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(orig_addr) };
         orig(line, params)
     } else {
         0

@@ -1,8 +1,7 @@
-//! Zero-dependency XInput controller polling via `xinput1_4.dll` (fallback `xinput1_3.dll` / `xinput9_1_0.dll`).
+//! Controller polling with XInput's layout and button masks.
 //!
-//! Uses `LoadLibraryA` + `GetProcAddress` directly from `kernel32` so no Cargo.lock or import changes are needed.
-
-use std::sync::OnceLock;
+//! Snapshots come from `bbc_mods::platform::pad`: XInput (`xinput1_4.dll`, fallback `xinput1_3.dll` /
+//! `xinput9_1_0.dll`) on Windows, the host's pad API (PengVIn) on Linux.
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -14,13 +13,6 @@ pub struct XInputGamepad {
     pub thumb_ly: i16,
     pub thumb_rx: i16,
     pub thumb_ry: i16,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct XInputState {
-    packet_number: u32,
-    gamepad: XInputGamepad,
 }
 
 pub const BTN_DPAD_UP: u32 = 0x0001;
@@ -40,33 +32,6 @@ pub const BTN_Y: u32 = 0x8000;
 /// Virtual digital bits for analog triggers (above XInput's 16-bit `wButtons` range).
 pub const BTN_LT: u32 = 0x0001_0000;
 pub const BTN_RT: u32 = 0x0002_0000;
-
-type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn LoadLibraryA(name: *const u8) -> *mut std::ffi::c_void;
-    fn GetProcAddress(module: *mut std::ffi::c_void, proc: *const u8) -> *const std::ffi::c_void;
-}
-
-static XINPUT_FN: OnceLock<Option<XInputGetStateFn>> = OnceLock::new();
-
-fn get_fn() -> Option<XInputGetStateFn> {
-    *XINPUT_FN.get_or_init(|| {
-        for dll in [b"xinput1_4.dll\0".as_slice(), b"xinput1_3.dll\0", b"xinput9_1_0.dll\0"] {
-            unsafe {
-                let h = LoadLibraryA(dll.as_ptr());
-                if !h.is_null() {
-                    let p = GetProcAddress(h, b"XInputGetState\0".as_ptr());
-                    if !p.is_null() {
-                        return Some(std::mem::transmute::<*const std::ffi::c_void, XInputGetStateFn>(p));
-                    }
-                }
-            }
-        }
-        None
-    })
-}
 
 pub struct PadState {
     prev_mask: u32,
@@ -108,18 +73,19 @@ impl PadState {
     /// Polls controllers `0..4`, latches the first connected pad, and updates button edge state.
     pub fn poll(&mut self) {
         self.prev_mask = self.cur_mask;
-        let Some(f) = get_fn() else {
-            self.connected = false;
-            self.cur = XInputGamepad::default();
-            self.cur_mask = 0;
-            return;
-        };
         for idx in 0..4u32 {
-            let mut st = XInputState::default();
-            let err = unsafe { f(idx, &mut st) };
-            if err == 0 {
-                self.cur = st.gamepad;
-                self.cur_mask = Self::compute_mask(&st.gamepad);
+            if let Some(p) = bbc_mods::platform::pad(idx) {
+                let gp = XInputGamepad {
+                    buttons: p.buttons,
+                    left_trigger: p.left_trigger,
+                    right_trigger: p.right_trigger,
+                    thumb_lx: p.thumb_lx,
+                    thumb_ly: p.thumb_ly,
+                    thumb_rx: p.thumb_rx,
+                    thumb_ry: p.thumb_ry,
+                };
+                self.cur = gp;
+                self.cur_mask = Self::compute_mask(&gp);
                 self.connected = true;
                 return;
             }

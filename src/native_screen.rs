@@ -692,14 +692,14 @@ fn build_vtables(base: usize) -> Vtables {
 // Custom Slider Virtual Methods
 // ============================================================================
 
-unsafe extern "system" fn slider_dtor(this: *mut NativeSliderItem, flags: u32) -> *mut c_void {
+unsafe extern "win64" fn slider_dtor(this: *mut NativeSliderItem, flags: u32) -> *mut c_void {
     if !this.is_null() && (flags & 1) != 0 {
         unsafe { drop(Box::from_raw(this)) };
     }
     this.cast()
 }
 
-unsafe extern "system" fn slider_dtor_adj8(sub: *mut c_void, flags: u32) -> *mut c_void {
+unsafe extern "win64" fn slider_dtor_adj8(sub: *mut c_void, flags: u32) -> *mut c_void {
     if sub.is_null() {
         return std::ptr::null_mut();
     }
@@ -707,7 +707,7 @@ unsafe extern "system" fn slider_dtor_adj8(sub: *mut c_void, flags: u32) -> *mut
     unsafe { slider_dtor(this, flags) }
 }
 
-unsafe extern "system" fn slider_dtor_adj16(sub: *mut c_void, flags: u32) -> *mut c_void {
+unsafe extern "win64" fn slider_dtor_adj16(sub: *mut c_void, flags: u32) -> *mut c_void {
     if sub.is_null() {
         return std::ptr::null_mut();
     }
@@ -715,7 +715,7 @@ unsafe extern "system" fn slider_dtor_adj16(sub: *mut c_void, flags: u32) -> *mu
     unsafe { slider_dtor(this, flags) }
 }
 
-unsafe extern "system" fn slider_dtor_adj96(sub: *mut c_void, flags: u32) -> *mut c_void {
+unsafe extern "win64" fn slider_dtor_adj96(sub: *mut c_void, flags: u32) -> *mut c_void {
     if sub.is_null() {
         return std::ptr::null_mut();
     }
@@ -723,7 +723,7 @@ unsafe extern "system" fn slider_dtor_adj96(sub: *mut c_void, flags: u32) -> *mu
     unsafe { slider_dtor(this, flags) }
 }
 
-unsafe extern "system" fn slider_init(this: *mut NativeSliderItem) {
+unsafe extern "win64" fn slider_init(this: *mut NativeSliderItem) {
     if this.is_null() {
         return;
     }
@@ -755,7 +755,7 @@ unsafe fn sync_text_hashes(
         let new_label = (*label_hash) ^ HASH_GEN_BIT;
         let new_desc = (*desc_hash) ^ HASH_GEN_BIT;
         if !binding_path.is_null() {
-            type PushU32 = unsafe extern "system" fn(*mut u32, u32, *mut c_void, u32);
+            type PushU32 = unsafe extern "win64" fn(*mut u32, u32, *mut c_void, u32);
             let push_u32: PushU32 = std::mem::transmute(base + RVA_PUSH_I32);
             push_u32(label_hash, new_label, binding_path, HASH_LABEL);
             push_u32(desc_hash, new_desc, binding_path, HASH_DESC);
@@ -775,7 +775,7 @@ unsafe fn sync_text_hashes(
 /// equals `desired` so `0x140388560` still notifies `g_binding_mgr` (needed because the widget's
 /// reflection setter writes `(*this).value` before `OnApply` without notifying the UI binding).
 unsafe fn push_i32_notifying(
-    push_i32: unsafe extern "system" fn(*mut i32, i32, *mut c_void, u32),
+    push_i32: unsafe extern "win64" fn(*mut i32, i32, *mut c_void, u32),
     field: *mut i32,
     desired: i32,
     binding_path: *mut c_void,
@@ -793,7 +793,7 @@ unsafe fn push_i32_notifying(
     }
 }
 
-unsafe extern "system" fn slider_vis(this: *mut NativeSliderItem) -> u8 {
+unsafe extern "win64" fn slider_vis(this: *mut NativeSliderItem) -> u8 {
     if this.is_null() {
         return 0;
     }
@@ -805,7 +805,7 @@ unsafe extern "system" fn slider_vis(this: *mut NativeSliderItem) -> u8 {
     1
 }
 
-unsafe extern "system" fn slider_sync(this: *mut NativeSliderItem, binding_path: *mut c_void) {
+unsafe extern "win64" fn slider_sync(this: *mut NativeSliderItem, binding_path: *mut c_void) {
     if this.is_null() {
         return;
     }
@@ -814,8 +814,8 @@ unsafe extern "system" fn slider_sync(this: *mut NativeSliderItem, binding_path:
         return;
     }
 
-    type PushBool = unsafe extern "system" fn(*mut u8, u8, *mut c_void, u32);
-    type PushI32 = unsafe extern "system" fn(*mut i32, i32, *mut c_void, u32);
+    type PushBool = unsafe extern "win64" fn(*mut u8, u8, *mut c_void, u32);
+    type PushI32 = unsafe extern "win64" fn(*mut i32, i32, *mut c_void, u32);
     let push_bool: PushBool = unsafe { std::mem::transmute(base + RVA_PUSH_BOOL) };
     let push_i32: PushI32 = unsafe { std::mem::transmute(base + RVA_PUSH_I32) };
 
@@ -877,7 +877,7 @@ unsafe extern "system" fn slider_sync(this: *mut NativeSliderItem, binding_path:
     }
 }
 
-unsafe extern "system" fn slider_on_apply(iface_ptr: *mut c_void) {
+unsafe extern "win64" fn slider_on_apply(iface_ptr: *mut c_void) {
     if iface_ptr.is_null() {
         return;
     }
@@ -899,14 +899,14 @@ unsafe extern "system" fn slider_on_apply(iface_ptr: *mut c_void) {
 // Custom Toggle / Keybind / Action Virtual Methods
 // ============================================================================
 
-unsafe extern "system" fn toggle_dtor(this: *mut NativeToggleItem, flags: u32) -> *mut c_void {
+unsafe extern "win64" fn toggle_dtor(this: *mut NativeToggleItem, flags: u32) -> *mut c_void {
     if !this.is_null() && (flags & 1) != 0 {
         unsafe { drop(Box::from_raw(this)) };
     }
     this.cast()
 }
 
-unsafe extern "system" fn toggle_dtor_adj8(sub: *mut c_void, flags: u32) -> *mut c_void {
+unsafe extern "win64" fn toggle_dtor_adj8(sub: *mut c_void, flags: u32) -> *mut c_void {
     if sub.is_null() {
         return std::ptr::null_mut();
     }
@@ -914,7 +914,7 @@ unsafe extern "system" fn toggle_dtor_adj8(sub: *mut c_void, flags: u32) -> *mut
     unsafe { toggle_dtor(this, flags) }
 }
 
-unsafe extern "system" fn toggle_dtor_adj16(sub: *mut c_void, flags: u32) -> *mut c_void {
+unsafe extern "win64" fn toggle_dtor_adj16(sub: *mut c_void, flags: u32) -> *mut c_void {
     if sub.is_null() {
         return std::ptr::null_mut();
     }
@@ -922,7 +922,7 @@ unsafe extern "system" fn toggle_dtor_adj16(sub: *mut c_void, flags: u32) -> *mu
     unsafe { toggle_dtor(this, flags) }
 }
 
-unsafe extern "system" fn toggle_dtor_adj72(sub: *mut c_void, flags: u32) -> *mut c_void {
+unsafe extern "win64" fn toggle_dtor_adj72(sub: *mut c_void, flags: u32) -> *mut c_void {
     if sub.is_null() {
         return std::ptr::null_mut();
     }
@@ -930,7 +930,7 @@ unsafe extern "system" fn toggle_dtor_adj72(sub: *mut c_void, flags: u32) -> *mu
     unsafe { toggle_dtor(this, flags) }
 }
 
-unsafe extern "system" fn toggle_vis(this: *mut NativeToggleItem) -> u8 {
+unsafe extern "win64" fn toggle_vis(this: *mut NativeToggleItem) -> u8 {
     if this.is_null() {
         return 0;
     }
@@ -952,7 +952,7 @@ unsafe fn set_toggle_bool_notifying(this: *mut NativeToggleItem, desired: u8) {
             (*this).bool_value = desired;
             return;
         }
-        type SetBoolField = unsafe extern "system" fn(*mut u8, u8, u32);
+        type SetBoolField = unsafe extern "win64" fn(*mut u8, u8, u32);
         let set_bool: SetBoolField = std::mem::transmute(base + RVA_SET_BOOL_FIELD);
         // Guard against re-entrant `OnChange` dispatch when syncing programmatically.
         let prev = SUPPRESS_TOGGLE_CALLBACK.swap(true, Ordering::AcqRel);
@@ -961,7 +961,7 @@ unsafe fn set_toggle_bool_notifying(this: *mut NativeToggleItem, desired: u8) {
     }
 }
 
-unsafe extern "system" fn toggle_sync(this: *mut NativeToggleItem, binding_path: *mut c_void) {
+unsafe extern "win64" fn toggle_sync(this: *mut NativeToggleItem, binding_path: *mut c_void) {
     if this.is_null() {
         return;
     }
@@ -970,8 +970,8 @@ unsafe extern "system" fn toggle_sync(this: *mut NativeToggleItem, binding_path:
         return;
     }
 
-    type ToggleSyncBase = unsafe extern "system" fn(*mut NativeToggleItem, *mut c_void);
-    type PushBool = unsafe extern "system" fn(*mut u8, u8, *mut c_void, u32);
+    type ToggleSyncBase = unsafe extern "win64" fn(*mut NativeToggleItem, *mut c_void);
+    type PushBool = unsafe extern "win64" fn(*mut u8, u8, *mut c_void, u32);
     let sync_base: ToggleSyncBase = unsafe { std::mem::transmute(base + RVA_TOGGLE_SYNC_BASE) };
     let push_bool: PushBool = unsafe { std::mem::transmute(base + RVA_PUSH_BOOL) };
 
@@ -997,7 +997,7 @@ unsafe extern "system" fn toggle_sync(this: *mut NativeToggleItem, binding_path:
     }
 }
 
-unsafe extern "system" fn toggle_on_change(
+unsafe extern "win64" fn toggle_on_change(
     iface_ptr: *mut c_void,
     _rdx: usize,
     _r8: usize,
@@ -1116,9 +1116,9 @@ unsafe fn push_item_to_section(base: usize, section: *mut Section, item: *mut c_
     if section.is_null() || item.is_null() {
         return;
     }
-    type VecGrow = unsafe extern "system" fn(*mut Section, u32);
-    type InitFn = unsafe extern "system" fn(*mut c_void);
-    type VisFn = unsafe extern "system" fn(*mut c_void) -> u8;
+    type VecGrow = unsafe extern "win64" fn(*mut Section, u32);
+    type InitFn = unsafe extern "win64" fn(*mut c_void);
+    type VisFn = unsafe extern "win64" fn(*mut c_void) -> u8;
 
     // Use raw pointer reads/writes across `grow(section, new_cap)` so LLVM never assumes
     // `noalias` over `section` while C++ reallocates `section->items` and updates `section->cap`.
@@ -1136,7 +1136,7 @@ unsafe fn push_item_to_section(base: usize, section: *mut Section, item: *mut c_
         if items.is_null() || cur_count >= cur_cap {
             // Grow failed; destroy the Rust-allocated item immediately so it does not leak.
             let vt0 = *(item as *const *const usize);
-            let dtor: unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void =
+            let dtor: unsafe extern "win64" fn(*mut c_void, u32) -> *mut c_void =
                 std::mem::transmute(*vt0);
             dtor(item, 1);
             return;
@@ -1162,8 +1162,8 @@ unsafe fn push_item_to_section(base: usize, section: *mut Section, item: *mut c_
 // ---------------------------------------------------------------- the Settings screen's hooks
 
 /// `the tab-filling function`: the title's own tabs unless the launch asked for ours.
-pub(crate) unsafe extern "system" fn hook_fill_tabs(this: *mut c_void) {
-    type Orig = unsafe extern "system" fn(*mut c_void);
+pub(crate) unsafe extern "win64" fn hook_fill_tabs(this: *mut c_void) {
+    type Orig = unsafe extern "win64" fn(*mut c_void);
     let orig: Orig = unsafe { std::mem::transmute(ORIG_FILL_TABS.load(Ordering::Acquire)) };
     let base = IMAGE_BASE.load(Ordering::Acquire);
     let pending = take_pending();
@@ -1197,10 +1197,10 @@ pub(crate) unsafe extern "system" fn hook_fill_tabs(this: *mut c_void) {
     ACTIVE_MENU.store(this as usize, Ordering::Release);
 
     // The stock category container reset + binding (`0x023A_5599..0x023A_55D0`), then our tabs.
-    type ClearCategories = unsafe extern "system" fn(*mut c_void);
-    type GetBindingCtx = unsafe extern "system" fn() -> *mut c_void;
-    type BindCategories = unsafe extern "system" fn(*mut c_void, i32, *mut c_void, *mut c_void, *const u32);
-    type AddCategory = unsafe extern "system" fn(*mut c_void, *const u32, u32, u32, u32);
+    type ClearCategories = unsafe extern "win64" fn(*mut c_void);
+    type GetBindingCtx = unsafe extern "win64" fn() -> *mut c_void;
+    type BindCategories = unsafe extern "win64" fn(*mut c_void, i32, *mut c_void, *mut c_void, *const u32);
+    type AddCategory = unsafe extern "win64" fn(*mut c_void, *const u32, u32, u32, u32);
     let clear_categories: ClearCategories = unsafe { std::mem::transmute(base + RVA_CLEAR_CATEGORIES) };
     let get_binding_ctx: GetBindingCtx = unsafe { std::mem::transmute(base + RVA_GET_BINDING_CTX) };
     let bind_categories: BindCategories = unsafe { std::mem::transmute(base + RVA_BIND_CATEGORIES) };
@@ -1218,8 +1218,8 @@ pub(crate) unsafe extern "system" fn hook_fill_tabs(this: *mut c_void) {
 }
 
 /// `the row-filling function`: our tab's rows as the title's own items.
-pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat_id_ptr: *const u32) {
-    type Orig = unsafe extern "system" fn(*mut c_void, *const u32);
+pub(crate) unsafe extern "win64" fn hook_fill_rows(page_model: *mut c_void, cat_id_ptr: *const u32) {
+    type Orig = unsafe extern "win64" fn(*mut c_void, *const u32);
     let orig: Orig = unsafe { std::mem::transmute(ORIG_FILL_ROWS.load(Ordering::Acquire)) };
     if page_model.is_null() || cat_id_ptr.is_null() {
         unsafe { orig(page_model, cat_id_ptr) };
@@ -1236,10 +1236,10 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
     unsafe { orig(page_model, &zero_cat) };
     unsafe { ((page_model as usize + 0x22C) as *mut u32).write(cat_id) };
 
-    type FindOrCreateSection = unsafe extern "system" fn(*mut c_void, *const SectionInfo) -> *mut Section;
-    type SortAndCountSections = unsafe extern "system" fn(*mut c_void, *mut u32) -> u32;
-    type SetRowCount = unsafe extern "system" fn(*mut c_void, u32);
-    type SetVisibleItemCount = unsafe extern "system" fn(*mut c_void, u32, u32);
+    type FindOrCreateSection = unsafe extern "win64" fn(*mut c_void, *const SectionInfo) -> *mut Section;
+    type SortAndCountSections = unsafe extern "win64" fn(*mut c_void, *mut u32) -> u32;
+    type SetRowCount = unsafe extern "win64" fn(*mut c_void, u32);
+    type SetVisibleItemCount = unsafe extern "win64" fn(*mut c_void, u32, u32);
     let find_or_create: FindOrCreateSection = unsafe { std::mem::transmute(base + RVA_FIND_OR_CREATE_SECTION) };
     let sort_and_count: SortAndCountSections = unsafe { std::mem::transmute(base + RVA_SORT_AND_COUNT_SECTIONS) };
     let set_row_count: SetRowCount = unsafe { std::mem::transmute(base + RVA_SET_ROW_COUNT) };
@@ -1294,7 +1294,7 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
 }
 
 /// `the screen update`: after a change, the screen fetches its texts and values again.
-pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
+pub(crate) unsafe extern "win64" fn hook_screen_update(this: *mut c_void) {
     let mut refresh_desc = false;
     if !this.is_null() && DIRTY.swap(false, Ordering::AcqRel) {
         let page_model = this as usize + 0x1008;
@@ -1308,7 +1308,7 @@ pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
             }
         }
     }
-    type Orig = unsafe extern "system" fn(*mut c_void);
+    type Orig = unsafe extern "win64" fn(*mut c_void);
     let orig: Orig = unsafe { std::mem::transmute(ORIG_SCREEN_UPDATE.load(Ordering::Acquire)) };
     unsafe { orig(this) };
     // `page_model->vtable[4]` clears `page_model + 0x230` before `item_refresh` checks it, so
@@ -1316,7 +1316,7 @@ pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
     if refresh_desc {
         let base = IMAGE_BASE.load(Ordering::Acquire);
         if base != 0 {
-            type RefreshDesc = unsafe extern "system" fn(*mut c_void);
+            type RefreshDesc = unsafe extern "win64" fn(*mut c_void);
             let refresh: RefreshDesc = unsafe { std::mem::transmute(base + RVA_REFRESH_DESCRIPTION) };
             unsafe { refresh(this) };
         }
@@ -1324,10 +1324,10 @@ pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
 }
 
 /// `the settings app exit slot`: the Settings app closes; the next one is the title's own.
-pub(crate) unsafe extern "system" fn hook_settings_app_exit(app: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
+pub(crate) unsafe extern "win64" fn hook_settings_app_exit(app: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
     ACTIVE_SCREEN.store(SCREEN_NONE, Ordering::Release);
     ACTIVE_MENU.store(0, Ordering::Release);
-    type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;
+    type Orig = unsafe extern "win64" fn(*mut c_void, usize, usize, usize) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_SETTINGS_APP_EXIT.load(Ordering::Acquire)) };
     unsafe { orig(app, a1, a2, a3) }
 }

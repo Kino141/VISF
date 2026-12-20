@@ -303,6 +303,9 @@ fn launcher_root_from_exe(exe: &std::path::Path) -> Option<PathBuf> {
 }
 
 fn launcher_root() -> Option<PathBuf> {
+    if let Some(root) = crate::platform::config_root() {
+        return Some(root);
+    }
     let exe = std::env::current_exe().ok()?;
     launcher_root_from_exe(&exe)
 }

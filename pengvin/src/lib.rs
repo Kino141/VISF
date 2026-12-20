@@ -1,0 +1,433 @@
+//! **VISF (VI Sex Framework — WIP)** as a native Linux mod for **PengVIn** (Native Mod ABI v1.4).
+//!
+//! PengVIn maps `game_scarlett_master.exe` 1.0.2.1 itself and runs its Win64 code natively (TEB
+//! behind `gs`), so VISF's gameplay crates run unchanged: only the host glue differs from the
+//! Windows `bbc_mods.dll` build.
+//!
+//! | Windows (`payload/` + `loader/`) | PengVIn (this crate) |
+//! |---|---|
+//! | `xinput1_4.dll` proxy arms an entry hook, then calls `bbc_mod_init(base, tls_index)` | PengVIn `dlopen`s `libvisf.so` and calls `pengvin_mod_entry` before the title starts |
+//! | own 14-byte inline detours (`larp_loader::detour`) | `hooks.install_detour_into` (PengVIn relocates the prologue), chaining ahead of an existing `E9` / `FF 25` jump when the function is already hooked |
+//! | `GetAsyncKeyState`, XInput, Raw Input | `input.is_key_down` (Win32 VKs), `input.pad_state`, `on_mouse` |
+//! | `VirtualProtect` | `memory.write` (guarded), `mprotect` fallback |
+//! | `<launcher root>\mods.ini`, `intimacy-keys.ini`, `mods\intimacy\packs\` | `<data_dir>/mods.ini`, `<data_dir>/intimacy-keys.ini`, `<mod_dir>/packs/` |
+//! | `logs\visf.log` | `<title.mods>/.pengvin/logs/visf.log` (through `host.log`) |
+//!
+//! VISF's own Mod Settings tab (pause menu) is installed as on Windows; every on/off switch and
+//! selector is also mirrored into **Settings → PengVIn → Mods → VISF** and kept in step both ways.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use bbc_mods::platform::{self, InputBackend, XPad, xbtn};
+use pengvin_mod::config::ConfigId;
+use pengvin_mod::input::{
+    PAD_A, PAD_B, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT, PAD_DPAD_UP, PAD_LEFT_SHOULDER, PAD_LEFT_THUMB,
+    PAD_MENU, PAD_RIGHT_SHOULDER, PAD_RIGHT_THUMB, PAD_VIEW, PAD_X, PAD_Y, Pad,
+};
+use pengvin_mod::{Host, LogLevel, NativeMod, declare_mod};
+
+/// The host, for the platform callbacks (plain `fn` pointers, so they cannot capture it).
+static HOST: OnceLock<Host> = OnceLock::new();
+
+fn host() -> Option<Host> {
+    HOST.get().copied()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Logging: `tracing` lines go to PengVIn's per-mod log.
+
+struct HostLog {
+    buf: Vec<u8>,
+}
+
+impl Write for HostLog {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for HostLog {
+    fn drop(&mut self) {
+        let text = String::from_utf8_lossy(&self.buf);
+        let line = text.trim_end();
+        if line.is_empty() {
+            return;
+        }
+        if let Some(h) = host() {
+            let level = if line.contains(" ERROR ") {
+                LogLevel::Error
+            } else if line.contains(" WARN ") {
+                LogLevel::Warn
+            } else if line.contains(" DEBUG ") || line.contains(" TRACE ") {
+                LogLevel::Debug
+            } else {
+                LogLevel::Info
+            };
+            h.log(level, line);
+        }
+    }
+}
+
+fn init_logging() {
+    let _ = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_target(false)
+        .without_time()
+        .with_writer(|| HostLog { buf: Vec::with_capacity(256) })
+        .try_init();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Detours
+
+/// `jmp [rip+0]` followed by the 64-bit target.
+fn abs_jump(target: usize) -> [u8; 14] {
+    let mut c = [0u8; 14];
+    c[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+    c[6..].copy_from_slice(&(target as u64).to_le_bytes());
+    c
+}
+
+/// Where an existing jump at a function's entry leads (`E9 rel32` or `FF 25 00000000 <u64>`).
+fn existing_jump(target: usize) -> Option<usize> {
+    let h = host()?;
+    let mut head = [0u8; 14];
+    if !h.memory().read(target, &mut head) {
+        return None;
+    }
+    match head {
+        [0xE9, a, b, c, d, ..] => {
+            let rel = i32::from_le_bytes([a, b, c, d]) as isize;
+            Some((target + 5).wrapping_add_signed(rel))
+        }
+        [0xFF, 0x25, 0, 0, 0, 0, rest @ ..] => {
+            let mut q = [0u8; 8];
+            q.copy_from_slice(&rest);
+            Some(u64::from_le_bytes(q) as usize)
+        }
+        _ => None,
+    }
+}
+
+/// `bbc_mods::host::DetourFn` on PengVIn. `rip_rel` is not needed: PengVIn decodes and relocates
+/// the displaced instructions itself, after checking they equal `entry`.
+fn detour_bridge(
+    target: usize,
+    entry: &[u8],
+    _rip_rel: &[usize],
+    hook: usize,
+    original: &AtomicUsize,
+) -> Result<(), String> {
+    let h = host().ok_or("PengVIn host not initialized")?;
+    let hooks = h.hooks();
+    // SAFETY: `target` is a title function whose entry bytes VISF verified (`entry`), and `hook`
+    // is an `extern "win64"` function with the same signature.
+    if unsafe { hooks.install_detour_into(target, Some(entry), hook, original) } {
+        return Ok(());
+    }
+    // Already hooked (by PengVIn itself or another mod): chain ahead of that jump, as the Windows
+    // loader does. Our hook runs first; its `original` is the previous hook, which still reaches
+    // the real function through its own trampoline.
+    let Some(prev) = existing_jump(target) else {
+        return Err(format!("PengVIn refused the detour at {target:#x} (entry bytes differ)"));
+    };
+    // SAFETY: a 14-byte absolute jump to `hook`.
+    let relay = unsafe { hooks.alloc_near_stub(&abs_jump(hook)) }
+        .ok_or_else(|| format!("no near stub memory for a chained detour at {target:#x}"))?;
+    let rel = i32::try_from(relay as i64 - (target as i64 + 5))
+        .map_err(|_| format!("chained relay {relay:#x} out of rel32 reach of {target:#x}"))?;
+    let mut jmp = [0u8; 5];
+    jmp[0] = 0xE9;
+    jmp[1..].copy_from_slice(&rel.to_le_bytes());
+    original.store(prev, Ordering::SeqCst);
+    // SAFETY: replaces the existing 5-byte jump at `target` with one to our relay, before the
+    // title runs (`pengvin_mod_entry` is pre-boot).
+    if let Err(e) = unsafe { platform::write_protected(target, &jmp) } {
+        original.store(0, Ordering::SeqCst);
+        return Err(format!("chained detour write at {target:#x} failed: {e}"));
+    }
+    tracing::info!("VISF: chained ahead of an existing hook at {target:#x} (previous {prev:#x})");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Platform callbacks
+
+fn write_title(addr: usize, data: &[u8]) -> bool {
+    // SAFETY: the callers patch title code/data slots they verified.
+    host().is_some_and(|h| unsafe { h.memory().write(addr, data) })
+}
+
+fn key_down(vk: u8) -> bool {
+    host().is_some_and(|h| h.input().is_key_down(vk))
+}
+
+fn window_focused() -> bool {
+    host().is_none_or(|h| h.input().window_focused())
+}
+
+const PAD_MAP: [(u32, u16); 14] = [
+    (PAD_DPAD_UP, xbtn::DPAD_UP),
+    (PAD_DPAD_DOWN, xbtn::DPAD_DOWN),
+    (PAD_DPAD_LEFT, xbtn::DPAD_LEFT),
+    (PAD_DPAD_RIGHT, xbtn::DPAD_RIGHT),
+    (PAD_MENU, xbtn::START),
+    (PAD_VIEW, xbtn::BACK),
+    (PAD_LEFT_THUMB, xbtn::LTHUMB),
+    (PAD_RIGHT_THUMB, xbtn::RTHUMB),
+    (PAD_LEFT_SHOULDER, xbtn::LB),
+    (PAD_RIGHT_SHOULDER, xbtn::RB),
+    (PAD_A, xbtn::A),
+    (PAD_B, xbtn::B),
+    (PAD_X, xbtn::X),
+    (PAD_Y, xbtn::Y),
+];
+
+/// PengVIn pad → XInput layout (both use `+Y` = up).
+pub fn to_xpad(p: &Pad) -> XPad {
+    let buttons = PAD_MAP.iter().filter(|(pv, _)| p.buttons & pv != 0).fold(0u16, |m, (_, x)| m | x);
+    XPad {
+        buttons,
+        left_trigger: platform::trigger_to_u8(p.left_trigger),
+        right_trigger: platform::trigger_to_u8(p.right_trigger),
+        thumb_lx: platform::axis_to_i16(p.left_x),
+        thumb_ly: platform::axis_to_i16(p.left_y),
+        thumb_rx: platform::axis_to_i16(p.right_x),
+        thumb_ry: platform::axis_to_i16(p.right_y),
+    }
+}
+
+fn pad(slot: u32) -> Option<XPad> {
+    host()?.input().pad_state(slot).map(|p| to_xpad(&p))
+}
+
+/// The title's TLS slot index, read from its PE TLS directory (`AddressOfIndex`).
+fn title_tls_index(h: &Host) -> Option<u32> {
+    let base = h.title_base();
+    let m = h.memory();
+    // SAFETY: guarded reads inside the mapped title image.
+    unsafe {
+        if m.read_val::<u16>(base)? != 0x5A4D {
+            return None;
+        }
+        let pe = base + m.read_val::<u32>(base + 0x3C)? as usize;
+        if m.read_val::<u32>(pe)? != 0x0000_4550 || m.read_val::<u16>(pe + 0x18)? != 0x020B {
+            return None;
+        }
+        // Optional header (PE32+) data directory 9 = TLS.
+        let tls_rva = m.read_val::<u32>(pe + 0x18 + 0x70 + 9 * 8)? as usize;
+        if tls_rva == 0 {
+            return None;
+        }
+        let index_va = m.read_val::<u64>(base + tls_rva + 0x10)? as usize;
+        if index_va == 0 {
+            return None;
+        }
+        m.read_val::<u32>(index_va)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings bridge: VISF switches/selectors <-> PengVIn typed config.
+
+enum Bridged {
+    Switch { key: &'static str, id: ConfigId },
+    Choice { key: &'static str, id: ConfigId },
+}
+
+static BRIDGE: Mutex<Vec<Bridged>> = Mutex::new(Vec::new());
+static TICKS: AtomicU32 = AtomicU32::new(0);
+
+unsafe extern "C" fn on_bool(user: usize, _id: ConfigId, value: bool) {
+    // SAFETY: `user` is a `&'static str` key leaked in `bridge_settings`.
+    let key = unsafe { *(user as *const &'static str) };
+    bbc_mods::switches::set(key, value);
+}
+
+unsafe extern "C" fn on_choice(user: usize, _id: ConfigId, index: u32) {
+    // SAFETY: as in `on_bool`.
+    let key = unsafe { *(user as *const &'static str) };
+    bbc_mods::switches::set_choice(key, index as usize);
+}
+
+fn leak_key(key: &'static str) -> usize {
+    Box::leak(Box::new(key)) as *const &'static str as usize
+}
+
+fn bridge_settings(h: &Host) {
+    let cfg = h.config();
+    let mut bridged = BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
+    for (group, switches, choices) in bbc_mods::switches::tabs() {
+        for s in switches {
+            let label = format!("{group}: {}", s.label);
+            let Some(id) = cfg.register_bool(s.key, &label, s.help, s.get(), Some(on_bool), leak_key(s.key)) else {
+                continue;
+            };
+            // PengVIn keeps its own saved value: apply it if it differs from `mods.ini`.
+            let saved = cfg.get_bool(id);
+            if saved != s.get() {
+                bbc_mods::switches::set(s.key, saved);
+            }
+            bridged.push(Bridged::Switch { key: s.key, id });
+        }
+        for c in choices {
+            let values = c.values();
+            if values.is_empty() {
+                continue;
+            }
+            let opts: Vec<&str> = values.iter().map(String::as_str).collect();
+            let label = format!("{group}: {}", c.label);
+            let cur = c.get().min(values.len() - 1) as u32;
+            let Some(id) = cfg.register_choice(c.key, &label, c.help, &opts, cur, Some(on_choice), leak_key(c.key))
+            else {
+                continue;
+            };
+            let saved = cfg.get_choice(id);
+            if saved != cur {
+                bbc_mods::switches::set_choice(c.key, saved as usize);
+            }
+            bridged.push(Bridged::Choice { key: c.key, id });
+        }
+    }
+    tracing::info!("VISF: mirrored {} settings into Settings > PengVIn > Mods", bridged.len());
+}
+
+/// Pushes changes made in VISF's own pause-menu tab back into PengVIn's config.
+fn sync_settings(h: &Host) {
+    let Ok(bridged) = BRIDGE.try_lock() else { return };
+    if bridged.is_empty() {
+        return;
+    }
+    let cfg = h.config();
+    let tabs = bbc_mods::switches::tabs();
+    for b in bridged.iter() {
+        match *b {
+            Bridged::Switch { key, id } => {
+                if let Some(s) = tabs.iter().flat_map(|t| t.1.iter()).find(|s| s.key == key) {
+                    let v = s.get();
+                    if cfg.get_bool(id) != v {
+                        cfg.set_bool(id, v);
+                    }
+                }
+            }
+            Bridged::Choice { key, id } => {
+                if let Some(c) = tabs.iter().flat_map(|t| t.2.iter()).find(|c| c.key == key) {
+                    let v = c.get() as u32;
+                    if cfg.get_choice(id) != v {
+                        cfg.set_choice(id, v);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The mod
+
+struct Visf;
+
+impl NativeMod for Visf {
+    const HAS_MOUSE_LISTENER: bool = true;
+
+    fn init(h: Host) -> Result<Self, String> {
+        let _ = HOST.set(h);
+        init_logging();
+        let base = h.title_base();
+        tracing::info!(
+            "VISF (VI Sex Framework) v{} on PengVIn: title_base={base:#x}, image_size={:#x}, timestamp={:#010x}",
+            env!("CARGO_PKG_VERSION"),
+            h.title_image_size(),
+            h.title_timestamp(),
+        );
+        if base == 0 {
+            return Err("PengVIn gave no title image base".into());
+        }
+
+        let data_dir = PathBuf::from(h.data_dir());
+        let mod_dir = PathBuf::from(h.mod_dir());
+        let _ = std::fs::create_dir_all(&data_dir);
+        platform::set_config_root(data_dir.clone());
+        platform::set_packs_dir(mod_dir.join("packs"));
+        platform::set_writer(write_title);
+        platform::set_input_backend(InputBackend { key_down, window_focused, pad });
+        tracing::info!(
+            "VISF: settings in {}, packs in {}",
+            data_dir.display(),
+            mod_dir.join("packs").display()
+        );
+
+        bbc_mods::host::set_detour(detour_bridge);
+        match title_tls_index(&h) {
+            Some(i) => bbc_mods::host::set_title_tls_index(i),
+            None => tracing::warn!("VISF: title TLS index not found in the PE TLS directory"),
+        }
+        intimacy::install(base);
+        bbc_mods::pause_entries::install(base);
+        tracing::info!("VISF: initialized");
+        Ok(Self)
+    }
+
+    fn register(&self, h: Host) -> Result<(), String> {
+        bridge_settings(&h);
+        Ok(())
+    }
+
+    fn tick(&self, _frame: u32, _dt: f64, _player_ready: bool) {
+        if TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(30)
+            && let Some(h) = host()
+        {
+            sync_settings(&h);
+        }
+    }
+
+    fn on_mouse(&self, buttons: u8, dx: i32, dy: i32, wheel: i32) -> bool {
+        #[cfg(not(windows))]
+        intimacy::feed_mouse(buttons, dx, dy, wheel);
+        #[cfg(windows)]
+        let _ = (buttons, dx, dy, wheel);
+        false
+    }
+}
+
+declare_mod!(Visf);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pad_buttons_map_to_xinput_masks() {
+        let p = Pad {
+            buttons: PAD_A | PAD_Y | PAD_LEFT_SHOULDER | PAD_DPAD_DOWN | PAD_MENU,
+            left_trigger: 1.0,
+            right_trigger: 0.0,
+            left_x: -1.0,
+            left_y: 1.0,
+            right_x: 0.0,
+            right_y: -0.5,
+        };
+        let x = to_xpad(&p);
+        assert_eq!(x.buttons, xbtn::A | xbtn::Y | xbtn::LB | xbtn::DPAD_DOWN | xbtn::START);
+        assert_eq!(x.left_trigger, 255);
+        assert_eq!(x.right_trigger, 0);
+        assert_eq!(x.thumb_lx, -32767);
+        assert_eq!(x.thumb_ly, 32767);
+        assert_eq!(x.thumb_ry, -16384);
+    }
+
+    #[test]
+    fn abs_jump_encodes_target() {
+        let j = abs_jump(0x1122_3344_5566_7788);
+        assert_eq!(&j[..6], &[0xFF, 0x25, 0, 0, 0, 0]);
+        assert_eq!(u64::from_le_bytes(j[6..].try_into().unwrap()), 0x1122_3344_5566_7788);
+    }
+}

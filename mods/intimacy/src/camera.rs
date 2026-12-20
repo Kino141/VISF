@@ -283,7 +283,7 @@ unsafe fn write_cam_frame(frame: usize, pos: Vec3, target: Vec3, fov: f32, near:
 }
 
 /// Detour of `camManager::PropagateFrame(camFrame*)`.
-pub extern "C" fn hook_propagate_frame(frame: usize) {
+pub extern "win64" fn hook_propagate_frame(frame: usize) {
     if is_valid_ptr(frame) {
         let active = ACTIVE.load(Ordering::Acquire);
         let m = mode();
@@ -391,7 +391,7 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
 
     let orig_addr = ORIG_PROPAGATE.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "C" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
         orig(frame);
     }
 }

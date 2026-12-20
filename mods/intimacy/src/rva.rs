@@ -1342,72 +1342,11 @@ pub fn check_bytes(addr: usize, expected: &[u8]) -> bool {
 }
 
 fn is_committed_exec(addr: usize, len: usize) -> bool {
-    use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
-        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
-    };
-    const EXEC_MASK: u32 =
-        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    let Some(end) = addr.checked_add(len) else {
-        return false;
-    };
-    if !is_valid_ptr(addr) {
-        return false;
-    }
-    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
-    let got = unsafe {
-        VirtualQuery(
-            addr as *const std::ffi::c_void,
-            mbi.as_mut_ptr(),
-            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-        )
-    };
-    if got == 0 {
-        return false;
-    }
-    let mbi = unsafe { mbi.assume_init() };
-    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
-    mbi.State == MEM_COMMIT
-        && (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0
-        && (mbi.Protect & EXEC_MASK) != 0
-        && region_end >= end
+    is_valid_ptr(addr) && bbc_mods::platform::query(addr, len).is_some_and(|a| a.exec)
 }
 
 fn is_committed_read(addr: usize, len: usize) -> bool {
-    use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
-        PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
-        PAGE_WRITECOPY, VirtualQuery,
-    };
-    const READ_MASK: u32 = PAGE_READONLY
-        | PAGE_READWRITE
-        | PAGE_WRITECOPY
-        | PAGE_EXECUTE_READ
-        | PAGE_EXECUTE_READWRITE
-        | PAGE_EXECUTE_WRITECOPY;
-    let Some(end) = addr.checked_add(len) else {
-        return false;
-    };
-    if !is_valid_ptr(addr) {
-        return false;
-    }
-    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
-    let got = unsafe {
-        VirtualQuery(
-            addr as *const std::ffi::c_void,
-            mbi.as_mut_ptr(),
-            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-        )
-    };
-    if got == 0 {
-        return false;
-    }
-    let mbi = unsafe { mbi.assume_init() };
-    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
-    mbi.State == MEM_COMMIT
-        && (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0
-        && (mbi.Protect & READ_MASK) != 0
-        && region_end >= end
+    is_valid_ptr(addr) && bbc_mods::platform::query(addr, len).is_some_and(|a| a.read)
 }
 
 /// Detects whether `addr` already holds a valid external detour placed by another mod or launcher
@@ -2416,7 +2355,7 @@ pub fn vehicle_num_seats(veh: usize) -> Option<u32> {
     if !check_bytes(addr, ENTRY_VEH_GET_NUM_SEATS) && detect_external_detour_kind(addr).is_none() {
         return None;
     }
-    let f: unsafe extern "system" fn(usize) -> u32 =
+    let f: unsafe extern "win64" fn(usize) -> u32 =
         unsafe { std::mem::transmute(b + RVA_VEH_GET_NUM_SEATS) };
     Some(unsafe { f(veh) })
 }
@@ -2520,7 +2459,7 @@ pub fn entity_skeleton(ent: usize) -> Option<usize> {
     if b == 0 || !is_valid_ptr(ent) {
         return None;
     }
-    let f: unsafe extern "C" fn(usize) -> usize = unsafe { std::mem::transmute(b + RVA_GET_ENTITY_SKELETON) };
+    let f: unsafe extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(b + RVA_GET_ENTITY_SKELETON) };
     let skel = unsafe { f(ent) };
     is_valid_ptr(skel).then_some(skel)
 }
@@ -2531,7 +2470,7 @@ pub fn bone_index_from_tag(skel: usize, tag: u32) -> Option<i32> {
     if b == 0 || !is_valid_ptr(skel) {
         return None;
     }
-    let f: unsafe extern "C" fn(usize, u32, *mut i32) -> u8 =
+    let f: unsafe extern "win64" fn(usize, u32, *mut i32) -> u8 =
         unsafe { std::mem::transmute(b + RVA_GET_BONE_IDX_FROM_TAG) };
     let mut idx = -1i32;
     let ok = unsafe { f(skel, tag, &mut idx) };
@@ -2547,7 +2486,7 @@ pub fn entity_bone_world_pos(ent: usize, tag: u32) -> Option<Vec3> {
     #[repr(align(16))]
     struct Aligned4([f32; 4]);
     let mut out = Aligned4([0.0; 4]);
-    let f: unsafe extern "C" fn(usize, u32, *mut [f32; 4]) -> u8 =
+    let f: unsafe extern "win64" fn(usize, u32, *mut [f32; 4]) -> u8 =
         unsafe { std::mem::transmute(b + RVA_GET_ENTITY_BONE_POS) };
     let ok = unsafe { f(ent, tag, &mut out.0) };
     (ok != 0).then_some(Vec3::new(out.0[0], out.0[1], out.0[2]))
@@ -2565,7 +2504,7 @@ pub unsafe fn entity_to_ref16_locked(ped: usize) -> Option<EntityRef16> {
         return None;
     }
     let mut r = EntityRef16::default();
-    let f: unsafe extern "system" fn(usize, *mut EntityRef16, u32) =
+    let f: unsafe extern "win64" fn(usize, *mut EntityRef16, u32) =
         unsafe { std::mem::transmute(b + RVA_ENTITY_TO_REF16) };
     unsafe { f(ped, &mut r, 2) };
     (r.0[0] != 0 || r.0[1] != 0).then_some(r)
@@ -2578,7 +2517,7 @@ pub unsafe fn clear_ped_tasks_immediately_locked(ped: usize) {
         return;
     }
     let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else { return };
-    let f: unsafe extern "system" fn(*const EntityRef16) =
+    let f: unsafe extern "win64" fn(*const EntityRef16) =
         unsafe { std::mem::transmute(b + RVA_CLEAR_PED_TASKS_IMM) };
     unsafe { f(&r) };
 }
@@ -2668,7 +2607,7 @@ pub unsafe fn freeze_entity_locked(ped: usize, freeze: bool) {
         return;
     }
     let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else { return };
-    let f: unsafe extern "system" fn(*const EntityRef16, u8) =
+    let f: unsafe extern "win64" fn(*const EntityRef16, u8) =
         unsafe { std::mem::transmute(b + RVA_FREEZE_ENTITY) };
     unsafe { f(&r, u8::from(freeze)) };
 }
@@ -2682,13 +2621,13 @@ pub unsafe fn freeze_vehicle_locked(veh: usize, freeze: bool) {
         return;
     }
     let mut r = EntityRef16::default();
-    let to_ref: unsafe extern "system" fn(usize, *mut EntityRef16, u32) =
+    let to_ref: unsafe extern "win64" fn(usize, *mut EntityRef16, u32) =
         unsafe { std::mem::transmute(b + RVA_ENTITY_TO_REF16) };
     unsafe { to_ref(veh, &mut r, 2) };
     if r.0[0] == 0 && r.0[1] == 0 {
         return;
     }
-    let f: unsafe extern "system" fn(*const EntityRef16, u8) =
+    let f: unsafe extern "win64" fn(*const EntityRef16, u8) =
         unsafe { std::mem::transmute(b + RVA_FREEZE_ENTITY) };
     unsafe { f(&r, u8::from(freeze)) };
 }
@@ -3020,7 +2959,7 @@ pub unsafe fn set_entity_collision_locked(ped: usize, enable: bool) {
     if b == 0 || !is_ped_live(ped) {
         return;
     }
-    let f: unsafe extern "system" fn(usize, u8, u8, u8) =
+    let f: unsafe extern "win64" fn(usize, u8, u8, u8) =
         unsafe { std::mem::transmute(b + RVA_SET_ENTITY_COLLISION) };
     unsafe { f(ped, u8::from(enable), 0, 1) };
 }
@@ -3034,7 +2973,7 @@ pub unsafe fn set_object_visible_locked(obj: usize, visible: bool) {
         return;
     }
     const INTIMACY_VIS_MODULE_BIT: u32 = 15;
-    let f: unsafe extern "system" fn(usize, u32, u8, u8) =
+    let f: unsafe extern "win64" fn(usize, u32, u8, u8) =
         unsafe { std::mem::transmute(b + RVA_SET_ENTITY_VISIBLE_MODULE) };
     unsafe { f(obj, INTIMACY_VIS_MODULE_BIT, u8::from(visible), 1) };
 }
@@ -3051,7 +2990,7 @@ pub unsafe fn set_entity_coords_locked(ped: usize, pos: Vec3, yaw_rad: f32) {
     #[repr(C, align(16))]
     struct Coords4([f32; 4]);
     let coords = Coords4([pos.x, pos.y, pos.z, 0.0]);
-    let f: unsafe extern "system" fn(*const EntityRef16, *const Coords4, f32, u8, u8, f32) =
+    let f: unsafe extern "win64" fn(*const EntityRef16, *const Coords4, f32, u8, u8, f32) =
         unsafe { std::mem::transmute(b + RVA_SET_ENTITY_COORDS) };
     unsafe { f(&r, &coords, yaw_rad, 1, 1, 0.0) };
 }
@@ -3064,7 +3003,7 @@ pub unsafe fn cam_fade_out_locked(duration_ms: u32, hold_black: bool) {
     if b == 0 {
         return;
     }
-    let f: unsafe extern "system" fn(u32, u8) = unsafe { std::mem::transmute(b + RVA_CAM_FADE_OUT) };
+    let f: unsafe extern "win64" fn(u32, u8) = unsafe { std::mem::transmute(b + RVA_CAM_FADE_OUT) };
     unsafe { f(duration_ms, u8::from(hold_black)) };
 }
 
@@ -3075,7 +3014,7 @@ pub unsafe fn cam_fade_in_locked(duration_ms: u32) {
     if b == 0 {
         return;
     }
-    let f: unsafe extern "system" fn(u32) = unsafe { std::mem::transmute(b + RVA_CAM_FADE_IN) };
+    let f: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(b + RVA_CAM_FADE_IN) };
     unsafe { f(duration_ms) };
 }
 
@@ -3086,7 +3025,7 @@ pub unsafe fn cam_is_faded_out_locked() -> bool {
     if b == 0 {
         return false;
     }
-    let f: unsafe extern "system" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_OUT) };
+    let f: unsafe extern "win64" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_OUT) };
     unsafe { f() != 0 }
 }
 
@@ -3098,7 +3037,7 @@ pub unsafe fn cam_is_faded_in_locked() -> bool {
     if b == 0 {
         return true;
     }
-    let f: unsafe extern "system" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_IN) };
+    let f: unsafe extern "win64" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_IN) };
     unsafe { f() != 0 }
 }
 
@@ -3109,7 +3048,7 @@ pub fn is_first_person_view_active() -> bool {
     if b == 0 {
         return false;
     }
-    let f: unsafe extern "system" fn() -> usize =
+    let f: unsafe extern "win64" fn() -> usize =
         unsafe { std::mem::transmute(b + RVA_TRY_GET_VIEW_MODE_CTL) };
     let ctl = unsafe { f() };
     if !is_valid_ptr(ctl) {
@@ -3286,7 +3225,7 @@ pub unsafe fn post_feed_toast_locked(title: &std::ffi::CStr, body: &std::ffi::CS
         std::ptr::write_unaligned(p.add(0x60) as *mut *const i8, title.as_ptr());
         std::ptr::write_unaligned(p.add(0x68) as *mut *const i8, body.as_ptr());
 
-        let post: unsafe extern "system" fn(usize, *const FeedMsgType1) =
+        let post: unsafe extern "win64" fn(usize, *const FeedMsgType1) =
             std::mem::transmute(b + RVA_FEED_POST_TYPE1);
         post(feed_obj, &msg);
     }
@@ -3323,7 +3262,7 @@ pub unsafe fn post_modal_dialog_locked(
     }
     let mut item = ModalDialogItem { raw: [0u8; 0xF8] };
     unsafe {
-        let ctor: unsafe extern "system" fn(*mut ModalDialogItem) -> *mut ModalDialogItem =
+        let ctor: unsafe extern "win64" fn(*mut ModalDialogItem) -> *mut ModalDialogItem =
             std::mem::transmute(b + RVA_MODAL_ITEM_CTOR);
         ctor(&mut item);
 
@@ -3352,7 +3291,7 @@ pub unsafe fn post_modal_dialog_locked(
             std::ptr::write_unaligned(p.add(0xC4) as *mut u16, 0x0101u16);
         }
 
-        let post: unsafe extern "system" fn(usize, *const ModalDialogItem) -> u32 =
+        let post: unsafe extern "win64" fn(usize, *const ModalDialogItem) -> u32 =
             std::mem::transmute(b + RVA_FEED_POST_MODAL);
         post(feed_obj, &item)
     }
@@ -3376,7 +3315,7 @@ pub unsafe fn dismiss_modal_dialog_locked(handle: u32) {
         return;
     }
     unsafe {
-        let dismiss: unsafe extern "system" fn(usize, u32, u32) =
+        let dismiss: unsafe extern "win64" fn(usize, u32, u32) =
             std::mem::transmute(b + RVA_FEED_DISMISS);
         dismiss(feed_obj, 7, handle);
     }
@@ -3895,7 +3834,7 @@ pub unsafe fn entity_ptr_to_ref16_locked(ent: usize) -> Option<EntityRef16> {
         return None;
     }
     let mut r = EntityRef16::default();
-    let f: unsafe extern "system" fn(usize, *mut EntityRef16, u32) =
+    let f: unsafe extern "win64" fn(usize, *mut EntityRef16, u32) =
         unsafe { std::mem::transmute(b + RVA_ENTITY_TO_REF16) };
     unsafe { f(ent, &mut r, 2) };
     (r.0[0] != 0 || r.0[1] != 0).then_some(r)
@@ -5573,7 +5512,7 @@ pub unsafe fn unlock_vehicle_doors_locked(veh: usize) -> bool {
     if !is_valid_ptr(vc) {
         return false;
     }
-    let set_lock: unsafe extern "C" fn(usize, u32, u8, u8) =
+    let set_lock: unsafe extern "win64" fn(usize, u32, u8, u8) =
         unsafe { std::mem::transmute(b + RVA_SET_VEHICLE_LOCK_STATE) };
     unsafe { set_lock(vc, 1, 1, 0) };
     true
@@ -6019,7 +5958,7 @@ pub fn remove_scenario_blocking_area_native(handle: i32) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Memory::{

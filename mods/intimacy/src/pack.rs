@@ -385,16 +385,20 @@ pub fn parse_panim(data: &[u8]) -> Result<PanimClip, String> {
     })
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleExW(flags: u32, module_name: *const c_void, out_module: *mut *mut c_void) -> i32;
     fn GetModuleFileNameW(module: *mut c_void, buf: *mut u16, size: u32) -> u32;
 }
 
+#[cfg(windows)]
 const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
+#[cfg(windows)]
 const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x0000_0004;
 
 /// Returns the directory holding the binary (`bbc_mods.dll` or `larp.exe`) containing this module.
+#[cfg(windows)]
 fn self_module_dir() -> Option<PathBuf> {
     let mut hmod: *mut c_void = std::ptr::null_mut();
     let ok = unsafe {
@@ -413,6 +417,18 @@ fn self_module_dir() -> Option<PathBuf> {
         return None;
     }
     PathBuf::from(String::from_utf16_lossy(&buf[..n])).parent().map(PathBuf::from)
+}
+
+/// Returns the directory holding the shared library (`libvisf.so` on PengVIn) containing this module.
+#[cfg(not(windows))]
+fn self_module_dir() -> Option<PathBuf> {
+    let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::dladdr(self_module_dir as *const () as *const c_void, &mut info) };
+    if ok == 0 || info.dli_fname.is_null() {
+        return None;
+    }
+    let path = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }.to_string_lossy().into_owned();
+    PathBuf::from(path).parent().map(PathBuf::from)
 }
 
 /// Returns true if `dir` is a directory containing at least one `<pack>/pack.json`.
@@ -450,6 +466,9 @@ fn push_pack_candidates_for_dir(out: &mut Vec<PathBuf>, base_dir: &Path) {
 /// flat (`larp.exe` in LARP root), and DLL-relative installs.
 pub fn packs_dir_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
+    if let Some(dir) = bbc_mods::platform::packs_dir() {
+        out.push(dir);
+    }
     if let Ok(v) = std::env::var("BBC_INTIMACY_PACKS") {
         let trimmed = v.trim();
         if !trimmed.is_empty() {
@@ -481,6 +500,9 @@ pub fn packs_dir() -> Option<PathBuf> {
 
 /// Canonical expected packs path (`<larp_root>\mods\intimacy\packs`) for error messages.
 pub fn expected_packs_dir_hint() -> PathBuf {
+    if let Some(dir) = bbc_mods::platform::packs_dir() {
+        return dir;
+    }
     let base = self_module_dir()
         .or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)))
         .map(|d| {

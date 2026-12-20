@@ -45,11 +45,14 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_E, VK_F, VK_RETURN, VK_SHIFT, VK_SPACE,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use bbc_mods::platform;
+
+// Win32 virtual-key codes (the same numbering on PengVIn, whose input API speaks Win32 VKs).
+const VK_E: u16 = 0x45;
+const VK_F: u16 = 0x46;
+const VK_RETURN: u16 = 0x0D;
+const VK_SHIFT: u16 = 0x10;
+const VK_SPACE: u16 = 0x20;
 
 use crate::math::Vec3;
 use crate::pack::{AnimPack, StripLevel};
@@ -262,14 +265,14 @@ impl KeyLatch {
         self.wheel = 0;
     }
 
-    /// Snapshots Win32 keyboard + mouse button state once per frame (mirroring `PadState::poll`),
+    /// Snapshots keyboard + mouse button state (Win32 VK codes, via `bbc_mods::platform`) once per frame (mirroring `PadState::poll`),
     /// so multiple actions sharing a modifier or key read consistent, idempotent edges.
     fn poll_frame(&mut self, wheel_delta: i32) {
         self.prev = self.cur;
         self.wheel = wheel_delta;
         self.cur[0] = false;
         for vk in 1..=254usize {
-            self.cur[vk] = unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
+            self.cur[vk] = platform::key_down(vk as u8);
         }
         self.cur[255] = false;
     }
@@ -481,15 +484,7 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 fn game_is_foreground() -> bool {
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.is_null() {
-            return false;
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, &mut pid);
-        pid == GetCurrentProcessId()
-    }
+    platform::window_focused()
 }
 
 fn packs() -> &'static Mutex<Vec<AnimPack>> {
@@ -2017,7 +2012,7 @@ fn tick_frame() {
     }
 }
 
-extern "C" fn hook_propagate_frame_with_tick(frame: usize) {
+extern "win64" fn hook_propagate_frame_with_tick(frame: usize) {
     tick_frame();
     camera::hook_propagate_frame(frame);
 }
@@ -2524,6 +2519,13 @@ fn register_switches() {
 }
 
 /// Installs the Intimacy Framework hooks before the title starts.
+/// Linux (PengVIn): forwards one host mouse report — held buttons (bit 0 left, 1 right,
+/// 2 middle, 3 X1, 4 X2), raw relative motion, and wheel notches (`+` = up).
+#[cfg(not(windows))]
+pub fn feed_mouse(buttons: u8, dx: i32, dy: i32, wheel_notches: i32) {
+    mouse::feed(buttons, dx, dy, wheel_notches);
+}
+
 pub fn install(base: usize) {
     let _ = START_INSTANT.set(Instant::now());
     keybinds::init();

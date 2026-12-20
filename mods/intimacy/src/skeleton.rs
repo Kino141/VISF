@@ -2406,7 +2406,7 @@ unsafe fn rebuild_object_matrices_range(skel: usize, start_bone: i32, end_bone: 
     let remap_base = pose_buf + n * 0x60 + 0x30;
 
     let b = base();
-    let compute_unremapped: Option<unsafe extern "system" fn(usize, *mut [f32; 12], i32)> = if b != 0 {
+    let compute_unremapped: Option<unsafe extern "win64" fn(usize, *mut [f32; 12], i32)> = if b != 0 {
         Some(unsafe { std::mem::transmute(b + RVA_COMPUTE_BONE_OBJ) })
     } else {
         None
@@ -3272,7 +3272,7 @@ unsafe fn apply_oral_mouth_pose(
 /// BOTH Jason's (`ACTOR_SKEL[0]`) and Mandy's (`ACTOR_SKEL[1]`) live `crFrame` (`[frame_proxy + 0x20]`),
 /// then lets Rockstar's native `FaceEngine` evaluate all eyelids, brows, lips, cheeks, jaw, teeth,
 /// tongue, wrinkles, and GPU `MorphShape` blendshapes automatically.
-pub extern "system" fn hook_expr_process_all(
+pub extern "win64" fn hook_expr_process_all(
     exprs: usize,
     frame_proxy: usize,
     ctx: usize,
@@ -3304,7 +3304,7 @@ pub extern "system" fn hook_expr_process_all(
 
     let orig_addr = ORIG_EXPR_PROCESS_ALL.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(usize, usize, usize, usize, u32, usize) -> usize =
+        let orig: extern "win64" fn(usize, usize, usize, usize, u32, usize) -> usize =
             unsafe { std::mem::transmute(orig_addr) };
         orig(exprs, frame_proxy, ctx, scratch, mode_tag, extra)
     } else {
@@ -7014,7 +7014,7 @@ unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, p
 /// Lets RAGE populate all 560/596+ bones (preserving facial `FB_*`, hair, and `bodygenitalsgen_mr1`
 /// bind poses), overrides our 60 body tracks + 6 penis bones in local space, runs our exact
 /// `0x144DA5740`-matching object-matrix rebuild pass, and applies real-time spring-damper breast physics.
-pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
+pub extern "win64" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
     if ACTIVE.load(Ordering::Acquire) {
         let a0 = ACTOR_SKEL[0].load(Ordering::Relaxed);
         let a1 = ACTOR_SKEL[1].load(Ordering::Relaxed);
@@ -7025,7 +7025,7 @@ pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usi
 
     let orig_pose = ORIG_POSE_UPDATE.load(Ordering::Acquire);
     if orig_pose != 0 {
-        let f: extern "system" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig_pose) };
+        let f: extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig_pose) };
         f(skel, frame_data, map);
     }
 
@@ -7047,7 +7047,7 @@ pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usi
 }
 
 /// Detour of `crSkeleton::Update(crSkeleton*)` (`0x144DA4DB0`).
-pub extern "C" fn hook_skel_update(skel: usize) {
+pub extern "win64" fn hook_skel_update(skel: usize) {
     if ACTIVE.load(Ordering::Acquire) {
         let a0 = ACTOR_SKEL[0].load(Ordering::Relaxed);
         let a1 = ACTOR_SKEL[1].load(Ordering::Relaxed);
@@ -7064,7 +7064,7 @@ pub extern "C" fn hook_skel_update(skel: usize) {
 
     let orig_addr = ORIG_SKEL_UPDATE.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "C" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
         orig(skel);
     }
 }
@@ -7134,7 +7134,7 @@ unsafe fn read_skeleton_core_bounds(skel: usize) -> Option<([f32; 3], [f32; 3])>
 /// Ensures strand-hair quantization AABB (`groom[+0x60..+0x6B]` + `*out_bbox`) tracks the active
 /// posed `SKEL_Head` / body skeleton in entity object space during kneeling and lying scenes so
 /// `smh_pose_0CS_UpdatePosePosition` never clamps hair vertices flat onto a stale standing box.
-pub extern "system" fn hook_update_groom_bbox(
+pub extern "win64" fn hook_update_groom_bbox(
     groom: usize,
     out_bbox: *mut [f32; 8],
     skel: usize,
@@ -7143,7 +7143,7 @@ pub extern "system" fn hook_update_groom_bbox(
 ) {
     let orig_addr = ORIG_SMH_UPDATE_BBOX.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(usize, *mut [f32; 8], usize, u32, u8) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(usize, *mut [f32; 8], usize, u32, u8) = unsafe { std::mem::transmute(orig_addr) };
         orig(groom, out_bbox, skel, lod, expand);
     }
 
@@ -7229,7 +7229,7 @@ pub extern "system" fn hook_update_groom_bbox(
     if b != 0 && is_valid_ptr(asset) {
         let flags24 = unsafe { rd::<u32>(asset + 0x24) }.unwrap_or(0);
         let has_extra = u8::from((flags24 & (1 << 10)) != 0);
-        let compute_fn: unsafe extern "system" fn(*mut [f32; 8], usize, usize, usize, *mut f32, u8) =
+        let compute_fn: unsafe extern "win64" fn(*mut [f32; 8], usize, usize, usize, *mut f32, u8) =
             unsafe { std::mem::transmute(b + RVA_SMH_COMPUTE_BBOX) };
         unsafe { compute_fn(&mut recomp.0, asset, actor_skel, 0, std::ptr::null_mut(), has_extra) };
         if recomp.0[0..3].iter().all(|v| v.is_finite()) && recomp.0[4..7].iter().all(|v| v.is_finite()) {
@@ -7288,7 +7288,7 @@ pub extern "system" fn hook_update_groom_bbox(
         && final_max.iter().all(|v| v.is_finite())
         && (0..3).all(|k| final_max[k] > final_min[k] + 0.01)
     {
-        let pack_fn: unsafe extern "system" fn(usize, *const [f32; 4], *const [f32; 4]) =
+        let pack_fn: unsafe extern "win64" fn(usize, *const [f32; 4], *const [f32; 4]) =
             unsafe { std::mem::transmute(b + RVA_SMH_PACK_BBOX) };
         let mn = Aligned4([final_min[0], final_min[1], final_min[2], 0.0]);
         let mx = Aligned4([final_max[0], final_max[1], final_max[2], 0.0]);
@@ -7349,10 +7349,10 @@ pub extern "system" fn hook_update_groom_bbox(
 /// `smh_sim` colliding against stale standing capsules) and clears `[out_dispatch + 0xEA] & 0x40`
 /// (resets sim state). On the first frame after scene exit, performs a one-shot reset of `0xEA`
 /// bit `6` while leaving `0xE8` bit `1` untouched so full `smh_sim` resumes cleanly from standing.
-pub extern "system" fn hook_smh_build_sim_dispatch(groom: usize, out_dispatch: *mut u8) {
+pub extern "win64" fn hook_smh_build_sim_dispatch(groom: usize, out_dispatch: *mut u8) {
     let orig_addr = ORIG_SMH_BUILD_SIM_DISPATCH.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: extern "system" fn(usize, *mut u8) = unsafe { std::mem::transmute(orig_addr) };
+        let orig: extern "win64" fn(usize, *mut u8) = unsafe { std::mem::transmute(orig_addr) };
         orig(groom, out_dispatch);
     }
     if !is_valid_ptr(groom) || !is_valid_ptr(out_dispatch as usize) {
@@ -7439,12 +7439,12 @@ fn secmo_active_actor_comp(ctx: usize) -> Option<usize> {
 /// Rockstar's original sync function (which natively switches `crmtNodeCloth` / `crmtNodeSecondaryMotion`
 /// into pure skinned mode), and immediately restores the exact original component fields so there is
 /// zero persistent mutation when the scene ends.
-pub extern "system" fn hook_secmo_sync_node_flags(ctx: usize, node: usize) {
+pub extern "win64" fn hook_secmo_sync_node_flags(ctx: usize, node: usize) {
     let orig_addr = ORIG_SECMO_SYNC_NODE_FLAGS.load(Ordering::Acquire);
     if orig_addr == 0 {
         return;
     }
-    let orig: extern "system" fn(usize, usize) = unsafe { std::mem::transmute(orig_addr) };
+    let orig: extern "win64" fn(usize, usize) = unsafe { std::mem::transmute(orig_addr) };
     if let Some(comp) = secmo_active_actor_comp(ctx) {
         unsafe {
             let p_1f0 = (comp + 0x1F0) as *mut u8;
@@ -7475,12 +7475,12 @@ pub extern "system" fn hook_secmo_sync_node_flags(ctx: usize, node: usize) {
 /// Ensures outfit/cloth rebuilds that occur while a scene is active (e.g. toggling undress mid-scene)
 /// also initialize `crmtNodeCloth` / `crmtNodeSecondaryMotion` cleanly into skinned mode, then
 /// immediately restores `[comp + 0x1F0]`.
-pub extern "system" fn hook_secmo_init_node_flags(ctx: usize, node: usize) {
+pub extern "win64" fn hook_secmo_init_node_flags(ctx: usize, node: usize) {
     let orig_addr = ORIG_SECMO_INIT_NODE_FLAGS.load(Ordering::Acquire);
     if orig_addr == 0 {
         return;
     }
-    let orig: extern "system" fn(usize, usize) = unsafe { std::mem::transmute(orig_addr) };
+    let orig: extern "win64" fn(usize, usize) = unsafe { std::mem::transmute(orig_addr) };
     if let Some(comp) = secmo_active_actor_comp(ctx) {
         unsafe {
             let p_1f0 = (comp + 0x1F0) as *mut u8;

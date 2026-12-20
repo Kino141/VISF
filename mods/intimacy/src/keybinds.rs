@@ -1113,6 +1113,9 @@ pub fn ini_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("BBC_INTIMACY_KEYS_INI").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(p));
     }
+    if let Some(root) = bbc_mods::platform::config_root() {
+        return Some(root.join("intimacy-keys.ini"));
+    }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
