@@ -2152,6 +2152,15 @@ fn register_switches() {
         get: || SCENE_TOASTS.load(Ordering::Relaxed),
         set: |on| SCENE_TOASTS.store(on, Ordering::Relaxed),
     });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.vocal_intensity",
+        label: "Vocal Intensity",
+        help: "Soft = moans only. Normal = the game's native screams & whimpers build up as scenes heat up. Wild = frequent screams & grunts.",
+        values: || audio::VocalIntensity::labels().iter().map(|&s| s.to_owned()).collect(),
+        get: audio::vocal_intensity_idx,
+        set: audio::set_vocal_intensity_idx,
+    });
     register(Switch {
         group: "Intimacy",
         key: "intimacy.flirt",

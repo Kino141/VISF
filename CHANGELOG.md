@@ -1,5 +1,14 @@
 # VISF Changelog
 
+## Unreleased
+- **More Varied Scene Vocals (Native Screams, Whimpers & Grunts):**
+  - New **Mod Settings → Intimacy → Vocal Intensity** choice (`intimacy.vocal_intensity`): **Soft** (moans only, previous behavior), **Normal** (default), **Wild**.
+  - Scenes now track a **heat** level that builds during sex/oral and cools during foreplay. As it rises, the partner occasionally voices the game's own `scream_panic_short`, `whimper`, `pain_low`, and (at high heat) `scream_panic` lines; the male partner adds `pain_low` / `pain_medium` grunts. No screams while a partner's mouth is busy (giving oral / 69) or during kissing.
+  - These context names come from the engine's own vocal-context switches (`0x142AA7F56`, `0x142AA7F5E`, `0x142AA7F70`, `0x142A8FA06`, `0x142A8FA12`). Which voice bank holds them per character can't be checked offline (`audio.rpf` is encrypted), so each cue tries three routes (pinned VOFX bank → streamed VOFX bank → the ped's own voice), drops a route after two failures, and falls back to a moan on the same beat — no silent gaps.
+  - Pins all **4** VOFX banks per character (`lucia_01..04`, `jason_01..04`, interleaved so both characters keep banks if wave slots run out) instead of 2, doubling the takes per context to 8, and never repeats the same bank twice in a row.
+  - Screams hold the facial mouth-open pulse longer (`face.rs` lip sync).
+  - Scene-end log line now reports `intense_ok` / `intense_fail` and per-route results, for example `f:scream_panic_short pinned=0/2 stream=3/0 native=0/0`.
+
 ## v0.1.19-wip (2026-12-18)
 - **Complete Non-Bed Animation Clipping, Alignment & Hand-Placement Polish (All 9 Non-Bed Packs — 79 Updated `.panim` Files):**
   - Completed the full sequential motion-strip audit and smooth periodic `.panim` keyframe + rigid-body whole-loop alignment pass across all **9 remaining non-bed packs** (`crib_couch`, `lucia_furniture_pleasure`, `crib_chair`, `crib_table`, `lucia_table_pleasure`, `public_wall`, `lucia_wall_pleasure`, `car_front`, `car_rear` — completing all **14 / 14 packs** alongside the 5 locked Bed packs from `v0.1.16-wip` / `v0.1.18-wip`).
