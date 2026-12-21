@@ -11,7 +11,9 @@
 
 ---
 
-## Current Features (v0.1.21-wip)
+## Current Features (v0.1.22-wip)
+
+**New in this update** — [Strangers](#strangers-on-jasons-phone) lets Jason save contacts after successful flirts and arrange another meetup through WhatUp!
 
 - **NEW — Dedicated SFM First-Person POV Pack (`sfm_pov_pack`, 7 Positions) & Whole-Pack Skipping Hotkeys:**
   - Adds a standalone **7-stage First-Person POV pack** (*SFM Doggy POV, Kneeling Blowjob POV, Mating Press POV, Cowgirl Ride POV, Reverse Cowgirl POV, Prone Bone POV, Standing Rear POV*) alongside all **14 existing 3rd-person packs** (untouched).
@@ -104,9 +106,9 @@
 
 ---
 
-## Strangers (unreleased)
+## Strangers on Jason’s phone
 
-Strangers ships inside the normal mod DLL for stock VODKA and LARP. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason)** on to meet new contacts.
+Strangers is included in the normal mod DLL for stock VODKA and LARP. It needs no separate setup or texture patch. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason)** on to meet new contacts.
 
 After a successful flirt, open Strangers on Jason's phone. Like a card to message the contact through WhatUp! and invite her back in her saved outfit. Press **Y** or **Delete** twice on a card to remove it. Restart to reuse a deleted slot.
 
@@ -144,11 +146,11 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 
 ### Option 2: Standalone Manual Install (VISF Only — Zero Other Mods)
 
-1. Download **`VISF-v0.1.21-wip.zip`**, **`Pester-UI-Patcher.exe`**, and **`Mandy-Areola-Patcher.exe`** from **[VISF Releases](../../releases)**.
-2. Extract **`VISF-v0.1.21-wip.zip`** into your compatibility layer folder:
+1. Download **`VISF-v0.1.22-wip.zip`** from **[VISF Releases](../../releases)**. The ZIP includes everything needed for Strangers.
+2. Extract **`VISF-v0.1.22-wip.zip`** into your compatibility layer folder:
    - **VODKA (flat layout):** place `xinput1_4.dll` and `bbc_mods.dll` next to `vodka.exe` in your VODKA root folder, and keep `mods\intimacy\packs\...` in the VODKA root folder (or use **BBC Mod Manager** to install automatically).
    - **LARP:** extract directly into your LARP root folder (`bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `mods\intimacy\packs\...` — never replaces `bin\larp.exe`).
-3. Run **`Pester-UI-Patcher.exe`** once (for Pester's 50 AI portraits + custom Pester & Fappages phone icons) and **`Mandy-Areola-Patcher.exe`** once (for Mandy's matching chest areolas).
+3. Optional for other features — download and run **`Pester-UI-Patcher.exe`** for Pester portraits and Pester & Fappages icons, or **`Mandy-Areola-Patcher.exe`** for Mandy's skin texture.
 4. Launch the Xbox title, open **Pause Menu → Mod Settings → Intimacy**, and toggle **Intimacy Framework** ON (or set `intimacy.enabled=1` in `mods.ini`).
 
 ---
@@ -160,7 +162,7 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 | Jack of Hearts Strip Club Shift (Clock In / Stage Pole / Private Dance / VIP Booth) | Native `CUiPrompt` (`E` / `G` / `B`) & Choice Modal | Native `CUiPrompt` (`Y` / `X` / `B`) & Choice Modal |
 | Lucia Street Twerk & Solicitation (Any Outdoor Street) | `T` *(on foot outdoors as Lucia/Mandy/Vicki, no Shift/Ctrl/Alt, no active companion)* | `LB + D-Pad Down` *(rebind VI OBody if using both)* |
 | Stripper Pole / Street Client Prompts | Native `CUiPrompt` (`E` / `G` / `B`) | Native `CUiPrompt` (`Y` / `X` / `B`) |
-| Open Pester / Fappages / WhatUp! | Phone controls (`Up` → select tile) | Phone controls (`D-Pad Up` → select tile) |
+| Open Strangers / Pester / Fappages / WhatUp! | Phone controls (`Up` → select tile) | Phone controls (`D-Pad Up` → select tile) |
 | Pester Swipe (Like / Dislike / Back) | Native on-screen hotkeys (`Enter` / `Backspace` / arrows) | Native on-screen buttons (`A` / `X` / `B`) |
 | Start with Partner at Safehouse / Crib Furniture / Public Wall | Prompt key (`E` / `F` per `controls.ini`) | `Y` (on foot near partner/furniture/wall) |
 | Parked Car — Front Seat / Hood / Trunk / Truck Bed / Side | Prompt key (`G` / `B` per `controls.ini`) | `X` (inside parked car or beside exterior) |

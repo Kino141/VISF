@@ -1,5 +1,16 @@
 # VISF Changelog
 
+## v0.1.22-wip (2026-12-20)
+
+### Strangers on Jason’s phone
+
+- After a successful street or club flirt, Jason can keep the contact’s name, portrait, outfit, and where and when they met. Open **Strangers** and like a card to message her through **WhatUp!** and arrange another meetup.
+- To enable it, open **Pause → Mod Settings → Intimacy**. Turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Leave **Club & Street Flirting (Jason)** on. Strangers is off by default.
+- Portraits use a single frame from the focused game window. The desktop is never captured. If capture is unavailable, the contact is still saved. The app works through the regular mod DLL on stock VODKA and LARP, with no extra installer.
+- Up to 31 contacts and their photos stay on your PC in the `strangers` folder beside the runner. Press **Y** or **Delete** twice on a card to remove it. Restart the game to reuse a deleted slot.
+
+Thanks to [kob-apps](https://github.com/fxceless/VISF/pull/33) for the original Strangers contribution.
+
 ## v0.1.21-wip (2026-12-19)
 - **NEW — Dedicated SFM First-Person POV Pack (`sfm_pov_pack` — 7 First-Person Positions, 15 Packs / 142 Total Positions):**
   - Added a brand-new standalone 7-stage First-Person POV animation pack (`packs/sfm_pov_pack/`: *SFM Doggy POV*, *SFM Kneeling Blowjob POV*, *SFM Mating Press POV*, *SFM Cowgirl Ride POV*, *SFM Reverse Cowgirl POV*, *SFM Prone Bone POV*, *SFM Standing Rear POV*) on top of all **14 existing 3rd-person packs** (which stay 100% untouched).
