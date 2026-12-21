@@ -39,6 +39,7 @@ mod phone;
 mod prompt;
 mod rva;
 mod skeleton;
+mod slap;
 mod strip_club;
 mod tuning;
 mod undress;
@@ -798,6 +799,13 @@ fn start_scene(
     NUDGE_MODE.store(2, Ordering::Relaxed);
     SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
+        // Switching pack/position mid-scene (same pair) keeps the scene clock, so rewards count the
+        // whole encounter.
+        let started_ms = if s.active && s.actor0 == actor0 && s.actor1 == actor1 && s.started_ms != 0 {
+            s.started_ms
+        } else {
+            now_ms()
+        };
         *s = SceneSession {
             active: true,
             from_mandy_sink,
@@ -815,7 +823,7 @@ fn start_scene(
             stage_idx: 0,
             speed,
             strip_level: applied_strip,
-            started_ms: now_ms(),
+            started_ms,
         };
     }
 
@@ -1154,6 +1162,10 @@ fn stop_scene(reason: &str) {
     strip_club::on_scene_stopped(reason == "user exit");
     scene_toast("INTIMACY", "Scene ended - outfits & controls restored", 3.0);
     tracing::info!("intimacy: scene STOPPED ({reason}); outfits & camera restored");
+    let random_partner = finisher::take_random_partner();
+    if completed && !player_is_lucia && random_partner != 0 && (random_partner == a0 || random_partner == a1) {
+        finisher::queue_panic(now);
+    }
     if completed {
         finisher::on_scene_completed(
             finisher::Completion {
@@ -1722,10 +1734,11 @@ fn tick_frame() {
         if quick_start {
             if let Some(player) = local_player_ped() {
                 if let Some(ppos) = entity_world_pos(player) {
-                    let partner = bootycall::active_scene_partner_ped()
+                    let known = bootycall::active_scene_partner_ped()
                         .and_then(|ped| entity_world_pos(ped).map(|pos| (ped, pos)))
-                        .or_else(|| find_mandy_near(player, ppos, 14.0))
-                        .or_else(|| find_nearest_ped(player, ppos, 8.0));
+                        .or_else(|| find_mandy_near(player, ppos, 14.0));
+                    let is_random = known.is_none();
+                    let partner = known.or_else(|| find_nearest_ped(player, ppos, 8.0));
                     if let Some((ped, _pos)) = partner {
                         // Anchor directly where player is standing, refined via native WorldProbe against
                         // floor surface height and nearby walls/furniture.
@@ -1747,6 +1760,8 @@ fn tick_frame() {
                             None,
                             None,
                         );
+                        let stranger = is_random && !rva::is_jason_ped(ped) && !rva::is_lucia_ped(ped);
+                        finisher::mark_random_partner(if stranger && is_scene_active() { ped } else { 0 });
                     } else {
                         undress::request_toast("INTIMACY", "No partner NPC nearby (within 8m)", 3.0);
                         tracing::info!("intimacy: quick-start pressed but no nearby partner ped found within 8 m");

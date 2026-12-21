@@ -16,6 +16,9 @@
 //!    `intimacy.afterglow`.
 //! 4. **Relationship:** a finished scene between Jason and Lucia raises the game's Jason/Lucia
 //!    relationship score (`relationship_boost` points, through the game's own score setter).
+//! 6. **Aftermath (Jason, random encounters):** after a finished Quick Start scene with a random
+//!    stranger, everyone nearby panics and runs from him, as if he had fired a gun. See
+//!    [`queue_panic`].
 //! 5. **Mess:** as he finishes, a short white burst from his hips toward her, then white residue
 //!    that stays on her pelvis for `[mess] seconds` (default 60), following her even after the
 //!    scene ends. It is the game's own particle effects re-emitted on her pelvis bone (the blood /
@@ -27,7 +30,7 @@
 //! Cash and invincibility run on the script thread under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::audio::{CTX_MOAN_INTIMATE, CTX_PAIN_LOW, CTX_PAIN_MEDIUM, CTX_SIGH_HIGH, CTX_SIGH_LOW};
 
@@ -672,9 +675,97 @@ unsafe fn pump_mess_locked(now_ms: u64) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Aftermath of a random encounter
+
+/// The stranger picked by Quick Start for the current scene (`0` = not a random encounter).
+static RANDOM_PARTNER: AtomicUsize = AtomicUsize::new(0);
+/// `now_ms` at which the bystanders panic (`0` = nothing queued).
+static PANIC_AT_MS: AtomicU64 = AtomicU64::new(0);
+/// Most peds sent running in one panic.
+const PANIC_MAX_PEDS: usize = 24;
+/// Panic starts this long after the scene ends, once outfits and controls are restored.
+const PANIC_DELAY_MS: u64 = 900;
+
+/// Quick Start chose `ped`, a random stranger, as the partner.
+pub fn mark_random_partner(ped: usize) {
+    RANDOM_PARTNER.store(ped, Ordering::Release);
+}
+
+/// Takes (and clears) the random partner of the scene that just ended.
+pub fn take_random_partner() -> usize {
+    RANDOM_PARTNER.swap(0, Ordering::AcqRel)
+}
+
+/// Queues the bystander panic after Jason finishes with a random stranger.
+pub fn queue_panic(now_ms: u64) {
+    if crate::tuning::get().panic_radius_m <= 0.0 {
+        return;
+    }
+    PANIC_AT_MS.store(now_ms + PANIC_DELAY_MS, Ordering::Release);
+    tracing::info!("intimacy[aftermath]: bystander panic queued");
+}
+
+/// Where a ped at `pos` runs to: `dist` metres straight away from `from` (a fixed spread when
+/// standing on top of it).
+fn flee_target(pos: Vec3, from: Vec3, dist: f32, spread: u32) -> Vec3 {
+    let mut dx = pos.x - from.x;
+    let mut dy = pos.y - from.y;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 0.5 {
+        let a = (spread % 360) as f32 * std::f32::consts::PI / 180.0;
+        (dx, dy) = (a.cos(), a.sin());
+    } else {
+        (dx, dy) = (dx / len, dy / len);
+    }
+    Vec3::new(pos.x + dx * dist, pos.y + dy * dist, pos.z)
+}
+
+/// Sends everyone near the player running away from him.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn run_panic_locked() {
+    let tune = crate::tuning::get();
+    let Some(player) = crate::rva::local_player_ped() else { return };
+    let Some(ppos) = crate::rva::entity_world_pos(player) else { return };
+    let mut peds = Vec::new();
+    crate::rva::for_each_live_ped(player, |ped, pos, _| {
+        if pos.dist(ppos) <= tune.panic_radius_m
+            && !crate::rva::is_ped_dead_or_dying(ped)
+            && crate::rva::ped_current_vehicle(ped).is_none()
+            && !crate::rva::is_jason_ped(ped)
+            && !crate::rva::is_lucia_ped(ped)
+        {
+            peds.push((ped, pos));
+        }
+    });
+    peds.sort_by(|a, b| a.1.dist(ppos).total_cmp(&b.1.dist(ppos)));
+    peds.truncate(PANIC_MAX_PEDS);
+    let mut sent = 0;
+    for (i, &(ped, pos)) in peds.iter().enumerate() {
+        let to = flee_target(pos, ppos, tune.panic_flee_m, (i as u32).wrapping_mul(137));
+        unsafe {
+            let _ = crate::rva::set_ped_blocking_non_temp_events_locked(ped, false);
+            let _ = crate::rva::clear_ped_tasks_real_locked(ped);
+            if crate::rva::task_follow_nav_mesh_to_coord_locked(ped, to, 3.0, 20_000, 2.0, crate::rva::DEFAULT_NAVMESH_FINAL_HEADING) {
+                sent += 1;
+            }
+        }
+    }
+    if sent > 0 {
+        crate::scene_toast("PANIC", &format!("{sent} bystander(s) ran"), 3.0);
+    }
+    tracing::info!("intimacy[aftermath]: {sent} of {} ped(s) within {} m sent running", peds.len(), tune.panic_radius_m);
+}
+
 /// Script-thread work is pending: a payout, a relationship boost, a new Afterglow, or an Afterglow
 /// to expire.
 pub fn has_script_work() -> bool {
+    let panic_at = PANIC_AT_MS.load(Ordering::Acquire);
+    if panic_at != 0 && crate::now_ms() >= panic_at {
+        return true;
+    }
     if PENDING_PAY_USD.load(Ordering::Acquire) != 0
         || PENDING_AFTERGLOW_MS.load(Ordering::Acquire) != 0
         || PENDING_RELATIONSHIP.load(Ordering::Acquire) != 0
@@ -708,6 +799,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
     if MESS_PENDING.load(Ordering::Acquire) {
         unsafe { pump_mess_locked(now_ms) };
+    }
+
+    let panic_at = PANIC_AT_MS.load(Ordering::Acquire);
+    if panic_at != 0 && now_ms >= panic_at && PANIC_AT_MS.compare_exchange(panic_at, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        unsafe { run_panic_locked() };
     }
 
     let points = PENDING_RELATIONSHIP.swap(0, Ordering::AcqRel);
@@ -781,6 +877,15 @@ unsafe fn end_afterglow_locked() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flee_target_points_away_from_the_player() {
+        let t = flee_target(Vec3::new(3.0, 4.0, 1.0), Vec3::ZERO, 40.0, 0);
+        assert!((t.x - 27.0).abs() < 1e-3 && (t.y - 36.0).abs() < 1e-3 && t.z == 1.0);
+        // On top of the player: still runs somewhere, the full distance.
+        let t = flee_target(Vec3::ZERO, Vec3::ZERO, 40.0, 90);
+        assert!((t.x.hypot(t.y) - 40.0).abs() < 1e-3);
+    }
 
     const D: Tuning = Tuning::DEFAULT;
 

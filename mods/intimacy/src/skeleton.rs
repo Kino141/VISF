@@ -530,6 +530,20 @@ impl ButtSpringSide {
     }
 }
 
+/// Plays the slap sound each time his hips meet hers on a vaginal/anal stage (every thrust).
+fn detect_slap(st: &mut DriverState) {
+    if !st.contact_mode.is_pelvic_penetration() {
+        return;
+    }
+    let (Some(p0), Some(p1)) = (actor_pelvis_world(0), actor_pelvis_world(1)) else { return };
+    let tune = crate::tuning::get();
+    let d = p0.sub(p1).len_sq().sqrt();
+    let dt = st.last_dt_secs.clamp(0.004, 0.05);
+    if let Some(s) = st.butt_phys.slap.step_with(d, dt, st.sim_frame, crate::now_ms(), 0.05, tune.slap_min_gap_ms) {
+        crate::slap::trigger(s);
+    }
+}
+
 /// Tracks inter-pelvis separation to detect crisp thrust bottom-out local minima for
 /// elastic glute slap shockwaves even when the female torso is braced still on a bed/table.
 struct ThrustImpactTracker {
@@ -554,6 +568,19 @@ impl ThrustImpactTracker {
     }
 
     fn step(&mut self, dist: f32, dt: f32, sim_frame: u64, now_ms: u64) -> Option<f32> {
+        self.step_with(dist, dt, sim_frame, now_ms, 0.09, 260)
+    }
+
+    /// [`Self::step`] with an explicit approach-speed threshold (m/s) and minimum gap between hits.
+    fn step_with(
+        &mut self,
+        dist: f32,
+        dt: f32,
+        sim_frame: u64,
+        now_ms: u64,
+        min_peak: f32,
+        min_gap_ms: u64,
+    ) -> Option<f32> {
         if !dist.is_finite() || !(0.05..=0.85).contains(&dist) {
             return None;
         }
@@ -581,8 +608,8 @@ impl ThrustImpactTracker {
         let mut fired = None;
         if smooth_v < -0.04 {
             self.peak_approach = self.peak_approach.max(-smooth_v);
-        } else if self.prev_vel < -0.025 && smooth_v >= -0.015 && self.peak_approach > 0.09 {
-            if now_ms.saturating_sub(self.last_impact_ms) >= 260 {
+        } else if self.prev_vel < -0.025 && smooth_v >= -0.015 && self.peak_approach > min_peak {
+            if now_ms.saturating_sub(self.last_impact_ms) >= min_gap_ms {
                 self.last_impact_ms = now_ms;
                 let strength = ((self.peak_approach - 0.07) / 0.45).clamp(0.45, 1.0);
                 fired = Some(strength);
@@ -597,6 +624,8 @@ impl ThrustImpactTracker {
 struct ButtPhysicsState {
     sides: [ButtSpringSide; 2],
     thrust: ThrustImpactTracker,
+    /// Separate hip-contact detector for the slap sound (runs with butt physics off too).
+    slap: ThrustImpactTracker,
 }
 
 impl ButtPhysicsState {
@@ -604,12 +633,14 @@ impl ButtPhysicsState {
         Self {
             sides: [ButtSpringSide::new(), ButtSpringSide::new()],
             thrust: ThrustImpactTracker::new(),
+            slap: ThrustImpactTracker::new(),
         }
     }
 
     fn reset(&mut self) {
         self.sides = [ButtSpringSide::new(), ButtSpringSide::new()];
         self.thrust = ThrustImpactTracker::new();
+        self.slap = ThrustImpactTracker::new();
     }
 }
 
@@ -2899,6 +2930,7 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
         // `BakedPlayback` 1:1 with zero runtime pose distortion or shoulder spaghetti!
         let _ = (apply_arm_torso_clearance as unsafe fn(usize, usize, &DriverState, i32), split);
         if idx == 1 {
+            detect_slap(&mut st);
             unsafe { publish_vaginal_target(skel, &st) };
             if st.oral_role.female_gives_oral() {
                 unsafe { publish_oral_mouth_target(skel, &st) };

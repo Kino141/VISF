@@ -62,6 +62,18 @@ pub struct Tuning {
     pub mess_fx: [u32; MESS_FX_MAX],
     pub mess_fx_count: u8,
 
+    // [sound]
+    /// Slap loudness (0 = off, 1 = full scale, above 1 = louder with soft clipping).
+    pub slap_volume: f32,
+    /// Shortest time between two slaps.
+    pub slap_min_gap_ms: u64,
+
+    // [aftermath]
+    /// After a random Quick Start encounter as Jason, peds this close run (0 = off).
+    pub panic_radius_m: f32,
+    /// How far they run.
+    pub panic_flee_m: f32,
+
     // [camera]
     pub pov_look_limit_deg: f32,
     pub pov_mouse_sensitivity: f32,
@@ -90,7 +102,7 @@ impl Tuning {
         female_breath_ms: 3_600,
         female_disgusted_chance: 0.3,
 
-        min_scene_secs: 30,
+        min_scene_secs: 10,
         full_pay_scene_secs: 300,
         pay_small: (20, 60),
         pay_normal: (50, 150),
@@ -107,6 +119,12 @@ impl Tuning {
         mess_fx_asset: 0,
         mess_fx: [0; MESS_FX_MAX],
         mess_fx_count: 0,
+
+        slap_volume: 1.6,
+        slap_min_gap_ms: 150,
+
+        panic_radius_m: 25.0,
+        panic_flee_m: 45.0,
 
         pov_look_limit_deg: 70.0,
         pov_mouse_sensitivity: 1.0,
@@ -225,6 +243,12 @@ impl Tuning {
                 self.mess_fx_count = names.len().min(MESS_FX_MAX) as u8;
             }
 
+            "sound.slap_volume" => self.slap_volume = f(v)?,
+            "sound.slap_min_gap_ms" => self.slap_min_gap_ms = u(v)?,
+
+            "aftermath.panic_radius_meters" => self.panic_radius_m = f(v)?,
+            "aftermath.panic_flee_meters" => self.panic_flee_m = f(v)?,
+
             "camera.pov_look_limit_degrees" => self.pov_look_limit_deg = f(v)?,
             "camera.pov_mouse_sensitivity" => self.pov_mouse_sensitivity = f(v)?,
             "camera.pov_stick_sensitivity" => self.pov_stick_sensitivity = f(v)?,
@@ -273,6 +297,12 @@ impl Tuning {
         self.mess_burst_scale = self.mess_burst_scale.clamp(0.05, 3.0);
         self.mess_residue_scale = self.mess_residue_scale.clamp(0.02, 2.0);
         self.mess_residue_interval_ms = self.mess_residue_interval_ms.clamp(150, 5_000);
+
+        self.slap_volume = self.slap_volume.clamp(0.0, 4.0);
+        self.slap_min_gap_ms = self.slap_min_gap_ms.clamp(60, 2_000);
+
+        self.panic_radius_m = self.panic_radius_m.clamp(0.0, 80.0);
+        self.panic_flee_m = self.panic_flee_m.clamp(10.0, 150.0);
 
         self.pov_look_limit_deg = self.pov_look_limit_deg.clamp(5.0, 85.0);
         self.pov_mouse_sensitivity = self.pov_mouse_sensitivity.clamp(0.05, 10.0);
@@ -476,6 +506,20 @@ pub fn default_ini_text() -> String {
          ; fx_asset = core\n\
          ; effects = {}\n\
          \n\
+         [sound]\n\
+         ; Skin slap on every thrust (vaginal / anal positions). 0 = off, 1.0 = full volume, higher =\n\
+         ; louder still (soft-clipped, up to 4.0). Your own sounds: put slap*.wav files in\n\
+         ; mods\\intimacy\\sounds\\ (picked at random; restart the game after adding them).\n\
+         slap_volume = {}\n\
+         ; Shortest time between two slaps (ms).\n\
+         slap_min_gap_ms = {}\n\
+         \n\
+         [aftermath]\n\
+         ; After Jason finishes a Quick Start scene with a random stranger, everyone within this many\n\
+         ; meters panics and runs from him (0 = off), this far.\n\
+         panic_radius_meters = {}\n\
+         panic_flee_meters = {}\n\
+         \n\
          [camera]\n\
          ; First-person (POV) free look limit, each way, in degrees (5 - 85).\n\
          pov_look_limit_degrees = {}\n\
@@ -516,6 +560,10 @@ pub fn default_ini_text() -> String {
         d.mess_residue_scale,
         d.mess_residue_interval_ms,
         MESS_FX_DEFAULT.join(", "),
+        d.slap_volume,
+        d.slap_min_gap_ms,
+        d.panic_radius_m,
+        d.panic_flee_m,
         d.pov_look_limit_deg,
         d.pov_mouse_sensitivity,
         d.pov_stick_sensitivity,
