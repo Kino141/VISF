@@ -1,10 +1,14 @@
 # VISF Changelog
 
 ## Unreleased
+- **Merged upstream v0.1.20–v0.1.24 (fxceless/VISF):**
+  - The POV camera keeps upstream's SFM first-person-pack framing, with the ±70° free look applied on top of it.
+  - *End Scene*: the first press starts the finisher and a second press skips it. With finishers off, upstream's 0.5 s delayed exit is used.
+  - Lucia's paying incall clients are paid by upstream's client payout only; `[lucia_earns]` skips them, so they don't pay twice.
 - **Who Pays Whom (`finisher::scene_money`, new `intimacy-tuning.ini` sections):** after a finished scene the money now depends on who is playing and where the partner came from. Each companion spec carries a `CompanionSource` (Mandy, Story, Fappages, Pester, Flirt). Every amount is a dollar range that grows with scene length (minimum at `min_scene_seconds`, maximum at `full_pay_scene_seconds`), and each section is commented in the file.
   - **Jason pays (`[jason_pays]`, default $60–250):** Pester dates, flirt pickups, Quick Start strangers and Mandy (`pay_mandy = 1`) now cost Jason money, with a "PAID HER -$N" toast. If the Wallet is empty, she leaves unpaid. Fappages escorts still charge their ad rate when dismissed. Scenes with Lucia, escort jobs, club VIP and Mandy mission scenes cost nothing extra. `enabled = 0` brings back Jason's Cut (he earns instead).
   - **Lucia earns (`[lucia_earns]`):** after every finished scene with a Pester date ($150–400) or a Fappages man ($250–700). Lucia no longer pays the Fappages ad rate when she dismisses him.
-  - **Arranged scenes (`[arrange]`, new **Arrange** hotkey, default **Ctrl+F8** / **LB+D-pad Down** out of scenes, also in Mod Settings and `intimacy-keys.ini` as `arrange` / `pad_arrange`):**
+  - **Arranged scenes (`[arrange]`, new **Arrange** hotkey, default **Ctrl+F8** / **LB+D-pad Right** out of scenes (not D-pad Down, which is Lucia's street twerk), also in Mod Settings and `intimacy-keys.ini` as `arrange` / `pad_arrange`):**
     - Playing **Jason** with Lucia within `radius_meters` (12): Lucia is given to the nearest man near her. Jason earns $300–900.
     - Playing **Lucia** with Jason nearby: she offers the nearest woman to Jason. Lucia earns $200–600.
     - The player watches the scene (same packs, camera and finisher), and the payout comes after *End Scene*.
@@ -46,6 +50,60 @@
   - Pins all **4** VOFX banks per character (`lucia_01..04`, `jason_01..04`, interleaved so both characters keep banks if wave slots run out) instead of 2, doubling the takes per context to 8, and never repeats the same bank twice in a row.
   - Screams hold the facial mouth-open pulse longer (`face.rs` lip sync).
   - Scene-end log line now reports `intense_ok` / `intense_fail` and per-route results, for example `f:scream_panic_short pinned=0/2 stream=3/0 native=0/0`.
+
+## v0.1.24-wip (2026-12-21)
+
+### Tempesta front trunk crash
+
+- Fixed a crash that could occur when closing the Tempesta’s front trunk with a partner nearby. Thanks to [MrManinBlack1337](https://github.com/fxceless/bbc-mods/issues/81) for the report and logs.
+- If a low or moving hood or trunk lid leaves too little room for a vehicle prompt, VISF skips that check. The prompt can return as soon as the panel is in a usable position. You can leave **Jason & Lucia Prompts** on.
+
+## v0.1.23-wip (2026-12-20)
+
+### Jason & Lucia Prompts
+
+- Open **Pause → Mod Settings → Intimacy** and turn **Jason & Lucia Prompts** off to hide **Spend Time** and partner prompts at furniture, by walls, and inside or near parked vehicles. The setting works when playing as either character.
+- **Send Home** remains available for invited partners. Manual shortcuts and prompts for other contacts still work.
+- The switch starts on and remembers your choice. To hide only apartment furniture prompts, leave this switch on and turn **Apartment Furniture Prompts** off.
+
+## v0.1.22-wip (2026-12-20)
+
+### Strangers on Jason’s phone
+
+- After a successful street or club flirt, Jason can keep the contact’s name, portrait, outfit, and where and when they met. Open **Strangers** and like a card to message her through **WhatUp!** and arrange another meetup.
+- To enable it, open **Pause → Mod Settings → Intimacy**. Turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Leave **Club & Street Flirting (Jason)** on. Strangers is off by default.
+- Portraits use a single frame from the focused game window. The desktop is never captured. If capture is unavailable, the contact is still saved. The app works through the regular mod DLL on stock VODKA and LARP, with no extra installer.
+- Up to 31 contacts and their photos stay on your PC in the `strangers` folder beside the runner. Press **Y** or **Delete** twice on a card to remove it. Restart the game to reuse a deleted slot.
+
+Thanks to [kob-apps](https://github.com/fxceless/VISF/pull/33) for the original Strangers contribution.
+
+## v0.1.21-wip (2026-12-19)
+- **NEW — Dedicated SFM First-Person POV Pack (`sfm_pov_pack` — 7 First-Person Positions, 15 Packs / 142 Total Positions):**
+  - Added a brand-new standalone 7-stage First-Person POV animation pack (`packs/sfm_pov_pack/`: *SFM Doggy POV*, *SFM Kneeling Blowjob POV*, *SFM Mating Press POV*, *SFM Cowgirl Ride POV*, *SFM Reverse Cowgirl POV*, *SFM Prone Bone POV*, *SFM Standing Rear POV*) on top of all **14 existing 3rd-person packs** (which stay 100% untouched).
+  - **Scoped First-Person POV Camera & Automatic Torso/Chest-Hair Hiding (`"first_person_pack": true`):**
+    - Entering `sfm_pov_pack` (via pack switch or swiping across stages) saves your current 3rd-person camera mode, switches automatically into the pose-aware **SFM First-Person POV** camera (with C1-continuous clearance guards, subtle thrust-impact lunge nod, and automatic temporary hiding of `BODYUPPERS` + verified upper body/chest-hair slots while keeping `BODYLOWERS` and `MALE_GENITALS` 100% visible), and stays active while swiping through all 7 POV stages.
+    - Leaving `sfm_pov_pack` (jumping packs, swiping past Stage 7 or back past Stage 1, cycling camera manually via `F6` / `LB + RB`, or exiting the scene) immediately restores your saved 3rd-person camera (`Orbit` / `Cinematic Close-Up` / etc.) and restores Jason's upper body and chest hair atomically.
+    - All **14 existing 3rd-person packs** keep their exact default 3rd-person `Orbit` camera and never auto-switch into POV or hide upper-body meshes.
+- **NEW — Whole-Pack Skipping Hotkeys (Keyboard + Controller + Pause Menu Mod Settings):**
+  - Jump directly between whole animation packs mid-scene without swiping through every stage:
+    - **Keyboard:** **`\` (Backslash) / `Insert`** for **Next Pack** (`Insert` on TKL/60%) and **`Delete`** for **Previous Pack** (live-rebindable in `intimacy-keys.ini` and **Pause Menu → Mod Settings → Intimacy**).
+    - **Controller:** **`LB + X` / `L1 + Square`** for **Next Pack** and **`LB + A` / `L1 + Cross`** for **Previous Pack** (`RB + X` / `RB + A` when controller modifiers are swapped).
+  - Scene notifications now display the full pack name and index (`Pack X/Y: <Pack Name>`) alongside stage and pack controls.
+- **Live-verified in-game** on **VODKA** across pack switching, stage swiping, camera transitions, and upper-body/chest-hair hide & restore.
+
+## v0.1.20-wip (2026-12-19) — HUGE WIP Update
+- **NEW (BIG WIP) — Lucia Reversed Escort / Stripper Incall App & Apartment Client Entertainment Loop (Lucia, Mandy & Vicki):**
+  - **Reversed Lucia Fappages Mode (`Take Paying Clients (Earn Cash)` — Default for Lucia):** List **Lucia** directly on **Fappages** (`Row 0: Manage My Escort Listing` via native 3-choice modal: **Standard `$250–$450`**, **VIP High-Roller `$400–$750`**, or **Paused / Offline**) and accept any of **9 paying male clients** requesting **Private Pole Shows**, **Private Couch Lap Dances**, or **Full VIP Incalls** (with periodic ambient incoming client phone alerts + native `Text_Alert` chime). Legacy `Hire Male Escorts (Pay Cash)` mode stays available anytime under **Pause Menu → Mod Settings → Intimacy → Lucia Fappages Mode**.
+  - **Native WhatUp! Acceptance & Apartment Arrival:** Reversed client-to-Lucia WhatUp! chat dispatches clients cleanly through your apartment's verified inside foyer/doorway (works across all **15 safehouses**; when away from home, GPS routes to Crosstown Apartment and the client walks in as soon as you enter any safehouse).
+  - **Private Apartment Pole Shows & 3D Flying Cash Tips:** Walk up to your Crosstown apartment stripper pole with a paying client (`[Y / E] Dance on Pole for Client`) — he steps to an open viewing spot, plays `makeitrain`, **throws live 3D `anm_paper` flying dollar bills** toward Lucia, tips real persisted Wallet cash (`+$25–$75`), and pays his full booking rate on completion (`>= 8s`).
+  - **Private Floor / Twerk & Strip Show (Works in ANY Apartment/House Without a Pole):** Stand near any paying client (`[Y / E] Entertain <Name> (Dance / VIP)`) or press **`T`** / **`LB + D-Pad Down`** anytime to perform a private floor/twerk & strip show (`[Y / E]` Next Dance Style, `[X / G]` Strip Top / Naked / Restore, `[B]` Finish Show) with the same live `makeitrain` audience, **3D `anm_paper` cash bills**, live Wallet tips, and full booking payout (`>= 8s`).
+  - **Private Apartment Couch / Chair Lap Dances & Full VIP Upsell:** Interact with any safehouse couch or chair with a paying client for a native 3-choice modal (**Give Private Lap Dance** / **Full VIP Session — VISF** / **Not Now**), using native paired `1m_1f` lap-dance clips directly on your apartment couch/chair (`[Y / E]` Next Move, `[X / G]` VIP Happy Ending `+$250` / Strip, `[B]` Finish & Collect Cash). Completing any VISF scene credits real persisted Green Wallet cash (base rate + optional `+$250` VIP upsell, with anti-double-pay guards and zero deduction on **Send Home**).
+- **Interior Doorway Spawn Fix & Stuck-Spawn Auto-Rescue:**
+  - Fixed Crosstown Story Apartment (`nm16_apt_1_gfa_bespoke`) interior spawn resolution so companions spawn inside the verified open foyer instead of behind the locked front entrance door, added player-side door validation across all safehouses, and added a 4.5s stuck-spawn auto-rescue to an unobstructed same-room spot.
+- **Merged Community Fixes & Enhancements (`bbc-mods` PR #59 & PR #70):**
+  - **DualSense & Controller Haptics/Rumble (`Bd105`):** Added PlayStation DualSense support, animation-synced pelvis thrust-impact haptics, 4-level **Controller Rumble** selector (`Off / Low / Medium / High`, default `Low`), WhatUp! deferred transition retry, and 0.5s scene exit delay.
+  - **`CPedGroup` Cache Fallback (`mxft`):** Cached the player's last valid `CPedGroup` handle so companions still join and follow reliably even if `GET_PED_GROUP_INDEX` returns null after an earlier dismissal.
+- **Note:** This is a **major Work-In-Progress (WIP)** feature drop — feedback and edge-case reports welcome. Live-verified on **VODKA** (`128/128` unit tests passing).
 
 ## v0.1.19-wip (2026-12-18)
 - **Complete Non-Bed Animation Clipping, Alignment & Hand-Placement Polish (All 9 Non-Bed Packs — 79 Updated `.panim` Files):**

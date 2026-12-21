@@ -2264,6 +2264,14 @@ static ACTOR_PELVIS_WORLD: [[AtomicU32; 3]; 2] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
 
+/// Returns the timestamp (`now_ms`) and normalized strength (`0.0..1.0`) of the latest
+/// thrust-impact peak (used by `camera.rs` for subtle SFM POV handheld lunge on hip-to-glute slam).
+pub fn last_thrust_impact() -> (u64, f32) {
+    let ms = LAST_THRUST_IMPACT_MS.load(Ordering::Acquire);
+    let strength = f32::from_bits(LAST_THRUST_IMPACT_STRENGTH_BITS.load(Ordering::Relaxed));
+    (ms, if strength.is_finite() { strength } else { 0.0 })
+}
+
 /// Returns jitter-free sampled `.panim` pelvis world position for actor `0` or `1`.
 pub fn actor_pelvis_world(idx: usize) -> Option<Vec3> {
     if idx >= 2 || !ACTOR_PELVIS_VALID[idx].load(Ordering::Acquire) {
@@ -2298,6 +2306,28 @@ pub fn scene_look_center() -> Option<Vec3> {
         (Some(p), None) | (None, Some(p)) => Some(p.add(Vec3::new(0.0, 0.0, 0.12))),
         (None, None) => None,
     }
+}
+
+/// Returns the live 3D world distance (in meters) between both active actors' sampled `.panim`
+/// pelvis positions, used to fire animation-synced thrust/contact haptics on actual body impact.
+pub fn actor_pelvis_distance() -> Option<f32> {
+    if !ACTOR_PELVIS_VALID[0].load(Ordering::Acquire)
+        || !ACTOR_PELVIS_VALID[1].load(Ordering::Acquire)
+    {
+        return None;
+    }
+    let p0 = Vec3::new(
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][2].load(Ordering::Relaxed)),
+    );
+    let p1 = Vec3::new(
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][2].load(Ordering::Relaxed)),
+    );
+    let d = p0.dist(p1);
+    d.is_finite().then_some(d)
 }
 
 /// Stops overriding poses immediately and releases both actor skeletons back to vanilla animation.

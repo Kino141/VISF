@@ -569,7 +569,7 @@ pub fn default_ini_text() -> String {
          fappages_max = {}\n\
          \n\
          [arrange]\n\
-         ; Arrange hotkey (Ctrl+F8 / LB+D-pad Down by default, see intimacy-keys.ini): with the other\n\
+         ; Arrange hotkey (Ctrl+F8 / LB+D-pad Right by default, see intimacy-keys.ini): with the other\n\
          ; protagonist within radius_meters, Jason gives Lucia to the nearest man, or Lucia offers the\n\
          ; nearest woman to Jason. You watch; the player is paid after the finished scene.\n\
          radius_meters = {}\n\

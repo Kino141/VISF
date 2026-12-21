@@ -43,6 +43,7 @@ pub enum Action {
     NextStage,
     PrevStage,
     NextPack,
+    PrevPack,
     SpeedUp,
     SpeedDown,
     CycleCamera,
@@ -79,6 +80,7 @@ impl Action {
         Action::NextStage,
         Action::PrevStage,
         Action::NextPack,
+        Action::PrevPack,
         Action::SpeedUp,
         Action::SpeedDown,
         Action::CycleCamera,
@@ -115,6 +117,7 @@ impl Action {
             Self::NextStage => "next_stage",
             Self::PrevStage => "prev_stage",
             Self::NextPack => "next_pack",
+            Self::PrevPack => "prev_pack",
             Self::SpeedUp => "speed_up",
             Self::SpeedDown => "speed_down",
             Self::CycleCamera => "cycle_camera",
@@ -383,6 +386,7 @@ pub enum PadAction {
     NextStage,
     PrevStage,
     NextPack,
+    PrevPack,
     SpeedUp,
     SpeedDown,
     CycleCamera,
@@ -404,6 +408,7 @@ impl PadAction {
         PadAction::NextStage,
         PadAction::PrevStage,
         PadAction::NextPack,
+        PadAction::PrevPack,
         PadAction::SpeedUp,
         PadAction::SpeedDown,
         PadAction::CycleCamera,
@@ -425,6 +430,7 @@ impl PadAction {
             Self::NextStage => "pad_next_stage",
             Self::PrevStage => "pad_prev_stage",
             Self::NextPack => "pad_next_pack",
+            Self::PrevPack => "pad_prev_pack",
             Self::SpeedUp => "pad_speed_up",
             Self::SpeedDown => "pad_speed_down",
             Self::CycleCamera => "pad_cycle_camera",
@@ -474,6 +480,15 @@ impl PadBind {
         }
     }
 
+    /// Dual PlayStation + Xbox label for Pause Menu / Mod Settings UI display.
+    pub fn format_display(self) -> String {
+        match (self.modifier, self.button) {
+            (_, 0) => "None".to_owned(),
+            (0, b) => pad_btn_to_display_name(b).to_owned(),
+            (m, b) => format!("{}+{}", pad_btn_to_display_name(m), pad_btn_to_display_name(b)),
+        }
+    }
+
     pub fn parse_ini(raw: &str) -> Option<Self> {
         let t = raw.trim();
         if t.is_empty() || t.eq_ignore_ascii_case("none") || t == "0" {
@@ -518,7 +533,8 @@ impl Bindings {
         keys[Action::SendHome.idx()] = KeyPair::NONE;
         keys[Action::NextStage.idx()] = KeyPair::dual(0xDD, 0x21); // ], PageUp
         keys[Action::PrevStage.idx()] = KeyPair::dual(0xDB, 0x22); // [, PageDown
-        keys[Action::NextPack.idx()] = KeyPair::NONE;
+        keys[Action::NextPack.idx()] = KeyPair::dual(0xDC, 0x2D); // Backslash (\), Insert
+        keys[Action::PrevPack.idx()] = KeyPair::single(0x2E); // Delete
         keys[Action::SpeedUp.idx()] = KeyPair::dual(0xBB, 0x6B); // Plus (=), NumpadAdd
         keys[Action::SpeedDown.idx()] = KeyPair::dual(0xBD, 0x6D); // Minus (-), NumpadSub
         keys[Action::CycleCamera.idx()] = KeyPair::single(0x75); // F6
@@ -554,6 +570,7 @@ impl Bindings {
 
         // Apply TKL / 60% overrides (zero Numpad keys required)
         if matches!(preset, Preset::Tkl | Preset::VodkaTkl) {
+            keys[Action::NextPack.idx()] = KeyPair::single(0x2D); // Insert (Backslash is NudgeTarget on TKL)
             keys[Action::SpeedUp.idx()] = KeyPair::single(0xBB); // Plus (=)
             keys[Action::SpeedDown.idx()] = KeyPair::single(0xBD); // Minus (-)
             keys[Action::ErectDown.idx()] = KeyPair::single(0xBA); // Semicolon (;)
@@ -587,12 +604,14 @@ impl Bindings {
         pad[PadAction::SendHome.idx()] = PadBind::NONE; // Uses the Xbox title native [X] CUiPrompt unless customized
         pad[PadAction::OpenModal.idx()] = PadBind::NONE;
         pad[PadAction::QuickStart.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_UP);
-        // Free-roam only (in a scene the same combo is Speed Down).
-        pad[PadAction::Arrange.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_DOWN);
+        // Free-roam only (in a scene the same combo is Next Stage). Not D-pad Down: LB+Down is
+        // Lucia's street twerk toggle.
+        pad[PadAction::Arrange.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_RIGHT);
         pad[PadAction::EndScene.idx()] = PadBind::combo(act, gamepad::BTN_B);
         pad[PadAction::NextStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_RIGHT);
         pad[PadAction::PrevStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_LEFT);
         pad[PadAction::NextPack.idx()] = PadBind::combo(act, gamepad::BTN_X);
+        pad[PadAction::PrevPack.idx()] = PadBind::combo(act, gamepad::BTN_A);
         pad[PadAction::SpeedUp.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_UP);
         pad[PadAction::SpeedDown.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_DOWN);
         pad[PadAction::CycleCamera.idx()] = PadBind::combo(act, mv);
@@ -655,6 +674,7 @@ impl Bindings {
             PadAction::NextStage,
             PadAction::PrevStage,
             PadAction::NextPack,
+            PadAction::PrevPack,
             PadAction::SpeedUp,
             PadAction::SpeedDown,
             PadAction::CycleCamera,
@@ -707,6 +727,7 @@ impl Bindings {
             Action::NextStage,
             Action::PrevStage,
             Action::NextPack,
+            Action::PrevPack,
             Action::SpeedUp,
             Action::SpeedDown,
             Action::CycleCamera,
@@ -996,7 +1017,7 @@ impl KbmIconMap {
 }
 
 /// Extracts a JSON string value for `"key": "value"` from `launcher-config.json` without a JSON crate.
-fn extract_json_str_field(json: &str, key: &str) -> Option<String> {
+pub(super) fn extract_json_str_field(json: &str, key: &str) -> Option<String> {
     let needle = format!("\"{key}\"");
     let mut rest = json;
     while let Some(pos) = rest.find(&needle) {
@@ -1393,14 +1414,22 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::NONE,
     ];
     const NEXT_PACK: &[KeyPair] = &[
-        KeyPair::NONE,
+        KeyPair::dual(0xDC, 0x2D),                // Backslash (\), Insert
+        KeyPair::single(0xDC),                    // Backslash (\)
+        KeyPair::single(0x2D),                    // Insert
         KeyPair::single(0x09),                    // Tab
         KeyPair::combo(VK_MENU, b'P' as i32),     // Alt+P
         KeyPair::combo(VK_CONTROL, b'P' as i32),  // Ctrl+P
         KeyPair::single(VK_MBUTTON),              // MMB
-        KeyPair::single(0xDC),                    // Backslash
         KeyPair::single(0x7A),                    // F11
-        KeyPair::single(0x2D),                    // Insert
+        KeyPair::NONE,
+    ];
+    const PREV_PACK: &[KeyPair] = &[
+        KeyPair::single(0x2E),                    // Delete
+        KeyPair::combo(VK_MENU, b'O' as i32),     // Alt+O
+        KeyPair::combo(VK_CONTROL, b'O' as i32),  // Ctrl+O
+        KeyPair::single(0x7B),                    // F12
+        KeyPair::NONE,
     ];
     const SPEED_UP: &[KeyPair] = &[
         KeyPair::dual(0xBB, 0x6B),                // Plus, NumpadAdd
@@ -1496,6 +1525,7 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         Action::NextStage => NEXT_STAGE,
         Action::PrevStage => PREV_STAGE,
         Action::NextPack => NEXT_PACK,
+        Action::PrevPack => PREV_PACK,
         Action::SpeedUp => SPEED_UP,
         Action::SpeedDown => SPEED_DOWN,
         Action::CycleCamera => CYCLE_CAMERA,
@@ -1616,6 +1646,13 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadBind::combo(BTN_RB, BTN_LTHUMB),
         PadBind::NONE,
     ];
+    const PREV_PACK: &[PadBind] = &[
+        PadBind::combo(BTN_LB, BTN_A),
+        PadBind::combo(BTN_RB, BTN_A),
+        PadBind::combo(BTN_LB, BTN_BACK),
+        PadBind::combo(BTN_RB, BTN_BACK),
+        PadBind::NONE,
+    ];
     const MOVE_MOD: &[PadBind] = &[
         PadBind::single(BTN_RB),
         PadBind::single(BTN_LB),
@@ -1656,8 +1693,8 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadBind::NONE,
     ];
     const ARRANGE: &[PadBind] = &[
-        PadBind::combo(BTN_LB, BTN_DPAD_DOWN),
-        PadBind::combo(BTN_RB, BTN_DPAD_DOWN),
+        PadBind::combo(BTN_LB, BTN_DPAD_RIGHT),
+        PadBind::combo(BTN_RB, BTN_DPAD_RIGHT),
         PadBind::combo(BTN_LB, BTN_Y),
         PadBind::combo(BTN_RB, BTN_Y),
         PadBind::NONE,
@@ -1678,6 +1715,7 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadAction::CycleCamera => CYCLE_CAMERA,
         PadAction::CycleOutfit => CYCLE_OUTFIT,
         PadAction::NextPack => NEXT_PACK,
+        PadAction::PrevPack => PREV_PACK,
         PadAction::MoveMod => MOVE_MOD,
         _ => NONE_ONLY,
     }
@@ -1691,12 +1729,12 @@ pub fn pad_choice_values(action: PadAction) -> Vec<String> {
         if is_prompt_action && pb == PadBind::NONE {
             "Game Prompt (Default)".to_owned()
         } else {
-            pb.format_ini()
+            pb.format_display()
         }
     };
     let mut vals: Vec<String> = opts.iter().map(|&pb| fmt(pb)).collect();
     if !opts.contains(&cur) {
-        vals.push(format!("Custom ({})", cur.format_ini()));
+        vals.push(format!("Custom ({})", cur.format_display()));
     }
     vals
 }
@@ -1744,6 +1782,23 @@ pub fn pad_btn_to_name(mask: u32) -> &'static str {
         }
     }
     "None"
+}
+
+pub fn pad_btn_to_display_name(mask: u32) -> &'static str {
+    match mask {
+        0 => "None",
+        gamepad::BTN_A => "Cross/A",
+        gamepad::BTN_B => "Circle/B",
+        gamepad::BTN_X => "Square/X",
+        gamepad::BTN_Y => "Triangle/Y",
+        gamepad::BTN_LB => "L1/LB",
+        gamepad::BTN_RB => "R1/RB",
+        gamepad::BTN_LT => "L2/LT",
+        gamepad::BTN_RT => "R2/RT",
+        gamepad::BTN_START => "Options/Start",
+        gamepad::BTN_BACK => "Create/Back",
+        _ => pad_btn_to_name(mask),
+    }
 }
 
 pub fn name_to_pad_btn(name: &str) -> Option<u32> {
@@ -2055,5 +2110,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn pad_bind_display_names_show_dualsense_and_xbox_while_ini_stays_canonical() {
+        let combo = PadBind::combo(gamepad::BTN_LB, gamepad::BTN_B);
+        assert_eq!(combo.format_display(), "L1/LB+Circle/B");
+        assert_eq!(combo.format_ini(), "LB+B");
+        assert_eq!(
+            PadBind::combo(gamepad::BTN_LT, gamepad::BTN_RT).format_display(),
+            "L2/LT+R2/RT"
+        );
+        assert_eq!(PadBind::single(gamepad::BTN_LTHUMB).format_display(), "L3");
+        assert_eq!(PadBind::NONE.format_display(), "None");
     }
 }
