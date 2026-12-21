@@ -2399,7 +2399,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.vocal_intensity",
         label: "Vocal Intensity",
-        help: "Soft = moans only. Normal = the game's native screams & whimpers build up as scenes heat up. Wild = frequent screams & grunts.",
+        help: "Soft keeps the original voices. Normal adds occasional screams and grunts as scenes heat up. Wild adds them early and more often.",
         values: || audio::VocalIntensity::labels().iter().map(|&s| s.to_owned()).collect(),
         get: audio::vocal_intensity_idx,
         set: audio::set_vocal_intensity_idx,

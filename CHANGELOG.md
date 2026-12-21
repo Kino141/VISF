@@ -1,11 +1,12 @@
 # VISF Changelog
 
 ## Unreleased
-- **More Varied Scene Vocals (Native Screams, Whimpers & Grunts):**
+- **More Varied Scene Vocals (Native Screams & Grunts)**
   - New **Mod Settings → Intimacy → Vocal Intensity** choice (`intimacy.vocal_intensity`): **Soft** (moans only, previous behavior), **Normal** (default), **Wild**.
-  - Scenes now track a **heat** level that builds during sex/oral and cools during foreplay. As it rises, the partner occasionally voices the game's own `scream_panic_short`, `whimper`, `pain_low`, and (at high heat) `scream_panic` lines; the male partner adds `pain_low` / `pain_medium` grunts. No screams while a partner's mouth is busy (giving oral / 69) or during kissing.
-  - These context names come from the engine's own vocal-context switches (`0x142AA7F56`, `0x142AA7F5E`, `0x142AA7F70`, `0x142A8FA06`, `0x142A8FA12`). The game tries a loaded VOFX bank, then streaming, then the character's own voice across successive attempts. It skips unavailable banks and retires a route for that cue and actor after two consecutive failures in the same scene.
-  - Requests all **4** VOFX banks per character (`lucia_01..04`, `jason_01..04`) in alternating order. Rotation avoids the last bank that played when another is available.
+  - Normal gradually raises the chance of new cues as a scene progresses. Wild requests a short scream on the first eligible female beat after the opening cooldown. Kissing and mouth-busy stages still suppress these cues.
+  - The game’s speech tables place `scream_panic_short` and `scream_panic` in a separate voice set. Normal and Wild reserve `vofx_set_female_neutral_01` after one bank for each character. Both characters use their own banks for `pain_low` and `pain_medium`. The installed tables lack `whimper`.
+  - The scheduler requests up to four banks per character in alternating order. Rotation avoids the last character bank that played when another is available. Failed cues can retry through streaming and the character's own voice after two consecutive failures on a route.
+  - The playback check recognizes started waves in states 4 and 5. The audio log separates requests, observed waves and completed lines.
   - A rejected or failed intense cue falls back to an ordinary vocalization. Failed requests no longer trigger lip sync, consume the intense cooldown, or count as successful playback.
   - Screams hold the facial mouth-open pulse longer (`face.rs` lip sync).
   - Scene-end log line now reports `intense_ok` / `intense_fail` and per-route results, for example `f:scream_panic_short pinned=0/2 stream=3/0 native=0/0`.
