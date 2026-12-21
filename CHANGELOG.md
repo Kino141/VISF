@@ -1,5 +1,14 @@
 # VISF Changelog
 
+## Unreleased
+
+### Vocal intensity
+
+- Choose **Soft**, **Normal** or **Wild** under **Pause → Mod Settings → Intimacy → Vocal Intensity**. Soft keeps the original voices. Normal is the default and adds occasional reactions as a scene progresses. Wild adds them earlier and more often.
+- New reactions use the game's built-in voice banks. When a sound can't play, the scene falls back to a regular voice. Only confirmed playback starts lip sync and the cooldown.
+
+Thanks to [Kino141](https://github.com/fxceless/VISF/pull/40) for contributing the original vocal intensity feature.
+
 ## v0.1.25-wip (2026-12-21)
 
 ### Movable cameras and scene controls
