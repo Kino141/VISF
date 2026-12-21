@@ -1356,7 +1356,9 @@ fn tick_frame() {
         !active && !game_paused && !native_ui::is_modal_open() && escort::is_pole_cam_active();
     let want_mouse = (active
         && !game_paused
-        && ((camera::enabled() && camera::mode() == camera::CamMode::Orbit) || kb_move_held))
+        && ((camera::enabled()
+            && (camera::mode() == camera::CamMode::Orbit || camera::is_pov_mode(camera::mode())))
+            || kb_move_held))
         || pole_cam_orbit;
     mouse::set_capture(want_mouse);
 
@@ -1905,6 +1907,31 @@ fn tick_frame() {
     }
     if dyaw != 0.0 || dpitch != 0.0 || ddist != 0.0 {
         camera::adjust_orbit(dyaw, dpitch, ddist);
+    }
+
+    // First-person (POV) free look, ±70° around the view toward the partner: Mouse, I/J/K/L,
+    // Controller Right Stick (up = look up). Cycling the camera recenters it.
+    if camera::enabled() && camera::is_pov_mode(camera::mode()) {
+        let mut look_yaw = 0.0f32;
+        let mut look_pitch = 0.0f32;
+        if want_mouse && !kb_move_held {
+            look_yaw += (mdx as f32) * 0.0035;
+            look_pitch -= (mdy as f32) * 0.0030;
+        }
+        if !kb_move_held {
+            if keys.action_held(&binds, keybinds::Action::CamYawLeft) { look_yaw -= 1.2 * dt; }
+            if keys.action_held(&binds, keybinds::Action::CamYawRight) { look_yaw += 1.2 * dt; }
+            if keys.action_held(&binds, keybinds::Action::CamPitchUp) { look_pitch += 1.0 * dt; }
+            if keys.action_held(&binds, keybinds::Action::CamPitchDown) { look_pitch -= 1.0 * dt; }
+        }
+        if pad.connected() && !binds.any_action_mod_held(&pad) {
+            let (rx, ry) = pad.right_stick();
+            look_yaw += rx * 1.8 * dt;
+            look_pitch += ry * 1.4 * dt;
+        }
+        if look_yaw != 0.0 || look_pitch != 0.0 {
+            camera::adjust_pov_look(look_yaw, look_pitch);
+        }
     }
 
     // Whole-scene positioning on KB+M: Hold `kb_move_mod` + WASD (move), E/Space (up), Q/C (down), Mouse X (rotate).
