@@ -1,6 +1,13 @@
 # VISF Changelog
 
 ## Unreleased
+- **Who Pays Whom (`finisher::scene_money`, new `intimacy-tuning.ini` sections):** after a finished scene the money now depends on who is playing and where the partner came from. Each companion spec carries a `CompanionSource` (Mandy, Story, Fappages, Pester, Flirt). Every amount is a dollar range that grows with scene length (minimum at `min_scene_seconds`, maximum at `full_pay_scene_seconds`), and each section is commented in the file.
+  - **Jason pays (`[jason_pays]`, default $60–250):** Pester dates, flirt pickups, Quick Start strangers and Mandy (`pay_mandy = 1`) now cost Jason money, with a "PAID HER -$N" toast. If the Wallet is empty, she leaves unpaid. Fappages escorts still charge their ad rate when dismissed. Scenes with Lucia, escort jobs, club VIP and Mandy mission scenes cost nothing extra. `enabled = 0` brings back Jason's Cut (he earns instead).
+  - **Lucia earns (`[lucia_earns]`):** after every finished scene with a Pester date ($150–400) or a Fappages man ($250–700). Lucia no longer pays the Fappages ad rate when she dismisses him.
+  - **Arranged scenes (`[arrange]`, new **Arrange** hotkey, default **Ctrl+F8** / **LB+D-pad Down** out of scenes, also in Mod Settings and `intimacy-keys.ini` as `arrange` / `pad_arrange`):**
+    - Playing **Jason** with Lucia within `radius_meters` (12): Lucia is given to the nearest man near her. Jason earns $300–900.
+    - Playing **Lucia** with Jason nearby: she offers the nearest woman to Jason. Lucia earns $200–600.
+    - The player watches the scene (same packs, camera and finisher), and the payout comes after *End Scene*.
 - **Rewards Actually Pay Out:** `visf.log` showed every finished scene logging `scene lasted N s (< 30 s) -> no rewards`, so Jason got no cash and no Afterglow. Two fixes:
   - `[rewards] min_scene_seconds` now defaults to **10** (was 30; the finisher alone takes about 10 s). An existing `intimacy-tuning.ini` keeps its written value, so change it there.
   - Switching pack or position mid-scene no longer restarts the scene clock. The same pair keeps one clock for the whole encounter.

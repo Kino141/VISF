@@ -1133,6 +1133,14 @@ fn stop_scene(reason: &str) {
         || bootycall::in_paid_scene()
         || escort::in_paid_scene()
         || strip_club::in_paid_scene();
+    let companion = bootycall::scene_companion_source();
+    let arranged = finisher::take_arranged(a0, a1);
+    // Arranged scenes don't include the player, so ask who is playing instead of the actor roles.
+    let player_is_jason = match rva::active_protagonist() {
+        Some(rva::ActiveProtagonist::Jason) => true,
+        Some(rva::ActiveProtagonist::Lucia) => false,
+        None => !player_is_lucia,
+    };
     if finisher_was_running && !completed {
         tracing::info!("intimacy[finisher]: interrupted ({reason})");
     }
@@ -1163,19 +1171,89 @@ fn stop_scene(reason: &str) {
     scene_toast("INTIMACY", "Scene ended - outfits & controls restored", 3.0);
     tracing::info!("intimacy: scene STOPPED ({reason}); outfits & camera restored");
     let random_partner = finisher::take_random_partner();
-    if completed && !player_is_lucia && random_partner != 0 && (random_partner == a0 || random_partner == a1) {
+    if completed && player_is_jason && random_partner != 0 && (random_partner == a0 || random_partner == a1) {
         finisher::queue_panic(now);
     }
     if completed {
         finisher::on_scene_completed(
             finisher::Completion {
                 scene_ms: finisher::scene_time_ms(started_ms, now),
-                player_is_jason: !player_is_lucia,
+                player_is_jason,
                 paid_or_mission,
                 jason_and_lucia: rva::is_jason_ped(a0) && rva::is_lucia_ped(a1),
+                companion,
+                arranged,
             },
             now,
         );
+    }
+}
+
+/// Arrange hotkey: with the other protagonist nearby, starts a scene between them and a third ped
+/// while the player watches. Playing Jason: Lucia with the nearest man. Playing Lucia: Jason with
+/// the nearest woman. The player is paid after the finished scene (`finisher::scene_money`).
+fn try_arrange_scene() {
+    let toast = |body: &str| undress::request_toast("ARRANGE", body, 3.5);
+    let Some(player) = local_player_ped() else { return };
+    let Some(ppos) = entity_world_pos(player) else { return };
+    let player_is_jason = match rva::active_protagonist() {
+        Some(rva::ActiveProtagonist::Jason) => true,
+        Some(rva::ActiveProtagonist::Lucia) => false,
+        None => {
+            toast("Only Jason or Lucia can arrange a scene");
+            return;
+        }
+    };
+    let radius = tuning::get().arrange_radius_m;
+    let usable = |ped: usize| {
+        ped != player && is_ped_live(ped) && !rva::is_ped_dead_or_dying(ped) && rva::ped_current_vehicle(ped).is_none()
+    };
+    let nearest = |origin: Vec3, pick: &dyn Fn(usize) -> bool| {
+        let mut best: Option<(usize, Vec3, f32)> = None;
+        rva::for_each_live_ped(player, |ped, pos, _| {
+            let d = pos.dist(origin);
+            if d <= radius && usable(ped) && pick(ped) && best.is_none_or(|b| d < b.2) {
+                best = Some((ped, pos, d));
+            }
+        });
+        best.map(|(p, pos, _)| (p, pos))
+    };
+    let (other_name, client_word) = if player_is_jason { ("Lucia", "man") } else { ("Jason", "woman") };
+    let other = if player_is_jason {
+        nearest(ppos, &|p| rva::is_lucia_ped(p))
+    } else {
+        nearest(ppos, &|p| rva::is_jason_ped(p))
+    };
+    let Some((other, other_pos)) = other else {
+        toast(&format!("{other_name} must be within {radius:.0} m"));
+        tracing::info!("intimacy[arrange]: no {other_name} within {radius} m");
+        return;
+    };
+    let client = if player_is_jason {
+        nearest(other_pos, &|p| p != other && !rva::is_jason_ped(p) && rva::is_ped_male_human(p))
+    } else {
+        nearest(other_pos, &|p| p != other && !rva::is_lucia_ped(p) && rva::is_ped_female_human(p))
+    };
+    let Some((client, _)) = client else {
+        toast(&format!("No {client_word} near {other_name}"));
+        tracing::info!("intimacy[arrange]: no {client_word} within {radius} m of {other_name}");
+        return;
+    };
+    // actor0 is always the male, actor1 the female.
+    let (actor0, actor1, kind) = if player_is_jason {
+        (client, other, finisher::ArrangeKind::JasonGivesLucia)
+    } else {
+        (other, client, finisher::ArrangeKind::LuciaOffersGirl)
+    };
+    let yaw = entity_yaw(actor1);
+    let anchor = rva::adjust_anchor_for_boundaries(entity_world_pos(actor1).unwrap_or(other_pos), yaw);
+    // Pack choice follows the female: Lucia's packs when she is in it.
+    let lucia_in_it = rva::is_lucia_ped(actor1);
+    if start_scene(actor0, actor1, lucia_in_it, anchor, yaw, false, OutfitChoice::Auto, None, None, None, None)
+        && is_scene_active()
+    {
+        finisher::mark_arranged(kind, actor0, actor1);
+        tracing::info!("intimacy[arrange]: {kind:?} scene started (actor0 {actor0:#x}, actor1 {actor1:#x})");
     }
 }
 
@@ -1729,6 +1807,12 @@ fn tick_frame() {
             }
         }
         // Quick Start (KB default F8, Controller default LB+DpadUp): Instant start / replay near Mandy or partner
+        if kb_act_ex(keybinds::Action::Arrange, &freeroam_kb_mods)
+            || pad_act_ex(keybinds::PadAction::Arrange, freeroam_mods)
+        {
+            try_arrange_scene();
+            return;
+        }
         let quick_start = kb_act_ex(keybinds::Action::QuickStart, &freeroam_kb_mods)
             || pad_act_ex(keybinds::PadAction::QuickStart, freeroam_mods);
         if quick_start {
@@ -2423,6 +2507,15 @@ fn register_switches() {
     });
     register_choice(Choice {
         group: "Intimacy",
+        key: "intimacy.pad_arrange",
+        label: "Pad: Arrange Scene",
+        help: "Controller combo: playing Jason, give Lucia to the nearest man; playing Lucia, offer the nearest woman to Jason. You watch and get paid ([arrange] in intimacy-tuning.ini).",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::Arrange),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::Arrange),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::Arrange, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
         key: "intimacy.pad_end_scene",
         label: "Pad: End Scene",
         help: "Controller combo to end an active scene and restore outfits & camera.",
@@ -2537,6 +2630,15 @@ fn register_switches() {
         values: || keybinds::choice_values(keybinds::Action::QuickStart),
         get: || keybinds::choice_get(keybinds::Action::QuickStart),
         set: |i| keybinds::choice_set(keybinds::Action::QuickStart, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.key_arrange",
+        label: "KB+M: Arrange Scene",
+        help: "KB+M key: playing Jason, give Lucia to the nearest man; playing Lucia, offer the nearest woman to Jason. You watch and get paid ([arrange] in intimacy-tuning.ini).",
+        values: || keybinds::choice_values(keybinds::Action::Arrange),
+        get: || keybinds::choice_get(keybinds::Action::Arrange),
+        set: |i| keybinds::choice_set(keybinds::Action::Arrange, i),
     });
     register_choice(Choice {
         group: "Intimacy",

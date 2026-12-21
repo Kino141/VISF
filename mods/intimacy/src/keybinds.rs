@@ -66,6 +66,7 @@ pub enum Action {
     NudgeRotLeft,
     NudgeRotRight,
     NudgeReset,
+    Arrange,
 }
 
 impl Action {
@@ -101,6 +102,7 @@ impl Action {
         Action::NudgeRotLeft,
         Action::NudgeRotRight,
         Action::NudgeReset,
+        Action::Arrange,
     ];
 
     pub const fn ini_key(self) -> &'static str {
@@ -136,6 +138,7 @@ impl Action {
             Self::NudgeRotLeft => "nudge_rot_left",
             Self::NudgeRotRight => "nudge_rot_right",
             Self::NudgeReset => "nudge_reset",
+            Self::Arrange => "arrange",
         }
     }
 
@@ -388,6 +391,7 @@ pub enum PadAction {
     ResetPos,
     ErectUp,
     ErectDown,
+    Arrange,
 }
 
 impl PadAction {
@@ -408,6 +412,7 @@ impl PadAction {
         PadAction::ResetPos,
         PadAction::ErectUp,
         PadAction::ErectDown,
+        PadAction::Arrange,
     ];
 
     pub const fn ini_key(self) -> &'static str {
@@ -428,6 +433,7 @@ impl PadAction {
             Self::ResetPos => "pad_reset_pos",
             Self::ErectUp => "pad_erect_up",
             Self::ErectDown => "pad_erect_down",
+            Self::Arrange => "pad_arrange",
         }
     }
 
@@ -504,6 +510,7 @@ impl Bindings {
         // Core actions (Default)
         keys[Action::OpenModal.idx()] = KeyPair::single(0x76); // F7
         keys[Action::QuickStart.idx()] = KeyPair::single(0x77); // F8
+        keys[Action::Arrange.idx()] = KeyPair::combo(VK_CONTROL, 0x77); // Ctrl+F8
         keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
         // Bootycall hangout prompts: None = use the Xbox title native CUiPrompt button ([Y/F] and [X/R]);
         // bind any key here (e.g. E / G) to also trigger with a custom keyboard hotkey.
@@ -580,6 +587,8 @@ impl Bindings {
         pad[PadAction::SendHome.idx()] = PadBind::NONE; // Uses the Xbox title native [X] CUiPrompt unless customized
         pad[PadAction::OpenModal.idx()] = PadBind::NONE;
         pad[PadAction::QuickStart.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_UP);
+        // Free-roam only (in a scene the same combo is Speed Down).
+        pad[PadAction::Arrange.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_DOWN);
         pad[PadAction::EndScene.idx()] = PadBind::combo(act, gamepad::BTN_B);
         pad[PadAction::NextStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_RIGHT);
         pad[PadAction::PrevStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_LEFT);
@@ -665,6 +674,7 @@ impl Bindings {
         self.crib_used_pad_modifiers()
             | self.pad[PadAction::OpenModal.idx()].modifier
             | self.pad[PadAction::QuickStart.idx()].modifier
+            | self.pad[PadAction::Arrange.idx()].modifier
     }
 
     /// Active KB+M combo modifiers used by crib hangout prompts (`SpendTime` / `SendHome`).
@@ -680,6 +690,7 @@ impl Bindings {
         let mut s = self.crib_used_kb_modifiers();
         s.push_pair_mods(self.keys[Action::OpenModal.idx()]);
         s.push_pair_mods(self.keys[Action::QuickStart.idx()]);
+        s.push_pair_mods(self.keys[Action::Arrange.idx()]);
         s
     }
 
@@ -1465,9 +1476,18 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::combo(VK_CONTROL, 0xBD),         // Ctrl+Minus
         KeyPair::NONE,
     ];
+    const ARRANGE: &[KeyPair] = &[
+        KeyPair::combo(VK_CONTROL, 0x77),         // Ctrl+F8
+        KeyPair::combo(VK_MENU, 0x77),            // Alt+F8
+        KeyPair::single(0x7A),                    // F11
+        KeyPair::single(0x7B),                    // F12
+        KeyPair::single(0x2D),                    // Insert
+        KeyPair::NONE,
+    ];
     const NONE_ONLY: &[KeyPair] = &[KeyPair::NONE];
 
     match action {
+        Action::Arrange => ARRANGE,
         Action::SpendTime => SPEND_TIME,
         Action::SendHome => SEND_HOME,
         Action::QuickStart => QUICK_START,
@@ -1635,9 +1655,17 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadBind::combo(BTN_RB, BTN_LT),
         PadBind::NONE,
     ];
+    const ARRANGE: &[PadBind] = &[
+        PadBind::combo(BTN_LB, BTN_DPAD_DOWN),
+        PadBind::combo(BTN_RB, BTN_DPAD_DOWN),
+        PadBind::combo(BTN_LB, BTN_Y),
+        PadBind::combo(BTN_RB, BTN_Y),
+        PadBind::NONE,
+    ];
     const NONE_ONLY: &[PadBind] = &[PadBind::NONE];
 
     match action {
+        PadAction::Arrange => ARRANGE,
         PadAction::SpendTime => SPEND_TIME,
         PadAction::SendHome => SEND_HOME,
         PadAction::OpenModal => OPEN_MODAL,

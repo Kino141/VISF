@@ -211,6 +211,7 @@ impl StoryMaleContact {
 
     pub const fn to_companion_spec(&self, idx: usize) -> crate::bootycall::CompanionSpec {
         crate::bootycall::CompanionSpec {
+            source: crate::bootycall::CompanionSource::Story,
             display_name: self.display_name,
             model_key: self.model_key,
             outfit_id: None,
@@ -402,6 +403,7 @@ const RAW_LUCIA_REPLY_SPOT: &CStr = c"Come scoop me outside The Rusty Anchor —
 
 fn jason_lucia_companion_spec() -> crate::bootycall::CompanionSpec {
     crate::bootycall::CompanionSpec {
+        source: crate::bootycall::CompanionSource::Story,
         display_name: "Lucia",
         model_key: LUCIA_MODEL_KEY,
         outfit_id: None,

@@ -125,6 +125,7 @@ impl FappagesAd {
 
     pub const fn to_companion_spec(&self, idx: usize) -> CompanionSpec {
         CompanionSpec {
+            source: crate::bootycall::CompanionSource::Fappages,
             display_name: self.display_name,
             model_key: self.model_key,
             outfit_id: self.outfit_id,

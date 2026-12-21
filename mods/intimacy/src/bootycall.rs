@@ -44,9 +44,22 @@ use crate::rva::{
 };
 use crate::undress::{FemaleNudeProfile, MaleNudeProfile};
 
+/// Where a companion came from (decides who pays whom after a finished scene, see `finisher.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompanionSource {
+    Mandy,
+    /// Lucia's story contacts (WhatUp!).
+    Story,
+    Fappages,
+    Pester,
+    /// A club or street woman picked up by flirting.
+    Flirt,
+}
+
 /// Describes any companion summoned through VISF (Mandy, Story Males, Fappages strippers, or Pester dates).
 #[derive(Clone, Copy, Debug)]
 pub struct CompanionSpec {
+    pub source: CompanionSource,
     pub display_name: &'static str,
     pub model_key: u64,
     pub outfit_id: Option<u32>,
@@ -71,6 +84,7 @@ impl CompanionSpec {
     /// Mandy's exact verified Pipework / Key Lento Bootycall profile (100% preserved).
     pub const fn mandy() -> Self {
         Self {
+            source: CompanionSource::Mandy,
             display_name: "Mandy",
             model_key: MANDY_MODEL_KEY,
             outfit_id: Some(MANDY_PIPEWORK_OUTFIT_ID),
@@ -930,6 +944,14 @@ pub fn in_paid_scene() -> bool {
     IN_BOOTYCALL_SCENE.load(Ordering::Acquire)
 }
 
+/// Source of the companion in the running bootycall scene (`None` = not a bootycall scene).
+pub fn scene_companion_source() -> Option<CompanionSource> {
+    if !IN_BOOTYCALL_SCENE.load(Ordering::Acquire) {
+        return None;
+    }
+    STATE.lock().ok().map(|st| st.active_spec.source)
+}
+
 pub fn on_scene_stopped(completed_normally: bool) {
     if !IN_BOOTYCALL_SCENE.swap(false, Ordering::AcqRel) {
         return;
@@ -1592,6 +1614,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         crate::undress::set_protected_companion_ped(ped);
 
         let spec = CompanionSpec {
+            source: CompanionSource::Flirt,
             display_name,
             model_key,
             outfit_id: None,
@@ -2826,6 +2849,10 @@ fn start_dismissal_locked(
         }
     };
     let mut paid_usd: i64 = 0;
+    // Lucia is the one who gets paid (after the scene, `finisher.rs`); she never pays her dates.
+    if spec.rate_usd > 0 && !st.paid && st.owner_protagonist == ActiveProtagonist::Lucia {
+        st.paid = true;
+    }
     if spec.rate_usd > 0 && !st.paid {
         st.paid = true;
         if let Some(res) = unsafe { crate::rva::remove_player_cash_locked(spec.rate_usd) } {

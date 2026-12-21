@@ -50,6 +50,25 @@ pub struct Tuning {
     pub afterglow_long_secs: u64,
     pub relationship_boost: i32,
 
+    // [jason_pays]
+    /// Jason pays the women he sleeps with (replaces Jason's Cut when on).
+    pub jason_pays: bool,
+    pub jason_pay: (u32, u32),
+    /// Mandy is paid too.
+    pub jason_pays_mandy: bool,
+
+    // [lucia_earns]
+    pub lucia_pester_pay: (u32, u32),
+    pub lucia_fappages_pay: (u32, u32),
+
+    // [arrange]
+    /// How close the other protagonist and the client must be.
+    pub arrange_radius_m: f32,
+    /// Jason's take when he gives Lucia to a client.
+    pub arrange_lucia_pay: (u32, u32),
+    /// Lucia's take when she offers a woman to Jason.
+    pub arrange_girl_pay: (u32, u32),
+
     // [mess]
     /// How long the white residue stays on her after he finishes (0 = no mess at all).
     pub mess_seconds: u64,
@@ -111,6 +130,17 @@ impl Tuning {
         afterglow_medium_secs: 60,
         afterglow_long_secs: 120,
         relationship_boost: 3,
+
+        jason_pays: true,
+        jason_pay: (60, 250),
+        jason_pays_mandy: true,
+
+        lucia_pester_pay: (150, 400),
+        lucia_fappages_pay: (250, 700),
+
+        arrange_radius_m: 12.0,
+        arrange_lucia_pay: (300, 900),
+        arrange_girl_pay: (200, 600),
 
         mess_seconds: 60,
         mess_burst_scale: 0.6,
@@ -220,6 +250,22 @@ impl Tuning {
             "rewards.afterglow_long_seconds" => self.afterglow_long_secs = u(v)?,
             "rewards.relationship_boost" => self.relationship_boost = i(v)?,
 
+            "jason_pays.enabled" => self.jason_pays = u(v)? != 0,
+            "jason_pays.min" => self.jason_pay.0 = u(v)? as u32,
+            "jason_pays.max" => self.jason_pay.1 = u(v)? as u32,
+            "jason_pays.pay_mandy" => self.jason_pays_mandy = u(v)? != 0,
+
+            "lucia_earns.pester_min" => self.lucia_pester_pay.0 = u(v)? as u32,
+            "lucia_earns.pester_max" => self.lucia_pester_pay.1 = u(v)? as u32,
+            "lucia_earns.fappages_min" => self.lucia_fappages_pay.0 = u(v)? as u32,
+            "lucia_earns.fappages_max" => self.lucia_fappages_pay.1 = u(v)? as u32,
+
+            "arrange.radius_meters" => self.arrange_radius_m = f(v)?,
+            "arrange.jason_gives_lucia_min" => self.arrange_lucia_pay.0 = u(v)? as u32,
+            "arrange.jason_gives_lucia_max" => self.arrange_lucia_pay.1 = u(v)? as u32,
+            "arrange.lucia_offers_girl_min" => self.arrange_girl_pay.0 = u(v)? as u32,
+            "arrange.lucia_offers_girl_max" => self.arrange_girl_pay.1 = u(v)? as u32,
+
             "mess.seconds" => self.mess_seconds = u(v)?,
             "mess.burst_scale" => self.mess_burst_scale = f(v)?,
             "mess.residue_scale" => self.mess_residue_scale = f(v)?,
@@ -292,6 +338,13 @@ impl Tuning {
         self.afterglow_medium_secs = self.afterglow_medium_secs.min(3_600);
         self.afterglow_long_secs = self.afterglow_long_secs.min(3_600);
         self.relationship_boost = self.relationship_boost.clamp(0, 100);
+
+        self.jason_pay = pay(self.jason_pay);
+        self.lucia_pester_pay = pay(self.lucia_pester_pay);
+        self.lucia_fappages_pay = pay(self.lucia_fappages_pay);
+        self.arrange_radius_m = self.arrange_radius_m.clamp(3.0, 40.0);
+        self.arrange_lucia_pay = pay(self.arrange_lucia_pay);
+        self.arrange_girl_pay = pay(self.arrange_girl_pay);
 
         self.mess_seconds = self.mess_seconds.min(600);
         self.mess_burst_scale = self.mess_burst_scale.clamp(0.05, 3.0);
@@ -479,7 +532,8 @@ pub fn default_ini_text() -> String {
          min_scene_seconds = {}\n\
          ; Jason's cut reaches the tier maximum at this scene length.\n\
          full_pay_scene_seconds = {}\n\
-         ; Jason's cut tiers, in dollars (Mod Settings > Intimacy > Jason's Cut picks the tier).\n\
+         ; Jason's Cut (cash for Jason after a free encounter) is only used when [jason_pays] is off.\n\
+         ; Jason's Cut tiers, in dollars (Mod Settings > Intimacy > Jason's Cut picks the tier).\n\
          pay_small_min = {}\n\
          pay_small_max = {}\n\
          pay_normal_min = {}\n\
@@ -493,6 +547,36 @@ pub fn default_ini_text() -> String {
          ; Relationship points Jason and Lucia gain per finished scene together (0 = off; the game's\n\
          ; relationship score runs up to 100).\n\
          relationship_boost = {}\n\
+         \n\
+         ; ---- Money: every amount below is a dollar range (min - max). The amount grows with scene\n\
+         ; length: the minimum at min_scene_seconds, the maximum at full_pay_scene_seconds.\n\
+         \n\
+         [jason_pays]\n\
+         ; Jason pays the women he sleeps with after a finished scene: Pester dates, flirt pickups,\n\
+         ; Quick Start strangers and (pay_mandy = 1) Mandy. Fappages escorts already charge their ad\n\
+         ; rate, and scenes with Lucia are free. enabled = 0 brings back Jason's Cut instead.\n\
+         enabled = {}\n\
+         min = {}\n\
+         max = {}\n\
+         pay_mandy = {}\n\
+         \n\
+         [lucia_earns]\n\
+         ; Lucia is paid after every finished scene with a Pester date or a Fappages man (she no\n\
+         ; longer pays the Fappages ad rate).\n\
+         pester_min = {}\n\
+         pester_max = {}\n\
+         fappages_min = {}\n\
+         fappages_max = {}\n\
+         \n\
+         [arrange]\n\
+         ; Arrange hotkey (Ctrl+F8 / LB+D-pad Down by default, see intimacy-keys.ini): with the other\n\
+         ; protagonist within radius_meters, Jason gives Lucia to the nearest man, or Lucia offers the\n\
+         ; nearest woman to Jason. You watch; the player is paid after the finished scene.\n\
+         radius_meters = {}\n\
+         jason_gives_lucia_min = {}\n\
+         jason_gives_lucia_max = {}\n\
+         lucia_offers_girl_min = {}\n\
+         lucia_offers_girl_max = {}\n\
          \n\
          [mess]\n\
          ; When he finishes: a white burst from him, then white residue that stays on her (following\n\
@@ -555,6 +639,19 @@ pub fn default_ini_text() -> String {
         d.afterglow_medium_secs,
         d.afterglow_long_secs,
         d.relationship_boost,
+        u8::from(d.jason_pays),
+        d.jason_pay.0,
+        d.jason_pay.1,
+        u8::from(d.jason_pays_mandy),
+        d.lucia_pester_pay.0,
+        d.lucia_pester_pay.1,
+        d.lucia_fappages_pay.0,
+        d.lucia_fappages_pay.1,
+        d.arrange_radius_m,
+        d.arrange_lucia_pay.0,
+        d.arrange_lucia_pay.1,
+        d.arrange_girl_pay.0,
+        d.arrange_girl_pay.1,
         d.mess_seconds,
         d.mess_burst_scale,
         d.mess_residue_scale,
