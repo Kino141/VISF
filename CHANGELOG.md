@@ -1,5 +1,12 @@
 # VISF Changelog
 
+## v0.1.24-wip (2026-12-21)
+
+### Tempesta front trunk crash
+
+- Fixed a crash that could occur when closing the Tempesta’s front trunk with a partner nearby. Thanks to [MrManinBlack1337](https://github.com/fxceless/bbc-mods/issues/81) for the report and logs.
+- If a low or moving hood or trunk lid leaves too little room for a vehicle prompt, VISF skips that check. The prompt can return as soon as the panel is in a usable position. You can leave **Jason & Lucia Prompts** on.
+
 ## v0.1.23-wip (2026-12-20)
 
 ### Jason & Lucia Prompts
