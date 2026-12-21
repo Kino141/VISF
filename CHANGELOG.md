@@ -1,5 +1,20 @@
 # VISF Changelog
 
+## v0.1.25-wip (2026-12-21)
+
+### Movable cameras and scene controls
+
+- Look around and zoom in both POV cameras, including the SFM first-person pack, and in Cinematic Close-Up. Tap **LB + RB** or **F6** to cycle views. Release the bumpers and use the **right stick** and **LT / RT**, or use the mouse and scroll wheel.
+- Switch positions faster. Your chosen speed carries across positions and packs until the scene ends. New VISF notifications replace the previous one.
+- **Free Scene Movement** under **Pause → Mod Settings → Intimacy** lets you move the whole scene through walls, furniture and floors. It starts off. With **Whole Scene** selected, press **RB + left stick click** or **Numpad 5** to reset.
+
+### Conversations and meetups
+
+- Some street and club openers now lead to a short conversation with an interest meter. Pick a reply with **A** or **X**, or leave with **B**. The three-minute cooldown still applies after an unsuccessful chat.
+- The Y Hotel room floor now counts as a safehouse. GPS still directs you to the lobby.
+
+Thanks to [kob-apps](https://github.com/fxceless/VISF/pull/33) for contributing these features.
+
 ## v0.1.24-wip (2026-12-21)
 
 ### Tempesta front trunk crash
