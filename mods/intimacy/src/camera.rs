@@ -104,6 +104,12 @@ static CAM_COLLISION_DIST_BITS: AtomicU32 = AtomicU32::new(0x3F93_3333);
 static INDOORS: AtomicBool = AtomicBool::new(false);
 static CAM_FWD_X: AtomicU32 = AtomicU32::new(0);
 static CAM_FWD_Y: AtomicU32 = AtomicU32::new(0x3F80_0000); // (0, 1) default
+/// First-person (POV) free look, relative to the default view toward the partner:
+/// yaw positive = right, pitch positive = up, radians, each clamped to ±[`POV_LOOK_LIMIT`].
+static POV_LOOK_YAW: AtomicU32 = AtomicU32::new(0);
+static POV_LOOK_PITCH: AtomicU32 = AtomicU32::new(0);
+/// ±70° free look in both axes.
+pub const POV_LOOK_LIMIT: f32 = 70.0 * std::f32::consts::PI / 180.0;
 
 /// Updates the live camera anchor when the player repositions/rotates the whole scene.
 /// Compensates `ORBIT_YAW` by `-delta_yaw` so the Free Orbit camera stays steady in world space
@@ -228,7 +234,50 @@ pub fn update_collision_probe() {
 pub fn cycle_mode() -> CamMode {
     let next = mode().next();
     MODE.store(next as u8, Ordering::Relaxed);
+    reset_pov_look();
     next
+}
+
+/// `true` in either first-person (POV) mode.
+pub fn is_pov_mode(m: CamMode) -> bool {
+    matches!(m, CamMode::Actor0Pov | CamMode::Actor1Pov)
+}
+
+/// Turns the first-person view: `dyaw` positive = right, `dpitch` positive = up (radians).
+pub fn adjust_pov_look(dyaw: f32, dpitch: f32) {
+    let (yaw, pitch) = pov_look();
+    let yaw = (yaw + dyaw).clamp(-POV_LOOK_LIMIT, POV_LOOK_LIMIT);
+    let pitch = (pitch + dpitch).clamp(-POV_LOOK_LIMIT, POV_LOOK_LIMIT);
+    POV_LOOK_YAW.store(yaw.to_bits(), Ordering::Relaxed);
+    POV_LOOK_PITCH.store(pitch.to_bits(), Ordering::Relaxed);
+}
+
+/// Recenters the first-person view on the partner.
+pub fn reset_pov_look() {
+    POV_LOOK_YAW.store(0f32.to_bits(), Ordering::Relaxed);
+    POV_LOOK_PITCH.store(0f32.to_bits(), Ordering::Relaxed);
+}
+
+fn pov_look() -> (f32, f32) {
+    (f32::from_bits(POV_LOOK_YAW.load(Ordering::Relaxed)), f32::from_bits(POV_LOOK_PITCH.load(Ordering::Relaxed)))
+}
+
+/// The default POV direction `base` (unit, eye -> partner) turned by `look_yaw` (right) and
+/// `look_pitch` (up); the result's pitch stays within ±85° of the horizon.
+fn apply_pov_look(base: Vec3, look_yaw: f32, look_pitch: f32) -> Vec3 {
+    let yaw = base.y.atan2(base.x) - look_yaw;
+    let pitch = (base.z.clamp(-1.0, 1.0).asin() + look_pitch).clamp(-1.48, 1.48);
+    let cp = pitch.cos();
+    Vec3::new(cp * yaw.cos(), cp * yaw.sin(), pitch.sin())
+}
+
+/// First-person camera from `eye` toward `tgt`, plus the free look.
+unsafe fn write_pov_frame(frame: usize, eye: Vec3, tgt: Vec3) {
+    let (look_yaw, look_pitch) = pov_look();
+    let dir = apply_pov_look(tgt.sub(eye).normalize(), look_yaw, look_pitch);
+    // Just in front of the face along the view, so turning the head never shows its inside.
+    let pos = eye.add(dir.scale(0.11));
+    unsafe { write_cam_frame(frame, pos, pos.add(dir), 65.0, 0.06) };
 }
 
 pub fn adjust_orbit(dyaw: f32, dpitch: f32, ddist: f32) {
@@ -252,6 +301,7 @@ pub fn set_scene(active: bool, anchor: Vec3, anchor_yaw: f32, actor0: usize, act
     ACTOR1_PED.store(actor1, Ordering::Relaxed);
     INDOORS.store(indoors, Ordering::Relaxed);
     if active {
+        reset_pov_look();
         let default_dist: f32 = if indoors { 1.15 } else { 1.80 };
         ORBIT_DIST.store(default_dist.to_bits(), Ordering::Relaxed);
         CAM_COLLISION_DIST_BITS.store(default_dist.to_bits(), Ordering::Release);
@@ -356,18 +406,14 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
                     if is_ped_live(a0) && is_ped_live(a1) {
                         let eye = entity_bone_world_pos(a0, SKEL_HEAD).unwrap_or(look_center);
                         let tgt = entity_bone_world_pos(a1, joaat32("SKEL_Spine3")).unwrap_or(look_center);
-                        let fwd = tgt.sub(eye).normalize();
-                        let pos = eye.add(fwd.scale(0.11));
-                        unsafe { write_cam_frame(frame, pos, tgt, 65.0, 0.06) };
+                        unsafe { write_pov_frame(frame, eye, tgt) };
                     }
                 }
                 CamMode::Actor1Pov => {
                     if is_ped_live(a0) && is_ped_live(a1) {
                         let eye = entity_bone_world_pos(a1, SKEL_HEAD).unwrap_or(look_center);
                         let tgt = entity_bone_world_pos(a0, joaat32("SKEL_Head")).unwrap_or(look_center);
-                        let fwd = tgt.sub(eye).normalize();
-                        let pos = eye.add(fwd.scale(0.11));
-                        unsafe { write_cam_frame(frame, pos, tgt, 65.0, 0.06) };
+                        unsafe { write_pov_frame(frame, eye, tgt) };
                     }
                 }
                 CamMode::CinematicSide => {
@@ -393,5 +439,41 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
     if orig_addr != 0 {
         let orig: extern "C" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
         orig(frame);
+    }
+}
+
+#[cfg(test)]
+mod pov_look_tests {
+    use super::*;
+
+    fn deg(v: f32) -> f32 {
+        v.to_degrees()
+    }
+
+    #[test]
+    fn look_is_clamped_to_70_degrees_each_way() {
+        reset_pov_look();
+        adjust_pov_look(10.0, -10.0);
+        let (y, p) = pov_look();
+        assert!((deg(y) - 70.0).abs() < 1e-3 && (deg(p) + 70.0).abs() < 1e-3);
+        adjust_pov_look(-100.0, 100.0);
+        let (y, p) = pov_look();
+        assert!((deg(y) + 70.0).abs() < 1e-3 && (deg(p) - 70.0).abs() < 1e-3);
+        reset_pov_look();
+        assert_eq!(pov_look(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn look_turns_right_and_up_relative_to_the_partner() {
+        let north = Vec3::new(0.0, 1.0, 0.0);
+        let same = apply_pov_look(north, 0.0, 0.0);
+        assert!(same.sub(north).len_sq() < 1e-8);
+        // Facing +Y (north), turning right faces +X (east).
+        let right = apply_pov_look(north, std::f32::consts::FRAC_PI_2, 0.0);
+        assert!(right.x > 0.999, "{right:?}");
+        let up = apply_pov_look(north, 0.0, 0.5);
+        assert!((up.z - 0.5f32.sin()).abs() < 1e-5);
+        let down = apply_pov_look(north, 0.0, -0.5);
+        assert!(down.z < 0.0);
     }
 }

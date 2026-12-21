@@ -2,8 +2,8 @@
 //!
 //! 1. **Finisher:** pressing *End Scene* no longer cuts the scene off. The male partner (always
 //!    `actor0`, whether the player is Jason or Lucia) finishes first: the rhythm builds up, he
-//!    climaxes (his own native grunt, then her sigh), and the pair hold still briefly before the
-//!    scene ends normally. Pressing *End Scene* again skips straight to the end. Toggle:
+//!    climaxes (his own native grunt, then her sigh), and over ~6 s the pair recover, the motion
+//!    easing down to a crawl with slow breathing sighs, before the scene ends normally. Pressing *End Scene* again skips straight to the end. Toggle:
 //!    `intimacy.finishers`.
 //! 2. **Jason's cut:** when the player is Jason and the encounter was free (not a bootycall,
 //!    escort job, strip-club VIP or Mandy mission scene, which have their own money flows), a
@@ -125,16 +125,22 @@ pub fn set_afterglow_idx(i: usize) {
 
 /// Build-up: the rhythm ramps up to [`peak_speed`].
 const BUILD_MS: u64 = 2_500;
-/// Climax: deep, slow strokes; his grunt fires at the start, her sigh shortly after.
-const CLIMAX_MS: u64 = 1_500;
-/// Hold: near-still afterglow before the scene ends.
-const HOLD_MS: u64 = 1_700;
-const TOTAL_MS: u64 = BUILD_MS + CLIMAX_MS + HOLD_MS;
+/// Climax: a few deep, slow strokes; his grunt fires at the start, her sigh shortly after.
+const CLIMAX_MS: u64 = 1_200;
+/// Recovery: the motion eases from [`CLIMAX_SPEED`] down to a crawl ([`CRAWL_SPEED`]) while
+/// both catch their breath. Climax + recovery = 7 s.
+const RECOVERY_MS: u64 = 5_800;
+const TOTAL_MS: u64 = BUILD_MS + CLIMAX_MS + RECOVERY_MS;
 /// Her reaction follows his climax by this much.
 const PARTNER_REACT_MS: u64 = 400;
+/// Slow breathing sighs during recovery (his, then hers), from the start of recovery.
+const MALE_BREATH_MS: u64 = 1_800;
+const FEMALE_BREATH_MS: u64 = 3_600;
 
 const CLIMAX_SPEED: f32 = 0.35;
-const HOLD_SPEED: f32 = 0.12;
+const CRAWL_SPEED: f32 = 0.03;
+/// Exponent of the recovery ease-out: most of the slowdown happens early, then it lingers.
+const RECOVERY_EASE: f32 = 2.5;
 
 /// A scene must have run this long to earn rewards.
 pub const MIN_REWARD_SCENE_MS: u64 = 30_000;
@@ -149,6 +155,8 @@ struct Run {
     female: usize,
     male_voiced: bool,
     female_voiced: bool,
+    male_breathed: bool,
+    female_breathed: bool,
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
@@ -168,7 +176,8 @@ fn speed_at(elapsed_ms: u64, base: f32) -> f32 {
     } else if elapsed_ms < BUILD_MS + CLIMAX_MS {
         CLIMAX_SPEED
     } else {
-        HOLD_SPEED
+        let t = ((elapsed_ms - BUILD_MS - CLIMAX_MS) as f32 / RECOVERY_MS as f32).min(1.0);
+        CRAWL_SPEED + (CLIMAX_SPEED - CRAWL_SPEED) * (1.0 - t).powf(RECOVERY_EASE)
     }
 }
 
@@ -181,7 +190,7 @@ pub fn begin(now_ms: u64, male: usize, female: usize, base_speed: f32) -> bool {
     if run.is_some() {
         return false;
     }
-    *run = Some(Run { started_ms: now_ms, base_speed, male, female, male_voiced: false, female_voiced: false });
+    *run = Some(Run { started_ms: now_ms, base_speed, male, female, male_voiced: false, female_voiced: false, male_breathed: false, female_breathed: false });
     RUNNING.store(true, Ordering::Release);
     tracing::info!("intimacy[finisher]: started (base speed {base_speed:.2}x, {TOTAL_MS} ms)");
     true
@@ -226,6 +235,15 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
     if !run.female_voiced && elapsed >= BUILD_MS + PARTNER_REACT_MS {
         run.female_voiced = true;
         crate::audio::request_ambient_speech(run.female, &[CTX_SIGH_HIGH, CTX_MOAN_INTIMATE, CTX_SIGH_LOW]);
+    }
+    let recovery = BUILD_MS + CLIMAX_MS;
+    if !skip && !run.male_breathed && elapsed >= recovery + MALE_BREATH_MS {
+        run.male_breathed = true;
+        crate::audio::request_ambient_speech(run.male, &[CTX_SIGH_LOW]);
+    }
+    if !skip && !run.female_breathed && elapsed >= recovery + FEMALE_BREATH_MS {
+        run.female_breathed = true;
+        crate::audio::request_ambient_speech(run.female, &[CTX_SIGH_LOW, CTX_SIGH_HIGH]);
     }
     if elapsed >= TOTAL_MS {
         *guard = None;
@@ -411,7 +429,18 @@ mod tests {
         assert!(mid > 1.0 && mid < peak_speed(1.0));
         assert!((speed_at(BUILD_MS - 1, 1.0) - peak_speed(1.0)).abs() < 0.01);
         assert_eq!(speed_at(BUILD_MS, 1.0), CLIMAX_SPEED);
-        assert_eq!(speed_at(BUILD_MS + CLIMAX_MS, 1.0), HOLD_SPEED);
+        // Recovery eases from the climax pace down to a crawl, never speeding back up.
+        let rec = BUILD_MS + CLIMAX_MS;
+        assert!((speed_at(rec, 1.0) - CLIMAX_SPEED).abs() < 1e-6);
+        let mut prev = CLIMAX_SPEED;
+        for ms in (0..=RECOVERY_MS).step_by(250) {
+            let v = speed_at(rec + ms, 1.0);
+            assert!(v <= prev + 1e-6 && v >= CRAWL_SPEED - 1e-6, "{ms}: {v}");
+            prev = v;
+        }
+        assert!((speed_at(TOTAL_MS, 1.0) - CRAWL_SPEED).abs() < 1e-6);
+        assert!(speed_at(rec + RECOVERY_MS / 2, 1.0) < 0.1, "half way it is already slow");
+        assert_eq!(CLIMAX_MS + RECOVERY_MS, 7_000);
         assert_eq!(peak_speed(2.4), 2.5);
         assert_eq!(peak_speed(0.4), 1.6);
     }
