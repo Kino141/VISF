@@ -2118,8 +2118,21 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     }
 
     // 2) Drain queued the Xbox title native Type 1 feed toasts and Channel 7 native modal choice dialogs.
+    // Every notification carries the chosen character names and the player character's name
+    // (`intimacy-tuning.ini` [names]).
+    let (names, player) = if toasts.is_empty() {
+        (crate::tuning::Names::default(), None)
+    } else {
+        let player = crate::rva::active_protagonist().map(|p| match p {
+            crate::rva::ActiveProtagonist::Jason => crate::tuning::Protagonist::Jason,
+            crate::rva::ActiveProtagonist::Lucia => crate::tuning::Protagonist::Lucia,
+        });
+        (crate::tuning::names(), player)
+    };
     for msg in toasts {
-        let ok = unsafe { post_feed_toast_locked(&msg.title, &msg.body, msg.duration) };
+        let (title, body) = names.personalize(player, &msg.title.to_string_lossy(), &msg.body.to_string_lossy());
+        let (Ok(title), Ok(body)) = (CString::new(title), CString::new(body)) else { continue };
+        let ok = unsafe { post_feed_toast_locked(&title, &body, msg.duration) };
         if !ok {
             tracing::debug!("intimacy: feed toast skipped (feed system not initialized yet)");
         }

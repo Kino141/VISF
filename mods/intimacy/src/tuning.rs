@@ -7,7 +7,7 @@
 //! their defaults; every value is clamped to a safe range.
 //!
 //! On/off switches and tier choices stay in Pause Menu > Mod Settings (`mods.ini`); this file
-//! holds the numbers behind them.
+//! holds the numbers behind them, plus the `[names]` the protagonists go by in notifications.
 
 use std::fs;
 use std::path::PathBuf;
@@ -28,7 +28,8 @@ pub struct Tuning {
     pub shake_count: u32,
     pub shake_ms: u64,
     pub shake_pause_ms: u64,
-    pub shake_speed: f32,
+    pub shake_strength_deg: f32,
+    pub shake_hz: f32,
     pub climax_speed: f32,
     pub recovery_ms: u64,
     pub crawl_speed: f32,
@@ -64,9 +65,10 @@ impl Tuning {
         build_ms: 2_500,
         build_extra_speed: 0.6,
         shake_count: 3,
-        shake_ms: 260,
-        shake_pause_ms: 420,
-        shake_speed: 2.5,
+        shake_ms: 450,
+        shake_pause_ms: 400,
+        shake_strength_deg: 3.0,
+        shake_hz: 13.0,
         climax_speed: 0.35,
         recovery_ms: 5_800,
         crawl_speed: 0.03,
@@ -93,7 +95,13 @@ impl Tuning {
 
     /// Parses `text` over the defaults. Returns the values and the problems found (unknown keys,
     /// unparsable values), for the log.
+    #[cfg(test)]
     pub fn parse(text: &str) -> (Self, Vec<String>) {
+        let (t, _, problems) = parse_all(text);
+        (t, problems)
+    }
+
+    fn parse_into(text: &str, names: &mut Names) -> (Self, Vec<String>) {
         let mut t = Self::DEFAULT;
         let mut problems = Vec::new();
         let mut section = String::new();
@@ -111,6 +119,12 @@ impl Tuning {
                 continue;
             };
             let key = format!("{section}.{}", k.trim().to_ascii_lowercase());
+            if section == "names" {
+                if let Err(e) = names.set(&key, v.trim()) {
+                    problems.push(format!("line {}: {key}: {e}", n + 1));
+                }
+                continue;
+            }
             if let Err(e) = t.set(&key, v.trim()) {
                 problems.push(format!("line {}: {key}: {e}", n + 1));
             }
@@ -142,7 +156,10 @@ impl Tuning {
             "finisher.shake_count" => self.shake_count = u(v)? as u32,
             "finisher.shake_ms" => self.shake_ms = u(v)?,
             "finisher.shake_pause_ms" => self.shake_pause_ms = u(v)?,
-            "finisher.shake_speed" => self.shake_speed = f(v)?,
+            "finisher.shake_strength_degrees" => self.shake_strength_deg = f(v)?,
+            "finisher.shake_hz" => self.shake_hz = f(v)?,
+            // Older files: shakes used to speed the whole animation up (both actors). Ignored now.
+            "finisher.shake_speed" => {}
             "finisher.climax_speed" => self.climax_speed = f(v)?,
             "finisher.recovery_ms" => self.recovery_ms = u(v)?,
             "finisher.crawl_speed" => self.crawl_speed = f(v)?,
@@ -188,7 +205,8 @@ impl Tuning {
         self.shake_count = self.shake_count.min(10);
         self.shake_ms = self.shake_ms.clamp(50, 3_000);
         self.shake_pause_ms = self.shake_pause_ms.min(5_000);
-        self.shake_speed = self.shake_speed.clamp(0.1, 4.0);
+        self.shake_strength_deg = self.shake_strength_deg.clamp(0.0, 15.0);
+        self.shake_hz = self.shake_hz.clamp(2.0, 30.0);
         self.climax_speed = self.climax_speed.clamp(0.0, 4.0);
         self.recovery_ms = self.recovery_ms.min(60_000);
         self.crawl_speed = self.crawl_speed.clamp(0.0, 2.0);
@@ -225,6 +243,90 @@ impl Tuning {
     }
 }
 
+/// What the protagonists are called in notifications (`[names]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Names {
+    pub jason: String,
+    pub lucia: String,
+}
+
+impl Default for Names {
+    fn default() -> Self {
+        Self { jason: "Jason".to_owned(), lucia: "Lucia".to_owned() }
+    }
+}
+
+/// Longest name accepted (characters), so feed titles stay on one line.
+const MAX_NAME_CHARS: usize = 20;
+
+impl Names {
+    fn set(&mut self, key: &str, v: &str) -> Result<(), String> {
+        let v = v.trim().trim_matches('"').trim();
+        if v.is_empty() {
+            return Err("empty name (default kept)".to_owned());
+        }
+        if v.chars().count() > MAX_NAME_CHARS || v.chars().any(|c| c.is_control() || c == '~') {
+            return Err(format!("names are 1-{MAX_NAME_CHARS} characters, no '~'"));
+        }
+        match key {
+            "names.jason" => self.jason = v.to_owned(),
+            "names.lucia" => self.lucia = v.to_owned(),
+            _ => return Err("unknown key".to_owned()),
+        }
+        Ok(())
+    }
+
+    /// Rewrites one notification: every "Jason"/"Lucia" (and upper-case "JASON"/"LUCIA") becomes the
+    /// chosen name, and the title gets the player character's name in front unless it already
+    /// names them (e.g. "MIKE'S CUT").
+    pub fn personalize(&self, player: Option<Protagonist>, title: &str, body: &str) -> (String, String) {
+        let title = self.rename(title);
+        let body = self.rename(body);
+        let Some(p) = player else { return (title, body) };
+        let who = match p {
+            Protagonist::Jason => &self.jason,
+            Protagonist::Lucia => &self.lucia,
+        }
+        .to_uppercase();
+        if title.is_empty() {
+            return (who, body);
+        }
+        if title.to_uppercase().contains(&who) {
+            return (title, body);
+        }
+        (format!("{who} | {title}"), body)
+    }
+
+    fn rename(&self, text: &str) -> String {
+        // Through placeholders, so a new name that contains the other default is not renamed twice.
+        let pairs = [("Jason", &self.jason, '\u{1}', '\u{2}'), ("Lucia", &self.lucia, '\u{3}', '\u{4}')];
+        let mut out = text.to_owned();
+        for (from, to, up, mixed) in pairs {
+            if to != from {
+                out = out.replace(&from.to_uppercase(), &up.to_string()).replace(from, &mixed.to_string());
+            }
+        }
+        for (_, to, up, mixed) in pairs {
+            out = out.replace(up, &to.to_uppercase()).replace(mixed, to);
+        }
+        out
+    }
+}
+
+/// The playable character, for [`Names::personalize`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protagonist {
+    Jason,
+    Lucia,
+}
+
+/// Parses everything: the numbers, the names, and the problems found.
+pub fn parse_all(text: &str) -> (Tuning, Names, Vec<String>) {
+    let mut names = Names::default();
+    let (t, problems) = Tuning::parse_into(text, &mut names);
+    (t, names, problems)
+}
+
 /// The file written on first run (the defaults, documented).
 pub fn default_ini_text() -> String {
     let d = Tuning::DEFAULT;
@@ -232,6 +334,12 @@ pub fn default_ini_text() -> String {
         "; VISF intimacy tuning. Edit and save: changes apply in-game within ~2 seconds, no rebuild.\n\
          ; Delete a line (or this file) to go back to its default. Values are clamped to safe ranges.\n\
          ; Speeds are animation speed multipliers (1.0 = normal).\n\
+         \n\
+         [names]\n\
+         ; What the two protagonists are called in notifications (1-20 characters). Every mod\n\
+         ; notification also shows the name of the character you are playing.\n\
+         jason = Jason\n\
+         lucia = Lucia\n\
          \n\
          [scene]\n\
          ; Speed Up / Speed Down step, and the allowed speed range.\n\
@@ -244,12 +352,14 @@ pub fn default_ini_text() -> String {
          ; Build-up length, and how much faster than the current speed it gets.\n\
          build_ms = {}\n\
          build_extra_speed = {}\n\
-         ; He shakes this many times before finishing: a fast burst, then a short pause, each time.\n\
+         ; He (the male only) shakes this many times before finishing: a shudder through his hips and\n\
+         ; back for shake_ms, then a short pause. Strength is the peak angle; hz how fast it shudders.\n\
          shake_count = {}\n\
          shake_ms = {}\n\
          shake_pause_ms = {}\n\
-         shake_speed = {}\n\
-         ; Speed during the pauses between shakes, and at the moment he finishes.\n\
+         shake_strength_degrees = {}\n\
+         shake_hz = {}\n\
+         ; Animation speed while he shakes and at the moment he finishes.\n\
          climax_speed = {}\n\
          ; Recovery after he finishes: slows from climax_speed down to crawl_speed over recovery_ms.\n\
          ; Higher recovery_ease = slows sooner and lingers longer near the crawl.\n\
@@ -297,7 +407,8 @@ pub fn default_ini_text() -> String {
         d.shake_count,
         d.shake_ms,
         d.shake_pause_ms,
-        d.shake_speed,
+        d.shake_strength_deg,
+        d.shake_hz,
         d.climax_speed,
         d.recovery_ms,
         d.crawl_speed,
@@ -326,11 +437,12 @@ pub fn default_ini_text() -> String {
 
 struct Store {
     current: Tuning,
+    names: Option<Names>,
     last_check: Option<Instant>,
     last_mtime: Option<SystemTime>,
 }
 
-static STORE: Mutex<Store> = Mutex::new(Store { current: Tuning::DEFAULT, last_check: None, last_mtime: None });
+static STORE: Mutex<Store> = Mutex::new(Store { current: Tuning::DEFAULT, names: None, last_check: None, last_mtime: None });
 
 const POLL_EVERY: std::time::Duration = std::time::Duration::from_millis(1_500);
 
@@ -344,6 +456,11 @@ pub fn ini_path() -> Option<PathBuf> {
 /// The current values.
 pub fn get() -> Tuning {
     STORE.lock().map_or(Tuning::DEFAULT, |s| s.current)
+}
+
+/// The current names.
+pub fn names() -> Names {
+    STORE.lock().ok().and_then(|s| s.names.clone()).unwrap_or_default()
 }
 
 /// Loads the file at startup, writing the documented defaults if it does not exist.
@@ -384,13 +501,14 @@ fn reload(path: &std::path::Path) {
             String::new()
         }
     };
-    let (t, problems) = Tuning::parse(&text);
+    let (t, names, problems) = parse_all(&text);
     for p in &problems {
         tracing::warn!("intimacy[tuning]: {}: {p} (default kept)", path.display());
     }
     if let Ok(mut s) = STORE.lock() {
-        let changed = s.current != t;
+        let changed = s.current != t || s.names.as_ref() != Some(&names);
         s.current = t;
+        s.names = Some(names);
         s.last_mtime = mtime;
         s.last_check = Some(Instant::now());
         if changed {
@@ -427,9 +545,30 @@ mod tests {
     }
 
     #[test]
+    fn names_parse_and_personalize_notifications() {
+        let (_, n, problems) = parse_all("[names]\njason = Mike\nlucia = \"Rosa\"\nbogus = x\n[names]\njason =\n");
+        assert_eq!((n.jason.as_str(), n.lucia.as_str()), ("Mike", "Rosa"));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        let (_, d, p) = parse_all(&default_ini_text());
+        assert!(p.is_empty() && d == Names::default());
+
+        let (t, b) = n.personalize(Some(Protagonist::Jason), "JASON'S CUT", "+$50");
+        assert_eq!((t.as_str(), b.as_str()), ("MIKE'S CUT", "+$50"));
+        let (t, b) = n.personalize(Some(Protagonist::Lucia), "RELATIONSHIP", "Jason & Lucia +3 (40)");
+        assert_eq!((t.as_str(), b.as_str()), ("ROSA | RELATIONSHIP", "Mike & Rosa +3 (40)"));
+        let (t, _) = n.personalize(None, "INTIMACY", "");
+        assert_eq!(t, "INTIMACY");
+        let (t, _) = Names::default().personalize(Some(Protagonist::Lucia), "STREET CLIENT", "x");
+        assert_eq!(t, "LUCIA | STREET CLIENT");
+        let mut long = Names::default();
+        assert!(long.set("names.jason", "ABCDEFGHIJKLMNOPQRSTUVWXYZ").is_err());
+        assert!(long.set("names.jason", "~r~Red").is_err());
+    }
+
+    #[test]
     fn timeline_totals() {
         let d = Tuning::DEFAULT;
-        assert_eq!(d.shakes_total_ms(), 3 * (260 + 420));
-        assert_eq!(d.finisher_total_ms(), 2_500 + 2_040 + 5_800);
+        assert_eq!(d.shakes_total_ms(), 3 * (450 + 400));
+        assert_eq!(d.finisher_total_ms(), 2_500 + 2_550 + 5_800);
     }
 }

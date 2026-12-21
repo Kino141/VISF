@@ -151,7 +151,8 @@ pub fn set_afterglow_idx(i: usize) {
 // ---------------------------------------------------------------------------------------------
 // Finisher timeline
 //
-// build-up (ramp up) -> shakes (fast burst + short pause, `shake_count` times, a grunt each) ->
+// build-up (ramp up) -> shakes (`shake_count` times: the male alone shudders through his hips and
+// back for `shake_ms` with a grunt, then a pause; the shared clock stays slow, so she does not) ->
 // he finishes (his yell, then hers: happy or, sometimes, disgusted) -> recovery (slows to a
 // crawl, breathing sighs) -> scene ends. Every length and speed comes from `intimacy-tuning.ini`
 // ([`crate::tuning`]); a running finisher keeps the values it started with.
@@ -238,15 +239,49 @@ fn speed_at(t: &Tuning, elapsed_ms: u64, base: f32) -> f32 {
     }
     let climax = climax_at(t);
     if elapsed_ms < climax {
-        let cycle = t.shake_ms + t.shake_pause_ms;
-        let into = (elapsed_ms - t.build_ms) % cycle.max(1);
-        return if into < t.shake_ms { t.shake_speed } else { t.climax_speed };
+        // Slow, deep strokes while he shakes; the shaking itself is his tremor, not the clock.
+        return t.climax_speed;
     }
     if t.recovery_ms == 0 {
         return t.crawl_speed;
     }
     let x = ((elapsed_ms - climax) as f32 / t.recovery_ms as f32).min(1.0);
     t.crawl_speed + (t.climax_speed - t.crawl_speed) * (1.0 - x).powf(t.recovery_ease)
+}
+
+/// After the last shake, the finish itself: one stronger shudder that dies away over this long.
+const CLIMAX_SHUDDER_MS: u64 = 900;
+
+/// Male tremor envelope (0..=1) `elapsed_ms` into the finisher: a smooth swell and fade per shake,
+/// then a decaying shudder as he finishes, else 0.
+fn tremor_at(t: &Tuning, elapsed_ms: u64) -> f32 {
+    if elapsed_ms < t.build_ms || t.shake_strength_deg <= 0.0 {
+        return 0.0;
+    }
+    let climax = climax_at(t);
+    if elapsed_ms < climax {
+        let cycle = (t.shake_ms + t.shake_pause_ms).max(1);
+        let into = (elapsed_ms - t.build_ms) % cycle;
+        if into >= t.shake_ms {
+            return 0.0;
+        }
+        return (std::f32::consts::PI * into as f32 / t.shake_ms as f32).sin();
+    }
+    let since = elapsed_ms - climax;
+    if since >= CLIMAX_SHUDDER_MS {
+        return 0.0;
+    }
+    1.2 * (-(since as f32) / 260.0).exp()
+}
+
+/// The male's tremor `(angle_rad, hz)` while the finisher runs, else `None`.
+pub fn male_tremor(now_ms: u64) -> Option<(f32, f32)> {
+    if !is_running() {
+        return None;
+    }
+    let run = (*RUN.lock().ok()?)?;
+    let env = tremor_at(&run.tune, now_ms.saturating_sub(run.started_ms));
+    Some((run.tune.shake_strength_deg.to_radians() * env, run.tune.shake_hz))
 }
 
 /// Starts the finisher for the running scene. Returns `false` when disabled or already running.
@@ -568,14 +603,23 @@ mod tests {
         let mid = speed_at(&t, t.build_ms / 2, 1.0);
         assert!(mid > 1.0 && mid < peak_speed(&t, 1.0));
         assert!((speed_at(&t, t.build_ms - 1, 1.0) - peak_speed(&t, 1.0)).abs() < 0.01);
-        // Three shakes: a fast burst then a slow pause, each.
+        // Three shakes: the shared clock stays at the slow climax pace (she does not shake); only
+        // his tremor swells and fades per shake.
         let cycle = t.shake_ms + t.shake_pause_ms;
+        assert_eq!(tremor_at(&t, t.build_ms - 1), 0.0);
         for k in 0..u64::from(t.shake_count) {
             let s0 = t.build_ms + k * cycle;
-            assert_eq!(speed_at(&t, s0, 1.0), t.shake_speed, "shake {k}");
-            assert_eq!(speed_at(&t, s0 + t.shake_ms - 1, 1.0), t.shake_speed);
+            assert_eq!(speed_at(&t, s0, 1.0), t.climax_speed, "shake {k}");
             assert_eq!(speed_at(&t, s0 + t.shake_ms, 1.0), t.climax_speed, "pause {k}");
+            assert!(tremor_at(&t, s0 + t.shake_ms / 2) > 0.99, "peak of shake {k}");
+            assert_eq!(tremor_at(&t, s0 + t.shake_ms + 10), 0.0, "pause {k} is still");
         }
+        // The finish: a strong shudder that dies away.
+        let c = climax_at(&t);
+        assert!(tremor_at(&t, c) > 1.0);
+        assert!(tremor_at(&t, c + 500) < tremor_at(&t, c + 100));
+        assert_eq!(tremor_at(&t, c + CLIMAX_SHUDDER_MS), 0.0);
+        assert_eq!(tremor_at(&Tuning { shake_strength_deg: 0.0, ..t }, t.build_ms + 100), 0.0);
         // Recovery eases from the climax pace down to a crawl, never speeding back up.
         let rec = climax_at(&t);
         assert_eq!(rec, t.build_ms + 3 * cycle);

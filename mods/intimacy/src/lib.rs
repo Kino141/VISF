@@ -1285,6 +1285,10 @@ fn tick_frame() {
             stop_scene("user exit");
             return;
         }
+        match finisher::male_tremor(now) {
+            Some((amp, hz)) => skeleton::set_male_tremor(amp, hz),
+            None => skeleton::set_male_tremor(0.0, 1.0),
+        }
         let speed = match finisher::speed_override(now) {
             Some(fs) => {
                 audio::update_speed(fs);

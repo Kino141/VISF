@@ -95,6 +95,29 @@ static ACTIVE_GROOMS: [[AtomicUsize; MAX_GROOMS_PER_ACTOR]; 2] = [
 static RESET_GROOMS: [AtomicUsize; MAX_GROOMS_PER_ACTOR * 2] =
     [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_ACTOR * 2];
 static ORAL_MOUTH_OPEN_BITS: AtomicU32 = AtomicU32::new(0);
+/// Finisher tremor on the male (`actor0`) only: peak angle (radians) and frequency (Hz).
+static MALE_TREMOR_AMP_BITS: AtomicU32 = AtomicU32::new(0);
+static MALE_TREMOR_HZ_BITS: AtomicU32 = AtomicU32::new(0);
+/// Real (unscaled) seconds, so the tremor keeps its rate while the scene clock crawls.
+static TREMOR_CLOCK_BITS: AtomicU32 = AtomicU32::new(0);
+
+/// Sets the male's finisher tremor (`amp_rad` <= 0 turns it off). Only `actor0` shakes; the
+/// shared scene clock (and so the female's motion) is untouched.
+pub fn set_male_tremor(amp_rad: f32, hz: f32) {
+    let amp = if amp_rad.is_finite() { amp_rad.clamp(0.0, 0.35) } else { 0.0 };
+    MALE_TREMOR_AMP_BITS.store(amp.to_bits(), Ordering::Relaxed);
+    MALE_TREMOR_HZ_BITS.store(hz.clamp(1.0, 40.0).to_bits(), Ordering::Relaxed);
+}
+
+/// Tremor rotation angles `(about x, about z)` at `clock` seconds: two incommensurate
+/// frequencies so it reads as a shudder rather than a clean wobble.
+fn tremor_angles(amp: f32, hz: f32, clock: f32) -> (f32, f32) {
+    if amp <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let w = std::f32::consts::TAU * hz * clock;
+    (amp * w.sin(), amp * 0.6 * (w * 1.37 + 0.9).sin())
+}
 static ORAL_MOUTH_TARGET_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 static ORAL_MOUTH_TARGET_VALID: AtomicBool = AtomicBool::new(false);
 static ORAL_LOCK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
@@ -2081,6 +2104,8 @@ pub fn advance_clock(dt_secs: f32, speed: f32) {
     }
     if let Ok(mut st) = DRIVER.try_lock() {
         st.time_secs += dt_secs * speed;
+        let tc = f32::from_bits(TREMOR_CLOCK_BITS.load(Ordering::Relaxed)) + dt_secs;
+        TREMOR_CLOCK_BITS.store((if tc > 3_600.0 { 0.0 } else { tc }).to_bits(), Ordering::Relaxed);
         st.last_dt_secs = dt_secs.clamp(0.004, 0.05);
         st.sim_frame = st.sim_frame.wrapping_add(1);
         if st.blend < 1.0 {
@@ -2247,6 +2272,7 @@ pub fn scene_look_center() -> Option<Vec3> {
 /// Stops overriding poses immediately and releases both actor skeletons back to vanilla animation.
 pub fn clear() {
     ACTIVE.store(false, Ordering::Release);
+    set_male_tremor(0.0, 1.0);
     arm_post_exit_groom_resets();
     BLEND_ACTIVE.store(false, Ordering::Release);
     ACTOR_PELVIS_VALID[0].store(false, Ordering::Release);
@@ -3004,6 +3030,18 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     };
     let phase_off = if actor_idx == 0 { 0.0f32 } else { 1.45f32 };
     let breath_rad = (st.time_secs * 1.75 + phase_off).sin() * breath_amp;
+    // Finisher tremor: male only, spread over pelvis -> spine -> neck.
+    let (trem_x, trem_z) = if actor_idx == 0 {
+        tremor_angles(
+            f32::from_bits(MALE_TREMOR_AMP_BITS.load(Ordering::Relaxed)),
+            f32::from_bits(MALE_TREMOR_HZ_BITS.load(Ordering::Relaxed)),
+            f32::from_bits(TREMOR_CLOCK_BITS.load(Ordering::Relaxed)),
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let axis_x = Vec3::new(1.0, 0.0, 0.0);
+    let h_neck = joaat32("SKEL_Neck0");
 
     // Pre-extract SKEL_ROOT's relative motion so SKEL_ROOT stays at vanilla bind pose while
     // SKEL_Pelvis & SKEL_Spine_Root inherit the exact mathematically equivalent world transform.
@@ -3066,6 +3104,29 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             q_final = q_final.mul(Quat::from_axis_angle(axis_z, breath_rad * 0.55)).normalize();
         } else if rb.bone_hash == h_spine3 {
             q_final = q_final.mul(Quat::from_axis_angle(axis_z, breath_rad * 0.45)).normalize();
+        }
+        if trem_x != 0.0 || trem_z != 0.0 {
+            // Share of the tremor per bone: strongest at the hips, a little through the back, a
+            // touch at the neck so the head shudders with it.
+            let share = if rb.bone_hash == h_pelvis {
+                0.55
+            } else if rb.bone_hash == h_spine_root {
+                0.45
+            } else if rb.bone_hash == h_spine2 {
+                0.35
+            } else if rb.bone_hash == h_spine3 {
+                0.3
+            } else if rb.bone_hash == h_neck {
+                0.4
+            } else {
+                0.0
+            };
+            if share > 0.0 {
+                q_final = q_final
+                    .mul(Quat::from_axis_angle(axis_x, trem_x * share))
+                    .mul(Quat::from_axis_angle(axis_z, trem_z * share))
+                    .normalize();
+            }
         }
 
         if rb.bone_hash == h_pelvis && actor_idx < 2 {
