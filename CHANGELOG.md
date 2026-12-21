@@ -1,5 +1,13 @@
 # VISF Changelog
 
+## v0.1.23-wip (2026-12-20)
+
+### Jason & Lucia Prompts
+
+- Open **Pause → Mod Settings → Intimacy** and turn **Jason & Lucia Prompts** off to hide **Spend Time** and partner prompts at furniture, by walls, and inside or near parked vehicles. The setting works when playing as either character.
+- **Send Home** remains available for invited partners. Manual shortcuts and prompts for other contacts still work.
+- The switch starts on and remembers your choice. To hide only apartment furniture prompts, leave this switch on and turn **Apartment Furniture Prompts** off.
+
 ## v0.1.22-wip (2026-12-20)
 
 ### Strangers on Jason’s phone

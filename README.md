@@ -11,9 +11,9 @@
 
 ---
 
-## Current Features (v0.1.22-wip)
+## Current Features (v0.1.23-wip)
 
-**New in this update** — [Strangers](#strangers-on-jasons-phone) lets Jason save contacts after successful flirts and arrange another meetup through WhatUp!
+**New in this update** — Turn off **Jason & Lucia Prompts** in **Pause → Mod Settings → Intimacy** to hide **Spend Time** and partner prompts at furniture, by walls, and inside or near parked cars. The switch defaults to on. You can still send an invited partner home, use manual shortcuts and interact with other contacts.
 
 - **NEW — Dedicated SFM First-Person POV Pack (`sfm_pov_pack`, 7 Positions) & Whole-Pack Skipping Hotkeys:**
   - Adds a standalone **7-stage First-Person POV pack** (*SFM Doggy POV, Kneeling Blowjob POV, Mating Press POV, Cowgirl Ride POV, Reverse Cowgirl POV, Prone Bone POV, Standing Rear POV*) alongside all **14 existing 3rd-person packs** (untouched).
@@ -146,8 +146,8 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 
 ### Option 2: Standalone Manual Install (VISF Only — Zero Other Mods)
 
-1. Download **`VISF-v0.1.22-wip.zip`** from **[VISF Releases](../../releases)**. The ZIP includes everything needed for Strangers.
-2. Extract **`VISF-v0.1.22-wip.zip`** into your compatibility layer folder:
+1. Download **`VISF-v0.1.23-wip.zip`** from **[VISF Releases](../../releases)**. The ZIP includes everything needed for Strangers.
+2. Extract **`VISF-v0.1.23-wip.zip`** into your compatibility layer folder:
    - **VODKA (flat layout):** place `xinput1_4.dll` and `bbc_mods.dll` next to `vodka.exe` in your VODKA root folder, and keep `mods\intimacy\packs\...` in the VODKA root folder (or use **BBC Mod Manager** to install automatically).
    - **LARP:** extract directly into your LARP root folder (`bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `mods\intimacy\packs\...` — never replaces `bin\larp.exe`).
 3. Optional for other features — download and run **`Pester-UI-Patcher.exe`** for Pester portraits and Pester & Fappages icons, or **`Mandy-Areola-Patcher.exe`** for Mandy's skin texture.
