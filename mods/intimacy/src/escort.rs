@@ -2229,6 +2229,11 @@ pub fn request_abort(reason: &str) {
 
 /// Called by `lib.rs::stop_scene` when a VISF scene ends. If we were running a Street Escort car sex
 /// session, credits the agreed cash payout into Lucia's real Wallet and sends the client on his way!
+/// An escort job's scene is running (Lucia's paid loop).
+pub fn in_paid_scene() -> bool {
+    STATE.lock().is_ok_and(|st| st.solicit == SolicitPhase::InScene)
+}
+
 pub fn on_scene_stopped(user_exit: bool) {
     let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };

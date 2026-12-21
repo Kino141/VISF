@@ -22,6 +22,7 @@ mod camera;
 mod escort;
 mod face;
 mod fappages;
+mod finisher;
 mod female_skin_table;
 mod flirt;
 mod furniture;
@@ -117,7 +118,7 @@ static ACTIVE_INPUT_KBM: AtomicBool = AtomicBool::new(true);
 /// Keyboard Numpad nudge target: `0` = Actor 0 (Jason), `1` = Actor 1 (Mandy), `2` = Whole Scene (Both).
 static NUDGE_MODE: AtomicU8 = AtomicU8::new(2);
 
-fn scene_toast(title: &str, body: &str, duration_secs: f32) {
+pub(crate) fn scene_toast(title: &str, body: &str, duration_secs: f32) {
     if SCENE_TOASTS.load(Ordering::Relaxed) {
         undress::request_toast(title, body, duration_secs);
     }
@@ -197,6 +198,8 @@ struct SceneSession {
     stage_idx: usize,
     speed: f32,
     strip_level: StripLevel,
+    /// `now_ms()` when the scene started (rewards need a minimum scene time).
+    started_ms: u64,
 }
 
 static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
@@ -216,6 +219,7 @@ static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
     stage_idx: 0,
     speed: 1.0,
     strip_level: StripLevel::None,
+    started_ms: 0,
 });
 
 /// Role-decoupled pairing for VISF scenes:
@@ -810,6 +814,7 @@ fn start_scene(
             stage_idx: 0,
             speed,
             strip_level: applied_strip,
+            started_ms: now_ms(),
         };
     }
 
@@ -1090,12 +1095,17 @@ fn switch_stage(delta: isize) {
 
 fn stop_scene(reason: &str) {
     SCENE_ACTIVE.store(false, Ordering::Release);
-    let (was_active, was_from_mandy_sink, a0, a1) = {
+    // A finisher cut short by anything else (despawn, mod disabled, ...) earns nothing.
+    let finisher_was_running = finisher::is_running();
+    finisher::cancel();
+    let (was_active, was_from_mandy_sink, a0, a1, started_ms, player_is_lucia) = {
         let Ok(mut s) = SESSION.lock() else { return };
         let a = s.active;
         let ms = s.from_mandy_sink;
         let p0 = s.actor0;
         let p1 = s.actor1;
+        let started = s.started_ms;
+        let lucia = s.player_is_actor1;
         s.active = false;
         s.from_mandy_sink = false;
         s.bikini_mode = false;
@@ -1103,10 +1113,19 @@ fn stop_scene(reason: &str) {
         s.car_exit = None;
         s.locked_vehicle = None;
         s.car_constraint = None;
-        (a, ms, p0, p1)
+        (a, ms, p0, p1, started, lucia)
     };
     if !was_active {
         return;
+    }
+    let completed = reason == "user exit";
+    // Ask before their `on_scene_stopped` hooks clear the state below.
+    let paid_or_mission = was_from_mandy_sink
+        || bootycall::in_paid_scene()
+        || escort::in_paid_scene()
+        || strip_club::in_paid_scene();
+    if finisher_was_running && !completed {
+        tracing::info!("intimacy[finisher]: interrupted ({reason})");
     }
     skeleton::clear();
     face::clear();
@@ -1134,6 +1153,16 @@ fn stop_scene(reason: &str) {
     strip_club::on_scene_stopped(reason == "user exit");
     scene_toast("INTIMACY", "Scene ended - outfits & controls restored", 3.0);
     tracing::info!("intimacy: scene STOPPED ({reason}); outfits & camera restored");
+    if completed {
+        finisher::on_scene_completed(
+            finisher::Completion {
+                scene_ms: finisher::scene_time_ms(started_ms, now),
+                player_is_jason: !player_is_lucia,
+                paid_or_mission,
+            },
+            now,
+        );
+    }
 }
 
 /// Launches VISF's native scene for Lucia's Street Escort loop once the male client has parked at a
@@ -1249,6 +1278,18 @@ fn tick_frame() {
             stop_scene("actor despawned");
             return;
         }
+        if finisher::is_running() && finisher::tick(now, false) {
+            stop_scene("user exit");
+            return;
+        }
+        let speed = match finisher::speed_override(now) {
+            Some(fs) => {
+                audio::update_speed(fs);
+                face::update_speed(fs);
+                fs
+            }
+            None => speed,
+        };
         skeleton::advance_clock(dt, speed);
         camera::update_collision_probe();
         if skeleton::take_cabin_auto_dirty() {
@@ -1723,7 +1764,22 @@ fn tick_frame() {
     if check_kb_scene(keybinds::Action::EndScene, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::EndScene, scene_mods)
     {
-        stop_scene("user exit");
+        if finisher::is_running() {
+            // Second press: skip to the end of the finisher.
+            finisher::tick(now_ms(), true);
+            stop_scene("user exit");
+            return;
+        }
+        let (male, female, speed) = SESSION.lock().map_or((0, 0, 1.0), |s| (s.actor0, s.actor1, s.speed));
+        if finisher::begin(now_ms(), male, female, speed) {
+            scene_toast("INTIMACY", "Finishing... (End Scene again to skip)", 3.0);
+        } else {
+            stop_scene("user exit");
+        }
+        return;
+    }
+    // The finisher plays out on its own: no stage, speed or pack changes meanwhile.
+    if finisher::is_running() {
         return;
     }
     if check_kb_scene(keybinds::Action::NextStage, &mut wheel_consumed)
@@ -2160,6 +2216,32 @@ fn register_switches() {
         values: || audio::VocalIntensity::labels().iter().map(|&s| s.to_owned()).collect(),
         get: audio::vocal_intensity_idx,
         set: audio::set_vocal_intensity_idx,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.finishers",
+        label: "Scene Finishers",
+        help: "End Scene plays a short finish: the rhythm builds, he climaxes, and the pair settle before the scene ends. Press End Scene again to skip. Off = End Scene stops at once.",
+        get: finisher::finishers_enabled,
+        set: finisher::set_finishers_enabled,
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.jason_pay",
+        label: "Jason's Cut",
+        help: "Cash Jason makes from a finished free encounter (scenes of 30 s or more; more for longer scenes). Bootycalls, escort jobs, club VIPs and mission scenes keep their own payouts.",
+        values: || finisher::PayTier::labels().iter().map(|&s| s.to_owned()).collect(),
+        get: finisher::pay_tier_idx,
+        set: finisher::set_pay_tier_idx,
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.afterglow",
+        label: "Afterglow",
+        help: "After a finished scene (30 s or more), the player is invincible for a while. Never clears invincibility a mission or another mod set.",
+        values: || finisher::Afterglow::labels().iter().map(|&s| s.to_owned()).collect(),
+        get: finisher::afterglow_idx,
+        set: finisher::set_afterglow_idx,
     });
     register(Switch {
         group: "Intimacy",

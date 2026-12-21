@@ -925,6 +925,11 @@ pub fn on_scene_started() {
 }
 
 /// Called from `lib.rs::stop_scene` when a bootycall / Fappages crib scene finishes.
+/// A bootycall scene is running (the player pays the companion; no "Jason's cut").
+pub fn in_paid_scene() -> bool {
+    IN_BOOTYCALL_SCENE.load(Ordering::Acquire)
+}
+
 pub fn on_scene_stopped(completed_normally: bool) {
     if !IN_BOOTYCALL_SCENE.swap(false, Ordering::AcqRel) {
         return;
