@@ -58,6 +58,21 @@ pub const CTX_LAUGH_INTIMATE: u32 = partial_joaat("laugh_intimate"); // 0xBFAF_2
 pub const CTX_SIGH_LOW: u32 = partial_joaat("sigh_low"); // 0xA253_938A (final 0x0DD6_31DF)
 pub const CTX_SIGH_HIGH: u32 = partial_joaat("sigh_high"); // 0xCFAB_0C82 (final 0xB588_D0FC)
 
+/// Verified native pain/scream vocal contexts (partial hashes are compared as `cmp ecx, imm32` in the
+/// engine's vocal-context switches, so these context names exist in the game's own pain/scream system):
+/// - `0x142AA7F56`: `scream_panic_short` (`0x95AA_02B5`), `0x142AA7F5E`: `scream_panic` (`0x2AA9_9E7A`),
+///   `0x142AA7F70`: `whimper` (`0x60C3_A8E7`)
+/// - `0x142A8F9FF..0x142A8FA12` / `0x142AA9045..0x142AA9064`: `pain_high`, `pain_medium` (`0xAA3D_1DD9`),
+///   `pain_low` (`0x1C69_7DB4`)
+///
+/// Which voice bank holds each of these per character is NOT verifiable offline (`audio.rpf` is an
+/// encrypted RPF9), so `IntenseRoutes` probes them at runtime and silently falls back to moans.
+pub const CTX_SCREAM_PANIC_SHORT: u32 = partial_joaat("scream_panic_short"); // 0x95AA_02B5
+pub const CTX_SCREAM_PANIC: u32 = partial_joaat("scream_panic"); // 0x2AA9_9E7A
+pub const CTX_WHIMPER: u32 = partial_joaat("whimper"); // 0x60C3_A8E7
+pub const CTX_PAIN_LOW: u32 = partial_joaat("pain_low"); // 0x1C69_7DB4
+pub const CTX_PAIN_MEDIUM: u32 = partial_joaat("pain_medium"); // 0xAA3D_1DD9
+
 /// Verified native in-game ambient speech partial context hashes from `audio.rpf` `Schema 18` voice tables:
 /// - `GREET_FRIENDLY` (554 voices): warm greeting / flirty acceptance
 /// - `GET_LOST` (162 voices): direct dismissal / rejection
@@ -135,23 +150,32 @@ struct BankFlagsArray {
 /// `bit 0 = SPEECH_VOCALIZATIONS_BANK_SPECIFIC` (`0x14582E0CA`), `bit 1 = SPEECH_VOCALIZATIONS_BANK_GENERIC` (`0x14582E2A9`).
 static PIN_BANK_FLAGS_VALUE: u32 = 3;
 
-/// The 4 pinned VOFX banks kept resident in `SPEECH_VOCALIZATIONS_BANK_SPECIFIC` / `GENERIC` for the scene:
-/// `[0..2]` = Lucia (`lucia_01`, `lucia_02`), `[2..4]` = Jason (`jason_01`, `jason_02`).
-const PINNED_BANK_VOICES: [u32; 4] = [
+/// Number of pinned VOFX banks (4 per character, 2 takes each = 8 takes per context instead of 4).
+const NUM_PINNED_BANKS: usize = 8;
+/// Banks per character inside `PINNED_BANK_VOICES` (`[0..4]` = Lucia, `[4..8]` = Jason).
+const BANKS_PER_VOICE: usize = 4;
+
+/// The pinned VOFX banks kept resident in `SPEECH_VOCALIZATIONS_BANK_SPECIFIC` / `GENERIC` for the scene:
+/// `[0..4]` = Lucia (`lucia_01..04`), `[4..8]` = Jason (`jason_01..04`). If the engine has fewer free
+/// vocalization wave slots, the extra requests return `INVALID_SLOT_HANDLE` and are skipped.
+const PINNED_BANK_VOICES: [u32; NUM_PINNED_BANKS] = [
     VOICE_LUCIA_VOFX[0],
     VOICE_LUCIA_VOFX[1],
+    VOICE_LUCIA_VOFX[2],
+    VOICE_LUCIA_VOFX[3],
     VOICE_JASON_VOFX[0],
     VOICE_JASON_VOFX[1],
+    VOICE_JASON_VOFX[2],
+    VOICE_JASON_VOFX[3],
 ];
-const PINNED_BANK_NAMES: [&str; 4] = ["lucia_01", "lucia_02", "jason_01", "jason_02"];
+const PINNED_BANK_NAMES: [&str; NUM_PINNED_BANKS] =
+    ["lucia_01", "lucia_02", "lucia_03", "lucia_04", "jason_01", "jason_02", "jason_03", "jason_04"];
 
 /// Main-thread-only fixed-address bank slot refs (never moved while registered with the wave slot!).
-static mut PINNED_BANK_REFS: [BankSlotRef; 4] = [
-    BankSlotRef::empty(),
-    BankSlotRef::empty(),
-    BankSlotRef::empty(),
-    BankSlotRef::empty(),
-];
+/// Interleaved request order (`lucia_01, jason_01, lucia_02, jason_02, ...`).
+const PIN_ORDER: [usize; NUM_PINNED_BANKS] = [0, 4, 1, 5, 2, 6, 3, 7];
+
+static mut PINNED_BANK_REFS: [BankSlotRef; NUM_PINNED_BANKS] = [BankSlotRef::empty(); NUM_PINNED_BANKS];
 
 /// `PlayPedSpeech` (`0x141799F00` -> `0x140E80F90`) success return range (`0x144C0D557`).
 #[inline]
@@ -163,8 +187,18 @@ pub const fn is_play_speech_ok(rc: i32) -> bool {
 /// `mandy_sink::hook_compute_speech_timer_id` to route intimacy moans onto unpaused `Timer[0]`
 /// while keeping Pipework mission dialogue paused on `Timer[6]`.
 #[inline]
-pub const fn is_intimacy_speech_context(ctx_hash: u32) -> bool {
+pub fn is_intimacy_speech_context(ctx_hash: u32) -> bool {
     matches!(ctx_hash, CTX_MOAN_INTIMATE | CTX_KISS | CTX_LAUGH_INTIMATE | CTX_SIGH_LOW | CTX_SIGH_HIGH)
+        || is_intense_context(ctx_hash)
+}
+
+/// Screams / whimpers / pain grunts borrowed from the game's pain vocal system for climactic beats.
+/// Only routed onto unpaused `Timer[0]` while a scene is live (`SCENE_VOCALS_LIVE`) so ambient NPC
+/// panic screams elsewhere keep their normal timer behavior.
+#[inline]
+pub fn is_intense_context(ctx_hash: u32) -> bool {
+    matches!(ctx_hash, CTX_SCREAM_PANIC_SHORT | CTX_SCREAM_PANIC | CTX_WHIMPER | CTX_PAIN_LOW | CTX_PAIN_MEDIUM)
+        && SCENE_VOCALS_LIVE.load(Ordering::Relaxed)
 }
 
 #[inline]
@@ -175,8 +209,135 @@ pub const fn context_name(ctx_hash: u32) -> &'static str {
         CTX_LAUGH_INTIMATE => "laugh_intimate",
         CTX_SIGH_LOW => "sigh_low",
         CTX_SIGH_HIGH => "sigh_high",
+        CTX_SCREAM_PANIC_SHORT => "scream_panic_short",
+        CTX_SCREAM_PANIC => "scream_panic",
+        CTX_WHIMPER => "whimper",
+        CTX_PAIN_LOW => "pain_low",
+        CTX_PAIN_MEDIUM => "pain_medium",
         _ => "unknown",
     }
+}
+
+/// User-selectable vocal intensity (Mod Settings -> Intimacy -> "Vocal Intensity").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VocalIntensity {
+    /// Original behavior: moans, kisses, sighs and laughs only.
+    Soft = 0,
+    /// Occasional screams / whimpers that build up with scene heat.
+    Normal = 1,
+    /// Frequent screams and grunts, shorter cooldowns.
+    Wild = 2,
+}
+
+impl VocalIntensity {
+    pub const fn labels() -> [&'static str; 3] {
+        ["Soft (moans only)", "Normal (screams build up)", "Wild (frequent screams)"]
+    }
+    pub const fn from_idx(i: usize) -> Self {
+        match i {
+            0 => Self::Soft,
+            2 => Self::Wild,
+            _ => Self::Normal,
+        }
+    }
+    const fn chance_mul(self) -> f32 {
+        match self {
+            Self::Soft => 0.0,
+            Self::Normal => 1.0,
+            Self::Wild => 2.1,
+        }
+    }
+    const fn cooldown_mul(self) -> f32 {
+        match self {
+            Self::Soft | Self::Normal => 1.0,
+            Self::Wild => 0.55,
+        }
+    }
+}
+
+static VOCAL_INTENSITY: AtomicU32 = AtomicU32::new(VocalIntensity::Normal as u32);
+static SCENE_VOCALS_LIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn vocal_intensity_idx() -> usize {
+    VOCAL_INTENSITY.load(Ordering::Relaxed) as usize
+}
+
+pub fn set_vocal_intensity_idx(i: usize) {
+    VOCAL_INTENSITY.store(VocalIntensity::from_idx(i) as u32, Ordering::Relaxed);
+}
+
+#[inline]
+fn vocal_intensity() -> VocalIntensity {
+    VocalIntensity::from_idx(vocal_intensity_idx())
+}
+
+/// One intense vocal cue: context, selection weight, and the scene heat required before it can fire.
+#[derive(Clone, Copy)]
+struct IntenseCue {
+    ctx: u32,
+    weight: u32,
+    min_heat: f32,
+}
+
+const FEMALE_INTENSE: [IntenseCue; 4] = [
+    IntenseCue { ctx: CTX_SCREAM_PANIC_SHORT, weight: 45, min_heat: 0.0 },
+    IntenseCue { ctx: CTX_WHIMPER, weight: 30, min_heat: 0.0 },
+    IntenseCue { ctx: CTX_PAIN_LOW, weight: 15, min_heat: 0.25 },
+    IntenseCue { ctx: CTX_SCREAM_PANIC, weight: 10, min_heat: 0.6 },
+];
+const MALE_INTENSE: [IntenseCue; 2] = [
+    IntenseCue { ctx: CTX_PAIN_LOW, weight: 60, min_heat: 0.0 },
+    IntenseCue { ctx: CTX_PAIN_MEDIUM, weight: 40, min_heat: 0.35 },
+];
+const MAX_INTENSE_CUES: usize = 4;
+
+/// How an intense cue is voiced. Tried in order; a route that fails twice (non-`0x1F`) is dropped
+/// for the rest of the scene.
+/// - `VofxPinned`: the character's VOFX voice through an already-resident pinned bank slot.
+/// - `VofxStream`: the character's VOFX voice, letting the engine pick & stream the bank for this context.
+/// - `NativeVoice`: the ped's own in-game voice (`voice_hash = 0`), i.e. the game's pain/scream bank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IntenseRoute {
+    VofxPinned = 0,
+    VofxStream = 1,
+    NativeVoice = 2,
+}
+const ROUTES: [IntenseRoute; 3] = [IntenseRoute::VofxPinned, IntenseRoute::VofxStream, IntenseRoute::NativeVoice];
+const ROUTE_MAX_FAILS: u8 = 2;
+
+#[derive(Clone, Copy)]
+struct IntenseRoutes {
+    fails: [[u8; 3]; MAX_INTENSE_CUES],
+    oks: [[u16; 3]; MAX_INTENSE_CUES],
+}
+
+impl IntenseRoutes {
+    const fn new() -> Self {
+        Self { fails: [[0; 3]; MAX_INTENSE_CUES], oks: [[0; 3]; MAX_INTENSE_CUES] }
+    }
+    fn first_live_route(&self, cue: usize) -> Option<IntenseRoute> {
+        ROUTES.iter().copied().find(|&r| self.fails[cue][r as usize] < ROUTE_MAX_FAILS)
+    }
+    fn mark_fail(&mut self, cue: usize, route: IntenseRoute) {
+        // A route that has already played successfully is never dropped by a stray failure.
+        if self.oks[cue][route as usize] == 0 {
+            let f = &mut self.fails[cue][route as usize];
+            *f = f.saturating_add(1);
+        }
+    }
+    fn mark_ok(&mut self, cue: usize, route: IntenseRoute) {
+        let o = &mut self.oks[cue][route as usize];
+        *o = o.saturating_add(1);
+    }
+}
+
+/// An intense cue that `PlayPedSpeech` accepted, re-checked on the actor's next beat: an early engine
+/// stop (`stop_reason` other than `1 = finished` / `0 = our own stop`) means the wave never resolved.
+#[derive(Clone, Copy)]
+struct PendingVerify {
+    cue: usize,
+    route: IntenseRoute,
+    at_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,8 +381,18 @@ struct AudioState {
     banks_pinned: bool,
     banks_ready_logged: bool,
     banks_pin_ms: u64,
-    pinned_ok: [bool; 4],
-    bank_status: [i32; 4],
+    pinned_ok: [bool; NUM_PINNED_BANKS],
+    bank_status: [i32; NUM_PINNED_BANKS],
+    /// Last pinned bank index used per actor (`[0]` = actor0/male, `[1]` = actor1/female) to avoid repeats.
+    last_bank: [usize; 2],
+    /// Scene arousal `0.0..=1.0`: builds during sex/oral, cools during foreplay; scales scream odds.
+    heat: f32,
+    heat_ms: u64,
+    last_intense_ms: [u64; 2],
+    routes: [IntenseRoutes; 2],
+    verify: [Option<PendingVerify>; 2],
+    intense_ok: u64,
+    intense_fail: u64,
     actor0: usize,
     actor1: usize,
     mood: VocalMood,
@@ -251,8 +422,16 @@ impl AudioState {
             banks_pinned: false,
             banks_ready_logged: false,
             banks_pin_ms: 0,
-            pinned_ok: [false; 4],
-            bank_status: [-1; 4],
+            pinned_ok: [false; NUM_PINNED_BANKS],
+            bank_status: [-1; NUM_PINNED_BANKS],
+            last_bank: [usize::MAX; 2],
+            heat: 0.0,
+            heat_ms: 0,
+            last_intense_ms: [0; 2],
+            routes: [IntenseRoutes::new(); 2],
+            verify: [None; 2],
+            intense_ok: 0,
+            intense_fail: 0,
             actor0: 0,
             actor1: 0,
             mood: VocalMood::ForeplayKiss,
@@ -383,24 +562,120 @@ impl AudioState {
         }
     }
 
+    /// Picks one of the character's pinned VOFX banks: prefers fully loaded (`st=3`) banks, then any
+    /// pinned bank, then the first two (original behavior), never repeating the previous bank when
+    /// another candidate exists, so consecutive moans cycle through all 8 takes.
     fn pick_pinned_voice(&mut self, is_female: bool) -> (u32, usize) {
-        let base_idx = if is_female { 0 } else { 2 };
-        let loaded0 = self.bank_status[base_idx] == 3;
-        let loaded1 = self.bank_status[base_idx + 1] == 3;
-        let pick = match (loaded0, loaded1) {
-            (true, true) => (self.next_u32() as usize) & 1,
-            (true, false) => 0,
-            (false, true) => 1,
-            (false, false) => match (self.pinned_ok[base_idx], self.pinned_ok[base_idx + 1]) {
-                (true, true) => (self.next_u32() as usize) & 1,
-                (true, false) => 0,
-                (false, true) => 1,
-                (false, false) => (self.next_u32() as usize) & 1,
-            },
-        };
-        let idx = base_idx + pick;
+        let base_idx = if is_female { 0 } else { BANKS_PER_VOICE };
+        let actor_slot = usize::from(is_female);
+        let last = self.last_bank[actor_slot];
+        let mut cands = [0usize; BANKS_PER_VOICE];
+        let mut n = 0;
+        for i in base_idx..base_idx + BANKS_PER_VOICE {
+            if self.bank_status[i] == 3 {
+                cands[n] = i;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            for i in base_idx..base_idx + BANKS_PER_VOICE {
+                if self.pinned_ok[i] {
+                    cands[n] = i;
+                    n += 1;
+                }
+            }
+        }
+        if n == 0 {
+            cands[0] = base_idx;
+            cands[1] = base_idx + 1;
+            n = 2;
+        }
+        let mut idx = cands[(self.next_u32() as usize) % n];
+        if n > 1 && idx == last {
+            let pos = cands[..n].iter().position(|&c| c == idx).unwrap_or(0);
+            idx = cands[(pos + 1 + (self.next_u32() as usize) % (n - 1)) % n];
+        }
+        self.last_bank[actor_slot] = idx;
         (PINNED_BANK_VOICES[idx], idx)
     }
+
+    /// Advances scene heat by elapsed real time. Builds fastest in fast sex, slower in slow sex/oral,
+    /// cools during foreplay/kissing. Scaled by playback speed.
+    fn update_heat(&mut self, now_ms: u64) {
+        if self.heat_ms == 0 {
+            self.heat_ms = now_ms;
+            return;
+        }
+        let dt = (now_ms.saturating_sub(self.heat_ms).min(250) as f32) / 1000.0;
+        self.heat_ms = now_ms;
+        let spd = self.speed.clamp(0.4, 2.5);
+        let rate = match self.mood {
+            VocalMood::FastSex => spd / 55.0,
+            VocalMood::SlowSex => spd / 110.0,
+            VocalMood::Oral if self.oral_role == OralRole::MaleToFemale => spd / 80.0,
+            VocalMood::Oral => spd / 180.0,
+            VocalMood::ForeplayKiss => -1.0 / 45.0,
+        };
+        self.heat = (self.heat + rate * dt).clamp(0.0, 1.0);
+    }
+
+    /// Probability (`0.0..=1.0`) that this actor's next beat is an intense cue instead of a moan.
+    fn intense_chance(&self, is_female: bool) -> f32 {
+        let h = self.heat;
+        let spd_boost = (0.75 + 0.25 * self.speed.clamp(0.4, 2.5)).clamp(0.85, 1.4);
+        let base = match (self.mood, is_female) {
+            (VocalMood::ForeplayKiss, _) => 0.0,
+            // Mouth occupied while giving oral: no screams.
+            (VocalMood::Oral, true) if self.oral_role != OralRole::MaleToFemale => 0.0,
+            (VocalMood::Oral, false) if matches!(self.oral_role, OralRole::MaleToFemale | OralRole::Mutual69) => 0.0,
+            (VocalMood::Oral, true) => 0.06 + 0.16 * h,
+            (VocalMood::Oral, false) => 0.03 + 0.05 * h,
+            (VocalMood::SlowSex, true) => 0.03 + 0.09 * h,
+            (VocalMood::SlowSex, false) => 0.02 + 0.04 * h,
+            (VocalMood::FastSex, true) => 0.10 + 0.22 * h,
+            (VocalMood::FastSex, false) => 0.05 + 0.10 * h,
+        };
+        (base * spd_boost * vocal_intensity().chance_mul()).clamp(0.0, 0.85)
+    }
+
+    /// Minimum gap between two intense cues for one actor.
+    fn intense_cooldown_ms(&self, is_female: bool) -> u64 {
+        let base = if is_female { 3800.0 } else { 6500.0 };
+        let inv_spd = 1.0 / self.speed.clamp(0.4, 2.5);
+        (base * inv_spd.clamp(0.6, 1.6) * vocal_intensity().cooldown_mul()) as u64
+    }
+
+    /// Weighted pick of an intense cue whose `min_heat` is met and that still has a live route.
+    fn pick_intense_cue(&mut self, is_female: bool) -> Option<(usize, IntenseRoute)> {
+        let cues: &[IntenseCue] = if is_female { &FEMALE_INTENSE } else { &MALE_INTENSE };
+        let slot = usize::from(is_female);
+        let mut total = 0u32;
+        for (i, c) in cues.iter().enumerate() {
+            if self.heat >= c.min_heat && self.routes[slot].first_live_route(i).is_some() {
+                total += c.weight;
+            }
+        }
+        if total == 0 {
+            return None;
+        }
+        let mut roll = self.next_u32() % total;
+        for (i, c) in cues.iter().enumerate() {
+            if self.heat < c.min_heat {
+                continue;
+            }
+            let Some(route) = self.routes[slot].first_live_route(i) else { continue };
+            if roll < c.weight {
+                return Some((i, route));
+            }
+            roll -= c.weight;
+        }
+        None
+    }
+}
+
+#[inline]
+fn intense_cue(is_female: bool, cue: usize) -> IntenseCue {
+    if is_female { FEMALE_INTENSE[cue] } else { MALE_INTENSE[cue] }
 }
 
 pub static ORIG_STOP_LIVE_SPEECH: AtomicUsize = AtomicUsize::new(0);
@@ -429,17 +704,23 @@ pub fn vocal_pulse(actor_idx: usize, now_ms: u64) -> (f32, u32) {
         return (0.0, 0);
     }
     let dt = now_ms.saturating_sub(t0);
-    if dt >= 1050 {
+    let ctx = LAST_VOCAL_CTX[actor_idx].load(Ordering::Relaxed);
+    // Screams/whimpers hold the mouth open longer than a short moan.
+    let (rise, release) = if matches!(ctx, CTX_SCREAM_PANIC | CTX_SCREAM_PANIC_SHORT | CTX_WHIMPER) {
+        (110u64, 1500u64)
+    } else {
+        (160u64, 890u64)
+    };
+    if dt >= rise + release {
         return (0.0, 0);
     }
-    let ctx = LAST_VOCAL_CTX[actor_idx].load(Ordering::Relaxed);
-    let env = if dt < 160 {
+    let env = if dt < rise {
         // Smooth rise into the vocalization peak
-        let u = dt as f32 / 160.0;
+        let u = dt as f32 / rise as f32;
         u * u * (3.0 - 2.0 * u)
     } else {
         // Natural breathy release
-        let u = ((dt - 160) as f32 / 890.0).clamp(0.0, 1.0);
+        let u = ((dt - rise) as f32 / release as f32).clamp(0.0, 1.0);
         let s = 1.0 - u;
         s * s
     };
@@ -482,14 +763,24 @@ pub fn start_scene_audio(
         s.banks_ready_logged = false;
         s.banks_pin_ms = now_ms;
         s.last_fail_log_ms = 0;
+        s.last_bank = [usize::MAX; 2];
+        s.heat = 0.0;
+        s.heat_ms = 0;
+        s.last_intense_ms = [now_ms; 2];
+        s.routes = [IntenseRoutes::new(); 2];
+        s.verify = [None; 2];
+        s.intense_ok = 0;
+        s.intense_fail = 0;
     }
+    SCENE_VOCALS_LIVE.store(true, Ordering::Relaxed);
     LAST_VOCAL_MS[0].store(0, Ordering::Relaxed);
     LAST_VOCAL_MS[1].store(0, Ordering::Relaxed);
     LAST_VOCAL_CTX[0].store(0, Ordering::Relaxed);
     LAST_VOCAL_CTX[1].store(0, Ordering::Relaxed);
     STOP_OBSERVER_LOGGED.store(0, Ordering::Relaxed);
     tracing::info!(
-        "intimacy[audio]: armed native 3D ped vocalizations (mood={mood:?}, speed={speed:.2}x, api_verified={})",
+        "intimacy[audio]: armed native 3D ped vocalizations (mood={mood:?}, speed={speed:.2}x, intensity={:?}, api_verified={})",
+        vocal_intensity(),
         speech_api_verified()
     );
 }
@@ -700,8 +991,9 @@ unsafe fn log_live_handle_probe(b: usize, label: &str, handle: &SpeechHandle) {
 
 /// Allocates wave slots via `RVA_SPEECH_REQUEST_BANK` (`0x14582DFC0`) AND triggers real AWC bank
 /// streaming into RAM via `RVA_SPEECH_LOAD_BANK` (`0x14585F530`, matching `0x141E00454` & `0x144127196`)
-/// for `lucia_01`, `lucia_02`, `jason_01`, and `jason_02`.
-unsafe fn pin_vofx_banks_on_main_thread(b: usize, pinned_ok: &mut [bool; 4], bank_status: &mut [i32; 4]) {
+/// for `lucia_01..04` and `jason_01..04`. Requests are interleaved (`L1, J1, L2, J2, ...`) so that if
+/// the engine runs out of vocalization wave slots, both characters keep at least their first banks.
+unsafe fn pin_vofx_banks_on_main_thread(b: usize, pinned_ok: &mut [bool; NUM_PINNED_BANKS], bank_status: &mut [i32; NUM_PINNED_BANKS]) {
     unsafe {
         let get_bank_id: unsafe extern "win64" fn(*mut u32, *const u32, *const u32) =
             std::mem::transmute(b + RVA_SPEECH_GET_BANK_ID);
@@ -715,11 +1007,13 @@ unsafe fn pin_vofx_banks_on_main_thread(b: usize, pinned_ok: &mut [bool; 4], ban
             pad: 0,
         };
         let mut summary = String::new();
-        for i in 0..4 {
+        for (n, &i) in PIN_ORDER.iter().enumerate() {
             let voice = PINNED_BANK_VOICES[i];
             let mut bank_id: u32 = u32::MAX;
             get_bank_id(&mut bank_id, &voice, &ctx);
             let slot_ref = (&raw mut PINNED_BANK_REFS[i]) as *mut BankSlotRef;
+            // Never trust a handle left over from a previous scene: a failed request must read as failed.
+            (*slot_ref).slot_handle = INVALID_SLOT_HANDLE;
             (*slot_ref).bank_id = bank_id;
             let rc = if bank_id < 0xFFFF_FFFD {
                 request_bank(slot_ref, bank_id, &flags_arr)
@@ -734,7 +1028,7 @@ unsafe fn pin_vofx_banks_on_main_thread(b: usize, pinned_ok: &mut [bool; 4], ban
             let st = if ok { slot_load_status(b, handle) } else { -1 };
             pinned_ok[i] = ok;
             bank_status[i] = st;
-            if i > 0 {
+            if n > 0 {
                 summary.push_str(", ");
             }
             summary.push_str(&format!("{}(bank={bank_id:#x},rc={rc},slot={handle:#x},st={st})", PINNED_BANK_NAMES[i]));
@@ -743,12 +1037,12 @@ unsafe fn pin_vofx_banks_on_main_thread(b: usize, pinned_ok: &mut [bool; 4], ban
     }
 }
 
-/// Polls load status on all 4 pinned VOFX wave slots (`3 = Loaded`). Re-triggers `RVA_SPEECH_LOAD_BANK`
+/// Polls load status on all pinned VOFX wave slots (`3 = Loaded`). Re-triggers `RVA_SPEECH_LOAD_BANK`
 /// if a slot is still `0 = Empty`, and returns `(lucia_ready, jason_ready, all_ready)`.
-unsafe fn poll_vofx_bank_status(b: usize, pinned_ok: &[bool; 4], bank_status: &mut [i32; 4]) -> (bool, bool, bool) {
+unsafe fn poll_vofx_bank_status(b: usize, pinned_ok: &[bool; NUM_PINNED_BANKS], bank_status: &mut [i32; NUM_PINNED_BANKS]) -> (bool, bool, bool) {
     unsafe {
         let load_bank: unsafe extern "win64" fn(*mut BankSlotRef) = std::mem::transmute(b + RVA_SPEECH_LOAD_BANK);
-        for i in 0..4 {
+        for i in 0..NUM_PINNED_BANKS {
             if !pinned_ok[i] {
                 bank_status[i] = -1;
                 continue;
@@ -763,18 +1057,25 @@ unsafe fn poll_vofx_bank_status(b: usize, pinned_ok: &[bool; 4], bank_status: &m
             bank_status[i] = st;
         }
     }
-    let lucia_ready = bank_status[0] == 3 || bank_status[1] == 3;
-    let jason_ready = bank_status[2] == 3 || bank_status[3] == 3;
-    let all_ready = (0..4).all(|i| !pinned_ok[i] || bank_status[i] == 3);
+    let lucia_ready = voice_bank_ready(bank_status, true);
+    let jason_ready = voice_bank_ready(bank_status, false);
+    let all_ready = (0..NUM_PINNED_BANKS).all(|i| !pinned_ok[i] || bank_status[i] == 3);
     (lucia_ready, jason_ready, all_ready)
 }
 
-/// Releases all 4 pinned VOFX wave slots (`0x14068AE90`) cleanly back to the Xbox title when the scene stops.
-unsafe fn release_vofx_banks_on_main_thread(b: usize, pinned_ok: &mut [bool; 4], bank_status: &mut [i32; 4]) {
+/// `true` if at least one of the character's pinned VOFX banks is fully loaded (`st=3`).
+#[inline]
+fn voice_bank_ready(bank_status: &[i32; NUM_PINNED_BANKS], is_female: bool) -> bool {
+    let base_idx = if is_female { 0 } else { BANKS_PER_VOICE };
+    bank_status[base_idx..base_idx + BANKS_PER_VOICE].iter().any(|&st| st == 3)
+}
+
+/// Releases all pinned VOFX wave slots (`0x14068AE90`) cleanly back to the Xbox title when the scene stops.
+unsafe fn release_vofx_banks_on_main_thread(b: usize, pinned_ok: &mut [bool; NUM_PINNED_BANKS], bank_status: &mut [i32; NUM_PINNED_BANKS]) {
     unsafe {
         let release_bank: unsafe extern "win64" fn(*mut BankSlotRef) =
             std::mem::transmute(b + RVA_SPEECH_RELEASE_BANK);
-        for i in 0..4 {
+        for i in 0..NUM_PINNED_BANKS {
             let slot_ref = (&raw mut PINNED_BANK_REFS[i]) as *mut BankSlotRef;
             if (*slot_ref).slot_handle != INVALID_SLOT_HANDLE {
                 release_bank(slot_ref);
@@ -935,10 +1236,15 @@ pub fn tick_on_main_thread(now_ms: u64) {
         }
         s.pending_stop = false;
         s.banks_ready_logged = false;
+        s.verify = [None; 2];
+        SCENE_VOCALS_LIVE.store(false, Ordering::Relaxed);
         tracing::info!(
-            "intimacy[audio]: stopped native vocalizations & released VOFX banks cleanly (played_ok={}, played_fail={})",
+            "intimacy[audio]: stopped native vocalizations & released VOFX banks cleanly (played_ok={}, played_fail={}, intense_ok={}, intense_fail={}, routes: {})",
             s.played_ok,
-            s.played_fail
+            s.played_fail,
+            s.intense_ok,
+            s.intense_fail,
+            intense_route_summary(&s)
         );
         return;
     }
@@ -947,7 +1253,7 @@ pub fn tick_on_main_thread(now_ms: u64) {
         return;
     }
 
-    // Reserve & stream 2 Lucia + 2 Jason VOFX banks into the game's wave slots on the first main-thread tick.
+    // Reserve & stream 4 Lucia + 4 Jason VOFX banks into the game's wave slots on the first main-thread tick.
     if !s.banks_pinned {
         let mut pinned_ok = s.pinned_ok;
         let mut bank_status = s.bank_status;
@@ -958,8 +1264,8 @@ pub fn tick_on_main_thread(now_ms: u64) {
         s.banks_pin_ms = now_ms;
     }
 
-    // Poll wave-slot load completion (`3 = Loaded`) until all 4 banks are resident in RAM.
-    let (mut lucia_ready, mut jason_ready) = (s.bank_status[0] == 3 || s.bank_status[1] == 3, s.bank_status[2] == 3 || s.bank_status[3] == 3);
+    // Poll wave-slot load completion (`3 = Loaded`) until all pinned banks are resident in RAM.
+    let (mut lucia_ready, mut jason_ready) = (voice_bank_ready(&s.bank_status, true), voice_bank_ready(&s.bank_status, false));
     if !s.banks_ready_logged {
         let pinned_ok = s.pinned_ok;
         let mut bank_status = s.bank_status;
@@ -970,13 +1276,11 @@ pub fn tick_on_main_thread(now_ms: u64) {
         let elapsed = now_ms.saturating_sub(s.banks_pin_ms);
         if all_ready || elapsed >= 2500 {
             s.banks_ready_logged = true;
-            tracing::info!(
-                "intimacy[audio]: VOFX banks ready (+{elapsed}ms) -> lucia_01=st{}, lucia_02=st{}, jason_01=st{}, jason_02=st{}",
-                s.bank_status[0],
-                s.bank_status[1],
-                s.bank_status[2],
-                s.bank_status[3]
-            );
+            let summary = (0..NUM_PINNED_BANKS)
+                .map(|i| format!("{}=st{}", PINNED_BANK_NAMES[i], s.bank_status[i]))
+                .collect::<Vec<_>>()
+                .join(", ");
+            tracing::info!("intimacy[audio]: VOFX banks ready (+{elapsed}ms) -> {summary}");
         }
     }
     let pin_timeout_ok = now_ms.saturating_sub(s.banks_pin_ms) >= 2500;
@@ -991,102 +1295,220 @@ pub fn tick_on_main_thread(now_ms: u64) {
         unsafe { log_live_handle_probe(b, "actor0", &s.handle0) };
     }
 
-    // Actor 1 (Mandy / female partner — loaded `lucia_01`/`lucia_02` native VOFX)
+    s.update_heat(now_ms);
+
+    // Actor 1 (Mandy / female partner — pinned `lucia_01..04` native VOFX)
     if s.actor1 != 0 && (lucia_ready || pin_timeout_ok) && now_ms >= s.next_actor1_ms {
-        let still_playing = unsafe { is_handle_playing(b, &s.handle1) };
-        if still_playing {
-            // Let the current breath/moan finish cleanly before scheduling the next beat.
-            s.next_actor1_ms = now_ms.saturating_add(160);
-        } else {
-            let (ctx, delay) = if s.logged_ok1 == 0 {
-                // Guarantee Mandy's very first vocalization is an unmistakable moan (never a tiny 200ms kiss).
-                let (_, d) = s.pick_context_and_delay(true);
-                (CTX_MOAN_INTIMATE, d)
-            } else {
-                s.pick_context_and_delay(true)
-            };
-            let (voice, bank_idx) = s.pick_pinned_voice(true);
-            let pinned_slot = if s.bank_status[bank_idx] == 3 {
-                unsafe { PINNED_BANK_REFS[bank_idx].slot_handle }
-            } else {
-                INVALID_SLOT_HANDLE
-            };
-            let ped = s.actor1;
-            let rc = unsafe { play_ped_vocalization(b, ped, ctx, voice, pinned_slot, &mut s.handle1) };
-            s.next_actor1_ms = now_ms.saturating_add(if rc == 0x1F { 450 } else { delay });
-            if is_play_speech_ok(rc) {
-                s.played_ok += 1;
-                LAST_VOCAL_MS[1].store(now_ms, Ordering::Relaxed);
-                LAST_VOCAL_CTX[1].store(ctx, Ordering::Relaxed);
-                if s.probed1 < 3 {
-                    s.probed1 += 1;
-                    s.probe1_at_ms = now_ms.saturating_add(220);
-                    unsafe { log_live_handle_probe(b, "actor1@t0", &s.handle1) };
-                }
-                if s.logged_ok1 < 6 {
-                    s.logged_ok1 += 1;
-                    tracing::info!(
-                        "intimacy[audio]: actor1 PLAYED '{}' ({ctx:#x}, voice={voice:#x}) rc={rc:#x} next=+{delay}ms",
-                        context_name(ctx)
-                    );
-                }
-            } else {
-                s.played_fail += 1;
-                if now_ms.saturating_sub(s.last_fail_log_ms) >= 3000 {
-                    s.last_fail_log_ms = now_ms;
-                    tracing::warn!(
-                        "intimacy[audio]: actor1 PlayPedSpeech '{}' ({ctx:#x}, voice={voice:#x}) failed rc={rc:#x} ({rc})",
-                        context_name(ctx)
-                    );
-                }
-            }
-        }
+        unsafe { tick_actor(b, &mut s, true, now_ms) };
     }
 
-    // Actor 0 (Jason — loaded `jason_01`/`jason_02` native VOFX)
+    // Actor 0 (Jason / male partner — pinned `jason_01..04` native VOFX)
     if s.actor0 != 0 && (jason_ready || pin_timeout_ok) && now_ms >= s.next_actor0_ms {
-        let still_playing = unsafe { is_handle_playing(b, &s.handle0) };
-        if still_playing {
-            s.next_actor0_ms = now_ms.saturating_add(180);
+        unsafe { tick_actor(b, &mut s, false, now_ms) };
+    }
+}
+
+#[inline]
+fn actor_handle(st: &mut AudioState, is_female: bool) -> &mut SpeechHandle {
+    if is_female { &mut st.handle1 } else { &mut st.handle0 }
+}
+
+#[inline]
+fn set_next_beat(st: &mut AudioState, is_female: bool, at_ms: u64) {
+    if is_female {
+        st.next_actor1_ms = at_ms;
+    } else {
+        st.next_actor0_ms = at_ms;
+    }
+}
+
+/// Records a successful vocalization for `face.rs` lip/eye sync and first-play telemetry.
+unsafe fn note_played(b: usize, st: &mut AudioState, is_female: bool, ctx: u32, voice: u32, rc: i32, delay: u64, now_ms: u64) {
+    let slot = usize::from(is_female);
+    let label = if is_female { "actor1" } else { "actor0" };
+    st.played_ok += 1;
+    LAST_VOCAL_MS[slot].store(now_ms, Ordering::Relaxed);
+    LAST_VOCAL_CTX[slot].store(ctx, Ordering::Relaxed);
+    let (probed, logged) = if is_female { (st.probed1, st.logged_ok1) } else { (st.probed0, st.logged_ok0) };
+    if probed < 3 {
+        if is_female {
+            st.probed1 += 1;
+            st.probe1_at_ms = now_ms.saturating_add(220);
         } else {
-            let (ctx, delay) = s.pick_context_and_delay(false);
-            let (voice, bank_idx) = s.pick_pinned_voice(false);
-            let pinned_slot = if s.bank_status[bank_idx] == 3 {
-                unsafe { PINNED_BANK_REFS[bank_idx].slot_handle }
-            } else {
-                INVALID_SLOT_HANDLE
-            };
-            let ped = s.actor0;
-            let rc = unsafe { play_ped_vocalization(b, ped, ctx, voice, pinned_slot, &mut s.handle0) };
-            s.next_actor0_ms = now_ms.saturating_add(if rc == 0x1F { 450 } else { delay });
-            if is_play_speech_ok(rc) {
-                s.played_ok += 1;
-                LAST_VOCAL_MS[0].store(now_ms, Ordering::Relaxed);
-                LAST_VOCAL_CTX[0].store(ctx, Ordering::Relaxed);
-                if s.probed0 < 3 {
-                    s.probed0 += 1;
-                    s.probe0_at_ms = now_ms.saturating_add(220);
-                    unsafe { log_live_handle_probe(b, "actor0@t0", &s.handle0) };
-                }
-                if s.logged_ok0 < 6 {
-                    s.logged_ok0 += 1;
-                    tracing::info!(
-                        "intimacy[audio]: actor0 PLAYED '{}' ({ctx:#x}, voice={voice:#x}) rc={rc:#x} next=+{delay}ms",
-                        context_name(ctx)
-                    );
-                }
-            } else {
-                s.played_fail += 1;
-                if now_ms.saturating_sub(s.last_fail_log_ms) >= 3000 {
-                    s.last_fail_log_ms = now_ms;
-                    tracing::warn!(
-                        "intimacy[audio]: actor0 PlayPedSpeech '{}' ({ctx:#x}, voice={voice:#x}) failed rc={rc:#x} ({rc})",
-                        context_name(ctx)
-                    );
-                }
-            }
+            st.probed0 += 1;
+            st.probe0_at_ms = now_ms.saturating_add(220);
+        }
+        let tag = format!("{label}@t0");
+        unsafe { log_live_handle_probe(b, &tag, actor_handle(st, is_female)) };
+    }
+    if logged < 6 {
+        if is_female {
+            st.logged_ok1 += 1;
+        } else {
+            st.logged_ok0 += 1;
+        }
+        tracing::info!(
+            "intimacy[audio]: {label} PLAYED '{}' ({ctx:#x}, voice={voice:#x}) rc={rc:#x} next=+{delay}ms",
+            context_name(ctx)
+        );
+    }
+}
+
+/// Settles a pending intense-cue verification once the actor's previous line is no longer playing:
+/// an engine stop reason other than `1` (finished) / `0` (our own stop) marks the route as failed.
+fn settle_intense_verify(st: &mut AudioState, is_female: bool, now_ms: u64) {
+    let slot = usize::from(is_female);
+    let Some(v) = st.verify[slot].take() else { return };
+    let h = *actor_handle(st, is_female);
+    let reason = (h.0[1] & 0xFFFF_FFFF) as u32;
+    let cue = intense_cue(is_female, v.cue);
+    if h.0[0] == 0 && reason != 0 && reason != 1 {
+        st.routes[slot].mark_fail(v.cue, v.route);
+        st.intense_fail += 1;
+        tracing::info!(
+            "intimacy[audio]: intense '{}' via {:?} stopped early (reason={reason:#x}, +{}ms) -> route {}",
+            context_name(cue.ctx),
+            v.route,
+            now_ms.saturating_sub(v.at_ms),
+            if st.routes[slot].fails[v.cue][v.route as usize] >= ROUTE_MAX_FAILS { "dropped" } else { "retry later" }
+        );
+    } else {
+        st.routes[slot].mark_ok(v.cue, v.route);
+    }
+}
+
+/// Tries to voice one intense cue (scream / whimper / pain grunt). Returns `true` if this beat was
+/// consumed (played, or collided and rescheduled); `false` means fall back to a normal moan now.
+unsafe fn try_intense_beat(b: usize, st: &mut AudioState, is_female: bool, ped: usize, now_ms: u64) -> bool {
+    let slot = usize::from(is_female);
+    let intensity = vocal_intensity();
+    if intensity == VocalIntensity::Soft {
+        return false;
+    }
+    let first_beat = if is_female { st.logged_ok1 == 0 } else { st.logged_ok0 == 0 };
+    if first_beat || now_ms.saturating_sub(st.last_intense_ms[slot]) < st.intense_cooldown_ms(is_female) {
+        return false;
+    }
+    let chance = st.intense_chance(is_female);
+    if chance <= 0.0 || (st.next_u32() % 10_000) as f32 >= chance * 10_000.0 {
+        return false;
+    }
+    let Some((cue_idx, route)) = st.pick_intense_cue(is_female) else { return false };
+    let ctx = intense_cue(is_female, cue_idx).ctx;
+    let (voice, slot_handle) = match route {
+        IntenseRoute::VofxPinned => {
+            let (v, idx) = st.pick_pinned_voice(is_female);
+            let h = if st.bank_status[idx] == 3 { unsafe { PINNED_BANK_REFS[idx].slot_handle } } else { INVALID_SLOT_HANDLE };
+            (v, h)
+        }
+        IntenseRoute::VofxStream => (st.pick_pinned_voice(is_female).0, INVALID_SLOT_HANDLE),
+        IntenseRoute::NativeVoice => (0, INVALID_SLOT_HANDLE),
+    };
+    let rc = unsafe { play_ped_vocalization(b, ped, ctx, voice, slot_handle, actor_handle(st, is_female)) };
+    if is_play_speech_ok(rc) {
+        st.verify[slot] = Some(PendingVerify { cue: cue_idx, route, at_ms: now_ms });
+        st.last_intense_ms[slot] = now_ms;
+        st.intense_ok += 1;
+        let (_, d) = st.pick_context_and_delay(is_female);
+        let hold = if ctx == CTX_SCREAM_PANIC { 1800 } else { 1100 };
+        let delay = d.max(hold);
+        set_next_beat(st, is_female, now_ms.saturating_add(delay));
+        if st.intense_ok <= 8 {
+            tracing::info!(
+                "intimacy[audio]: {} INTENSE '{}' via {route:?} (voice={voice:#x}, heat={:.2}, p={chance:.2}) rc={rc:#x}",
+                if is_female { "actor1" } else { "actor0" },
+                context_name(ctx),
+                st.heat
+            );
+        }
+        unsafe { note_played(b, st, is_female, ctx, voice, rc, delay, now_ms) };
+        return true;
+    }
+    if rc == 0x1F {
+        // Collision with another live line: not a route failure, just retry shortly.
+        set_next_beat(st, is_female, now_ms.saturating_add(450));
+        return true;
+    }
+    st.routes[slot].mark_fail(cue_idx, route);
+    st.intense_fail += 1;
+    tracing::debug!(
+        "intimacy[audio]: intense '{}' via {route:?} rejected rc={rc:#x} ({rc}) -> falling back to moan",
+        context_name(ctx)
+    );
+    false
+}
+
+/// One scheduling beat for an actor (`is_female` = actor1 / Lucia VOFX, else actor0 / Jason VOFX).
+unsafe fn tick_actor(b: usize, st: &mut AudioState, is_female: bool, now_ms: u64) {
+    let ped = if is_female { st.actor1 } else { st.actor0 };
+    let label = if is_female { "actor1" } else { "actor0" };
+    let still_playing = unsafe { is_handle_playing(b, actor_handle(st, is_female)) };
+    if still_playing {
+        // Let the current breath/moan/scream finish cleanly before scheduling the next beat.
+        set_next_beat(st, is_female, now_ms.saturating_add(if is_female { 160 } else { 180 }));
+        return;
+    }
+    settle_intense_verify(st, is_female, now_ms);
+    if unsafe { try_intense_beat(b, st, is_female, ped, now_ms) } {
+        return;
+    }
+
+    let first_beat = if is_female { st.logged_ok1 == 0 } else { st.logged_ok0 == 0 };
+    let (ctx, delay) = if is_female && first_beat {
+        // Guarantee the partner's very first vocalization is an unmistakable moan (never a tiny 200ms kiss).
+        let (_, d) = st.pick_context_and_delay(true);
+        (CTX_MOAN_INTIMATE, d)
+    } else {
+        st.pick_context_and_delay(is_female)
+    };
+    let (voice, bank_idx) = st.pick_pinned_voice(is_female);
+    let pinned_slot = if st.bank_status[bank_idx] == 3 {
+        unsafe { PINNED_BANK_REFS[bank_idx].slot_handle }
+    } else {
+        INVALID_SLOT_HANDLE
+    };
+    let rc = unsafe { play_ped_vocalization(b, ped, ctx, voice, pinned_slot, actor_handle(st, is_female)) };
+    set_next_beat(st, is_female, now_ms.saturating_add(if rc == 0x1F { 450 } else { delay }));
+    if is_play_speech_ok(rc) {
+        unsafe { note_played(b, st, is_female, ctx, voice, rc, delay, now_ms) };
+    } else {
+        st.played_fail += 1;
+        if now_ms.saturating_sub(st.last_fail_log_ms) >= 3000 {
+            st.last_fail_log_ms = now_ms;
+            tracing::warn!(
+                "intimacy[audio]: {label} PlayPedSpeech '{}' ({ctx:#x}, voice={voice:#x}) failed rc={rc:#x} ({rc})",
+                context_name(ctx)
+            );
         }
     }
+}
+
+/// One-line summary of which intense cue routes worked this scene (`ok/fail` per route).
+fn intense_route_summary(st: &AudioState) -> String {
+    let mut out = String::new();
+    for (slot, cues) in [(1usize, &FEMALE_INTENSE[..]), (0usize, &MALE_INTENSE[..])] {
+        for (i, c) in cues.iter().enumerate() {
+            let r = &st.routes[slot];
+            if ROUTES.iter().all(|&rt| r.oks[i][rt as usize] == 0 && r.fails[i][rt as usize] == 0) {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push_str("; ");
+            }
+            out.push_str(&format!(
+                "{}:{} pinned={}/{} stream={}/{} native={}/{}",
+                if slot == 1 { "f" } else { "m" },
+                context_name(c.ctx),
+                r.oks[i][0],
+                r.fails[i][0],
+                r.oks[i][1],
+                r.fails[i][1],
+                r.oks[i][2],
+                r.fails[i][2]
+            ));
+        }
+    }
+    if out.is_empty() { "none attempted".to_owned() } else { out }
 }
 
 #[cfg(test)]
@@ -1143,6 +1565,94 @@ mod tests {
         }
         for (i, nm) in jason_names.iter().enumerate() {
             assert_eq!(VOICE_JASON_VOFX[i], finalize(partial_joaat(nm)));
+        }
+    }
+
+    #[test]
+    fn intense_context_hashes_match_engine_switch_constants() {
+        // Immediates read from `cmp ecx, imm32` at 0x142AA7F56 / 0x142AA7F5E / 0x142AA7F70 / 0x142A8FA06 / 0x142A8FA12.
+        assert_eq!(CTX_SCREAM_PANIC_SHORT, 0x95AA_02B5);
+        assert_eq!(CTX_SCREAM_PANIC, 0x2AA9_9E7A);
+        assert_eq!(CTX_WHIMPER, 0x60C3_A8E7);
+        assert_eq!(CTX_PAIN_MEDIUM, 0xAA3D_1DD9);
+        assert_eq!(CTX_PAIN_LOW, 0x1C69_7DB4);
+    }
+
+    #[test]
+    fn intense_contexts_only_on_timer0_while_scene_live() {
+        SCENE_VOCALS_LIVE.store(false, Ordering::Relaxed);
+        assert!(!is_intimacy_speech_context(CTX_SCREAM_PANIC));
+        SCENE_VOCALS_LIVE.store(true, Ordering::Relaxed);
+        assert!(is_intimacy_speech_context(CTX_SCREAM_PANIC));
+        assert!(is_intimacy_speech_context(CTX_WHIMPER));
+        SCENE_VOCALS_LIVE.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn heat_builds_in_sex_and_cools_in_foreplay() {
+        let mut s = AudioState::new();
+        s.mood = VocalMood::FastSex;
+        s.speed = 1.0;
+        s.update_heat(1);
+        for t in 1..=400u64 {
+            s.update_heat(1 + t * 250);
+        }
+        assert!(s.heat > 0.9, "heat={}", s.heat);
+        s.mood = VocalMood::ForeplayKiss;
+        for t in 401..=800u64 {
+            s.update_heat(1 + t * 250);
+        }
+        assert!(s.heat < 0.1, "heat={}", s.heat);
+    }
+
+    #[test]
+    fn no_screams_while_mouth_busy_or_soft() {
+        let mut s = AudioState::new();
+        s.heat = 1.0;
+        s.mood = VocalMood::Oral;
+        s.oral_role = OralRole::FemaleToMale;
+        assert_eq!(s.intense_chance(true), 0.0);
+        s.mood = VocalMood::ForeplayKiss;
+        assert_eq!(s.intense_chance(true), 0.0);
+        s.mood = VocalMood::FastSex;
+        assert!(s.intense_chance(true) > s.intense_chance(false));
+    }
+
+    #[test]
+    fn dead_routes_fall_through_and_cues_exhaust() {
+        let mut r = IntenseRoutes::new();
+        assert_eq!(r.first_live_route(0), Some(IntenseRoute::VofxPinned));
+        r.mark_fail(0, IntenseRoute::VofxPinned);
+        r.mark_fail(0, IntenseRoute::VofxPinned);
+        assert_eq!(r.first_live_route(0), Some(IntenseRoute::VofxStream));
+        r.mark_ok(0, IntenseRoute::VofxStream);
+        r.mark_fail(0, IntenseRoute::VofxStream);
+        r.mark_fail(0, IntenseRoute::VofxStream);
+        assert_eq!(r.first_live_route(0), Some(IntenseRoute::VofxStream), "proven route never dropped");
+        let mut r2 = IntenseRoutes::new();
+        for rt in ROUTES {
+            r2.mark_fail(1, rt);
+            r2.mark_fail(1, rt);
+        }
+        assert_eq!(r2.first_live_route(1), None);
+    }
+
+    #[test]
+    fn pinned_voice_rotation_avoids_repeats() {
+        let mut s = AudioState::new();
+        s.bank_status = [3; NUM_PINNED_BANKS];
+        let mut last = usize::MAX;
+        for _ in 0..64 {
+            let (v, idx) = s.pick_pinned_voice(true);
+            assert!(idx < BANKS_PER_VOICE);
+            assert_eq!(v, VOICE_LUCIA_VOFX[idx]);
+            assert_ne!(idx, last);
+            last = idx;
+        }
+        for _ in 0..16 {
+            let (v, idx) = s.pick_pinned_voice(false);
+            assert!((BANKS_PER_VOICE..NUM_PINNED_BANKS).contains(&idx));
+            assert_eq!(v, VOICE_JASON_VOFX[idx - BANKS_PER_VOICE]);
         }
     }
 
