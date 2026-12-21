@@ -2591,6 +2591,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
         let escort_work = crate::escort::has_script_work();
         let flirt_work = crate::flirt::has_script_work();
         let strip_club_work = crate::strip_club::has_script_work();
+        let finisher_work = crate::finisher::has_script_work();
         if undress_work
             || bootycall_work
             || fappages_prompt_work
@@ -2598,6 +2599,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
             || escort_work
             || flirt_work
             || strip_club_work
+            || finisher_work
         {
             let entered = IN_HOOK.with(|f| {
                 if f.get() {
@@ -2628,6 +2630,9 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
                 if strip_club_work {
                     unsafe { crate::strip_club::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if finisher_work {
+                    unsafe { crate::finisher::pump_script_thread_locked(crate::now_ms()) };
                 }
                 IN_HOOK.with(|f| f.set(false));
             }

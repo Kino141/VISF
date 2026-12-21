@@ -1719,6 +1719,11 @@ pub fn request_abort(reason: &str) {
 /// Ending session, credits the full VIP payout (`$400`), keeps her in the private VIP booth with
 /// `[Y/E] Leave Private Booth` (or returns to floor if no booth return spot was saved), and
 /// re-applies her shift outfit after unlock settles!
+/// A strip-club VIP scene is running (paid through the club shift).
+pub fn in_paid_scene() -> bool {
+    STATE.lock().is_ok_and(|st| st.phase == ClubPhase::InVisfVipScene)
+}
+
 pub fn on_scene_stopped(user_exit: bool) {
     let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };
