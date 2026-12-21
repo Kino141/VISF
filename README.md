@@ -104,6 +104,14 @@
 
 ---
 
+## Strangers (unreleased)
+
+Strangers ships inside the normal mod DLL for stock VODKA and LARP. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason)** on to meet new contacts.
+
+After a successful flirt, open Strangers on Jason's phone. Like a card to message the contact through WhatUp! and invite her back in her saved outfit. Press **Y** or **Delete** twice on a card to remove it. Restart to reuse a deleted slot.
+
+Up to 31 contacts and their portraits stay in the local `strangers` folder beside the runner. A portrait uses one frame from the focused game window only. If Windows blocks capture or the game loses focus, the contact stays saved without a new photo.
+
 ## One-Time Texture Patches (1-Click — Zero Game Files Redistributed)
 
 Both texture patches modify **only** specific unused/target chunks inside your own local the Xbox title files, automatically save a `.bbc-orig` backup, and can be restored to 100% stock in 1 click at any time.
