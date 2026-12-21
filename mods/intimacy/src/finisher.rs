@@ -683,7 +683,7 @@ static RANDOM_PARTNER: AtomicUsize = AtomicUsize::new(0);
 /// `now_ms` at which the bystanders panic (`0` = nothing queued).
 static PANIC_AT_MS: AtomicU64 = AtomicU64::new(0);
 /// Most peds sent running in one panic.
-const PANIC_MAX_PEDS: usize = 24;
+const PANIC_MAX_PEDS: usize = 5;
 /// Panic starts this long after the scene ends, once outfits and controls are restored.
 const PANIC_DELAY_MS: u64 = 900;
 
