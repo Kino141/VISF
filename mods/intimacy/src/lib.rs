@@ -8,7 +8,7 @@
 //! - `F7`: Accept Mandy during the `COM_KBOS_NEIGHB` post-sink bedroom window (replaces vanilla rejection)
 //! - `F8`: Replay / dev trigger with nearby Mandy (or nearest live ped) without replaying the sink minigame
 //! - `]` / `[` (or `PageUp` / `PageDown`): Next / Previous animation stage (0.35 s smooth cross-fade)
-//! - `+` / `-`: Playback speed up / down (`0.4x`..`2.5x`)
+//! - `+` / `-`: Playback speed up / down (`0.4x`..`2.5x` by default; `intimacy-tuning.ini` [scene])
 //! - `F6`: Cycle scene camera (`Game` -> `Free Orbit` -> `Jason POV` -> `Mandy POV` -> `Cinematic Close-Up`)
 //! - `I/J/K/L` + `O/P`: Orbit camera pitch/yaw/zoom
 //! - `F9`: Cycle actor undress level (`Clothed` / `Top Off` / `Full Strip`)
@@ -40,6 +40,7 @@ mod prompt;
 mod rva;
 mod skeleton;
 mod strip_club;
+mod tuning;
 mod undress;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
@@ -1159,6 +1160,7 @@ fn stop_scene(reason: &str) {
                 scene_ms: finisher::scene_time_ms(started_ms, now),
                 player_is_jason: !player_is_lucia,
                 paid_or_mission,
+                jason_and_lucia: rva::is_jason_ped(a0) && rva::is_lucia_ped(a1),
             },
             now,
         );
@@ -1264,6 +1266,7 @@ fn tick_frame() {
         return;
     }
 
+    tuning::poll();
     phone::tick();
     fappages::tick();
     pester::tick();
@@ -1802,7 +1805,8 @@ fn tick_frame() {
         || pad_act_ex(keybinds::PadAction::SpeedUp, scene_mods)
     {
         if let Ok(mut s) = SESSION.lock() {
-            s.speed = (s.speed + 0.2).clamp(0.4, 2.5);
+            let t = tuning::get();
+            s.speed = (s.speed + t.speed_step).clamp(t.min_speed, t.max_speed);
             audio::update_speed(s.speed);
             face::update_speed(s.speed);
             scene_toast("INTIMACY", &format!("Speed: {:.1}x", s.speed), 2.0);
@@ -1812,7 +1816,8 @@ fn tick_frame() {
         || pad_act_ex(keybinds::PadAction::SpeedDown, scene_mods)
     {
         if let Ok(mut s) = SESSION.lock() {
-            s.speed = (s.speed - 0.2).clamp(0.4, 2.5);
+            let t = tuning::get();
+            s.speed = (s.speed - t.speed_step).clamp(t.min_speed, t.max_speed);
             audio::update_speed(s.speed);
             face::update_speed(s.speed);
             scene_toast("INTIMACY", &format!("Speed: {:.1}x", s.speed), 2.0);
@@ -1909,14 +1914,15 @@ fn tick_frame() {
         camera::adjust_orbit(dyaw, dpitch, ddist);
     }
 
-    // First-person (POV) free look, ±70° around the view toward the partner: Mouse, I/J/K/L,
-    // Controller Right Stick (up = look up). Cycling the camera recenters it.
+    // First-person (POV) free look, ±70° (`pov_look_limit_degrees`) around the view toward the
+    // partner: Mouse, I/J/K/L, Controller Right Stick (up = look up). Cycling the camera recenters it.
     if camera::enabled() && camera::is_pov_mode(camera::mode()) {
+        let tune = tuning::get();
         let mut look_yaw = 0.0f32;
         let mut look_pitch = 0.0f32;
         if want_mouse && !kb_move_held {
-            look_yaw += (mdx as f32) * 0.0035;
-            look_pitch -= (mdy as f32) * 0.0030;
+            look_yaw += (mdx as f32) * 0.0035 * tune.pov_mouse_sensitivity;
+            look_pitch -= (mdy as f32) * 0.0030 * tune.pov_mouse_sensitivity;
         }
         if !kb_move_held {
             if keys.action_held(&binds, keybinds::Action::CamYawLeft) { look_yaw -= 1.2 * dt; }
@@ -1926,8 +1932,8 @@ fn tick_frame() {
         }
         if pad.connected() && !binds.any_action_mod_held(&pad) {
             let (rx, ry) = pad.right_stick();
-            look_yaw += rx * 1.8 * dt;
-            look_pitch += ry * 1.4 * dt;
+            look_yaw += rx * 1.8 * dt * tune.pov_stick_sensitivity;
+            look_pitch += ry * 1.4 * dt * tune.pov_stick_sensitivity;
         }
         if look_yaw != 0.0 || look_pitch != 0.0 {
             camera::adjust_pov_look(look_yaw, look_pitch);
@@ -2257,7 +2263,7 @@ fn register_switches() {
         key: "intimacy.jason_pay",
         label: "Jason's Cut",
         help: "Cash Jason makes from a finished free encounter (scenes of 30 s or more; more for longer scenes). Bootycalls, escort jobs, club VIPs and mission scenes keep their own payouts.",
-        values: || finisher::PayTier::labels().iter().map(|&s| s.to_owned()).collect(),
+        values: finisher::PayTier::labels,
         get: finisher::pay_tier_idx,
         set: finisher::set_pay_tier_idx,
     });
@@ -2266,7 +2272,7 @@ fn register_switches() {
         key: "intimacy.afterglow",
         label: "Afterglow",
         help: "After a finished scene (30 s or more), the player is invincible for a while. Never clears invincibility a mission or another mod set.",
-        values: || finisher::Afterglow::labels().iter().map(|&s| s.to_owned()).collect(),
+        values: finisher::Afterglow::labels,
         get: finisher::afterglow_idx,
         set: finisher::set_afterglow_idx,
     });
@@ -2636,6 +2642,7 @@ fn register_switches() {
 pub fn install(base: usize) {
     let _ = START_INSTANT.set(Instant::now());
     keybinds::init();
+    tuning::init();
     if env_on("BBC_MOD_INTIMACY") == Some(false) {
         tracing::info!("intimacy: disabled by BBC_MOD_INTIMACY=0 (no hooks placed)");
         return;

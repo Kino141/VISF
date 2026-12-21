@@ -1,0 +1,435 @@
+//! `intimacy-tuning.ini`: numbers you can change without rebuilding the DLL.
+//!
+//! Lives next to `intimacy-keys.ini` (`<launcher root>\intimacy-tuning.ini`, i.e. beside
+//! `vodka.exe` or the parent of LARP's `bin\`; override with `BBC_INTIMACY_TUNING_INI`).
+//! Created with the defaults and comments on first run, and re-read whenever it changes on disk
+//! (checked every ~1.5 s), so edits apply in-game without a restart. Missing or invalid keys keep
+//! their defaults; every value is clamped to a safe range.
+//!
+//! On/off switches and tier choices stay in Pause Menu > Mod Settings (`mods.ini`); this file
+//! holds the numbers behind them.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime};
+
+/// Every tunable value. `Copy`, so callers take a snapshot with [`get`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tuning {
+    // [scene]
+    pub speed_step: f32,
+    pub min_speed: f32,
+    pub max_speed: f32,
+
+    // [finisher]
+    pub build_ms: u64,
+    pub build_extra_speed: f32,
+    pub shake_count: u32,
+    pub shake_ms: u64,
+    pub shake_pause_ms: u64,
+    pub shake_speed: f32,
+    pub climax_speed: f32,
+    pub recovery_ms: u64,
+    pub crawl_speed: f32,
+    pub recovery_ease: f32,
+    pub partner_yell_delay_ms: u64,
+    pub male_breath_ms: u64,
+    pub female_breath_ms: u64,
+    pub female_disgusted_chance: f32,
+
+    // [rewards]
+    pub min_scene_secs: u64,
+    pub full_pay_scene_secs: u64,
+    pub pay_small: (u32, u32),
+    pub pay_normal: (u32, u32),
+    pub pay_generous: (u32, u32),
+    pub afterglow_short_secs: u64,
+    pub afterglow_medium_secs: u64,
+    pub afterglow_long_secs: u64,
+    pub relationship_boost: i32,
+
+    // [camera]
+    pub pov_look_limit_deg: f32,
+    pub pov_mouse_sensitivity: f32,
+    pub pov_stick_sensitivity: f32,
+}
+
+impl Tuning {
+    pub const DEFAULT: Self = Self {
+        speed_step: 0.2,
+        min_speed: 0.4,
+        max_speed: 2.5,
+
+        build_ms: 2_500,
+        build_extra_speed: 0.6,
+        shake_count: 3,
+        shake_ms: 260,
+        shake_pause_ms: 420,
+        shake_speed: 2.5,
+        climax_speed: 0.35,
+        recovery_ms: 5_800,
+        crawl_speed: 0.03,
+        recovery_ease: 2.5,
+        partner_yell_delay_ms: 350,
+        male_breath_ms: 1_800,
+        female_breath_ms: 3_600,
+        female_disgusted_chance: 0.3,
+
+        min_scene_secs: 30,
+        full_pay_scene_secs: 300,
+        pay_small: (20, 60),
+        pay_normal: (50, 150),
+        pay_generous: (120, 300),
+        afterglow_short_secs: 30,
+        afterglow_medium_secs: 60,
+        afterglow_long_secs: 120,
+        relationship_boost: 3,
+
+        pov_look_limit_deg: 70.0,
+        pov_mouse_sensitivity: 1.0,
+        pov_stick_sensitivity: 1.0,
+    };
+
+    /// Parses `text` over the defaults. Returns the values and the problems found (unknown keys,
+    /// unparsable values), for the log.
+    pub fn parse(text: &str) -> (Self, Vec<String>) {
+        let mut t = Self::DEFAULT;
+        let mut problems = Vec::new();
+        let mut section = String::new();
+        for (n, raw) in text.lines().enumerate() {
+            let line = raw.split([';', '#']).next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                section = name.trim().to_ascii_lowercase();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                problems.push(format!("line {}: expected key = value", n + 1));
+                continue;
+            };
+            let key = format!("{section}.{}", k.trim().to_ascii_lowercase());
+            if let Err(e) = t.set(&key, v.trim()) {
+                problems.push(format!("line {}: {key}: {e}", n + 1));
+            }
+        }
+        (t.clamped(), problems)
+    }
+
+    fn set(&mut self, key: &str, v: &str) -> Result<(), String> {
+        fn f(v: &str) -> Result<f32, String> {
+            v.parse::<f32>().ok().filter(|x| x.is_finite()).ok_or_else(|| format!("'{v}' is not a number"))
+        }
+        fn u(v: &str) -> Result<u64, String> {
+            v.parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && *x >= 0.0)
+                .map(|x| x.round() as u64)
+                .ok_or_else(|| format!("'{v}' is not a whole number >= 0"))
+        }
+        fn i(v: &str) -> Result<i32, String> {
+            v.parse::<f64>().ok().filter(|x| x.is_finite()).map(|x| x.round() as i32).ok_or_else(|| format!("'{v}' is not a number"))
+        }
+        match key {
+            "scene.speed_step" => self.speed_step = f(v)?,
+            "scene.min_speed" => self.min_speed = f(v)?,
+            "scene.max_speed" => self.max_speed = f(v)?,
+
+            "finisher.build_ms" => self.build_ms = u(v)?,
+            "finisher.build_extra_speed" => self.build_extra_speed = f(v)?,
+            "finisher.shake_count" => self.shake_count = u(v)? as u32,
+            "finisher.shake_ms" => self.shake_ms = u(v)?,
+            "finisher.shake_pause_ms" => self.shake_pause_ms = u(v)?,
+            "finisher.shake_speed" => self.shake_speed = f(v)?,
+            "finisher.climax_speed" => self.climax_speed = f(v)?,
+            "finisher.recovery_ms" => self.recovery_ms = u(v)?,
+            "finisher.crawl_speed" => self.crawl_speed = f(v)?,
+            "finisher.recovery_ease" => self.recovery_ease = f(v)?,
+            "finisher.partner_yell_delay_ms" => self.partner_yell_delay_ms = u(v)?,
+            "finisher.male_breath_ms" => self.male_breath_ms = u(v)?,
+            "finisher.female_breath_ms" => self.female_breath_ms = u(v)?,
+            "finisher.female_disgusted_chance" => self.female_disgusted_chance = f(v)?,
+
+            "rewards.min_scene_seconds" => self.min_scene_secs = u(v)?,
+            "rewards.full_pay_scene_seconds" => self.full_pay_scene_secs = u(v)?,
+            "rewards.pay_small_min" => self.pay_small.0 = u(v)? as u32,
+            "rewards.pay_small_max" => self.pay_small.1 = u(v)? as u32,
+            "rewards.pay_normal_min" => self.pay_normal.0 = u(v)? as u32,
+            "rewards.pay_normal_max" => self.pay_normal.1 = u(v)? as u32,
+            "rewards.pay_generous_min" => self.pay_generous.0 = u(v)? as u32,
+            "rewards.pay_generous_max" => self.pay_generous.1 = u(v)? as u32,
+            "rewards.afterglow_short_seconds" => self.afterglow_short_secs = u(v)?,
+            "rewards.afterglow_medium_seconds" => self.afterglow_medium_secs = u(v)?,
+            "rewards.afterglow_long_seconds" => self.afterglow_long_secs = u(v)?,
+            "rewards.relationship_boost" => self.relationship_boost = i(v)?,
+
+            "camera.pov_look_limit_degrees" => self.pov_look_limit_deg = f(v)?,
+            "camera.pov_mouse_sensitivity" => self.pov_mouse_sensitivity = f(v)?,
+            "camera.pov_stick_sensitivity" => self.pov_stick_sensitivity = f(v)?,
+            _ => return Err("unknown key".to_owned()),
+        }
+        Ok(())
+    }
+
+    /// Clamps every value to a range the engine and the finisher timeline handle safely.
+    pub fn clamped(mut self) -> Self {
+        let pay = |(lo, hi): (u32, u32)| {
+            let lo = lo.min(1_000_000);
+            (lo, hi.clamp(lo, 1_000_000))
+        };
+        self.speed_step = self.speed_step.clamp(0.05, 1.0);
+        self.min_speed = self.min_speed.clamp(0.1, 2.0);
+        self.max_speed = self.max_speed.clamp(self.min_speed, 4.0);
+
+        self.build_ms = self.build_ms.min(20_000);
+        self.build_extra_speed = self.build_extra_speed.clamp(0.0, 3.0);
+        self.shake_count = self.shake_count.min(10);
+        self.shake_ms = self.shake_ms.clamp(50, 3_000);
+        self.shake_pause_ms = self.shake_pause_ms.min(5_000);
+        self.shake_speed = self.shake_speed.clamp(0.1, 4.0);
+        self.climax_speed = self.climax_speed.clamp(0.0, 4.0);
+        self.recovery_ms = self.recovery_ms.min(60_000);
+        self.crawl_speed = self.crawl_speed.clamp(0.0, 2.0);
+        self.recovery_ease = self.recovery_ease.clamp(0.2, 8.0);
+        self.partner_yell_delay_ms = self.partner_yell_delay_ms.min(5_000);
+        self.male_breath_ms = self.male_breath_ms.min(60_000);
+        self.female_breath_ms = self.female_breath_ms.min(60_000);
+        self.female_disgusted_chance = self.female_disgusted_chance.clamp(0.0, 1.0);
+
+        self.min_scene_secs = self.min_scene_secs.min(3_600);
+        self.full_pay_scene_secs = self.full_pay_scene_secs.clamp(self.min_scene_secs + 1, 7_200);
+        self.pay_small = pay(self.pay_small);
+        self.pay_normal = pay(self.pay_normal);
+        self.pay_generous = pay(self.pay_generous);
+        self.afterglow_short_secs = self.afterglow_short_secs.min(3_600);
+        self.afterglow_medium_secs = self.afterglow_medium_secs.min(3_600);
+        self.afterglow_long_secs = self.afterglow_long_secs.min(3_600);
+        self.relationship_boost = self.relationship_boost.clamp(0, 100);
+
+        self.pov_look_limit_deg = self.pov_look_limit_deg.clamp(5.0, 85.0);
+        self.pov_mouse_sensitivity = self.pov_mouse_sensitivity.clamp(0.05, 10.0);
+        self.pov_stick_sensitivity = self.pov_stick_sensitivity.clamp(0.05, 10.0);
+        self
+    }
+
+    /// Total finisher length: build-up, shakes, recovery.
+    pub fn finisher_total_ms(&self) -> u64 {
+        self.build_ms + self.shakes_total_ms() + self.recovery_ms
+    }
+
+    /// Length of the shake phase: `shake_count` bursts, each followed by a pause.
+    pub fn shakes_total_ms(&self) -> u64 {
+        u64::from(self.shake_count) * (self.shake_ms + self.shake_pause_ms)
+    }
+}
+
+/// The file written on first run (the defaults, documented).
+pub fn default_ini_text() -> String {
+    let d = Tuning::DEFAULT;
+    format!(
+        "; VISF intimacy tuning. Edit and save: changes apply in-game within ~2 seconds, no rebuild.\n\
+         ; Delete a line (or this file) to go back to its default. Values are clamped to safe ranges.\n\
+         ; Speeds are animation speed multipliers (1.0 = normal).\n\
+         \n\
+         [scene]\n\
+         ; Speed Up / Speed Down step, and the allowed speed range.\n\
+         speed_step = {}\n\
+         min_speed = {}\n\
+         max_speed = {}\n\
+         \n\
+         [finisher]\n\
+         ; End Scene plays: build-up -> shakes -> his yell + her yell -> recovery crawl -> scene ends.\n\
+         ; Build-up length, and how much faster than the current speed it gets.\n\
+         build_ms = {}\n\
+         build_extra_speed = {}\n\
+         ; He shakes this many times before finishing: a fast burst, then a short pause, each time.\n\
+         shake_count = {}\n\
+         shake_ms = {}\n\
+         shake_pause_ms = {}\n\
+         shake_speed = {}\n\
+         ; Speed during the pauses between shakes, and at the moment he finishes.\n\
+         climax_speed = {}\n\
+         ; Recovery after he finishes: slows from climax_speed down to crawl_speed over recovery_ms.\n\
+         ; Higher recovery_ease = slows sooner and lingers longer near the crawl.\n\
+         recovery_ms = {}\n\
+         crawl_speed = {}\n\
+         recovery_ease = {}\n\
+         ; Her yell follows his by this much.\n\
+         partner_yell_delay_ms = {}\n\
+         ; Breathing sighs during recovery (ms after recovery starts).\n\
+         male_breath_ms = {}\n\
+         female_breath_ms = {}\n\
+         ; Chance (0.0 - 1.0) her yell is disgusted instead of happy.\n\
+         female_disgusted_chance = {}\n\
+         \n\
+         [rewards]\n\
+         ; Scenes shorter than this earn nothing (no cash, Afterglow or relationship boost).\n\
+         min_scene_seconds = {}\n\
+         ; Jason's cut reaches the tier maximum at this scene length.\n\
+         full_pay_scene_seconds = {}\n\
+         ; Jason's cut tiers, in dollars (Mod Settings > Intimacy > Jason's Cut picks the tier).\n\
+         pay_small_min = {}\n\
+         pay_small_max = {}\n\
+         pay_normal_min = {}\n\
+         pay_normal_max = {}\n\
+         pay_generous_min = {}\n\
+         pay_generous_max = {}\n\
+         ; Afterglow lengths (Mod Settings > Intimacy > Afterglow picks one).\n\
+         afterglow_short_seconds = {}\n\
+         afterglow_medium_seconds = {}\n\
+         afterglow_long_seconds = {}\n\
+         ; Relationship points Jason and Lucia gain per finished scene together (0 = off; the game's\n\
+         ; relationship score runs up to 100).\n\
+         relationship_boost = {}\n\
+         \n\
+         [camera]\n\
+         ; First-person (POV) free look limit, each way, in degrees (5 - 85).\n\
+         pov_look_limit_degrees = {}\n\
+         pov_mouse_sensitivity = {}\n\
+         pov_stick_sensitivity = {}\n",
+        d.speed_step,
+        d.min_speed,
+        d.max_speed,
+        d.build_ms,
+        d.build_extra_speed,
+        d.shake_count,
+        d.shake_ms,
+        d.shake_pause_ms,
+        d.shake_speed,
+        d.climax_speed,
+        d.recovery_ms,
+        d.crawl_speed,
+        d.recovery_ease,
+        d.partner_yell_delay_ms,
+        d.male_breath_ms,
+        d.female_breath_ms,
+        d.female_disgusted_chance,
+        d.min_scene_secs,
+        d.full_pay_scene_secs,
+        d.pay_small.0,
+        d.pay_small.1,
+        d.pay_normal.0,
+        d.pay_normal.1,
+        d.pay_generous.0,
+        d.pay_generous.1,
+        d.afterglow_short_secs,
+        d.afterglow_medium_secs,
+        d.afterglow_long_secs,
+        d.relationship_boost,
+        d.pov_look_limit_deg,
+        d.pov_mouse_sensitivity,
+        d.pov_stick_sensitivity,
+    )
+}
+
+struct Store {
+    current: Tuning,
+    last_check: Option<Instant>,
+    last_mtime: Option<SystemTime>,
+}
+
+static STORE: Mutex<Store> = Mutex::new(Store { current: Tuning::DEFAULT, last_check: None, last_mtime: None });
+
+const POLL_EVERY: std::time::Duration = std::time::Duration::from_millis(1_500);
+
+pub fn ini_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("BBC_INTIMACY_TUNING_INI").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    Some(crate::keybinds::ini_path()?.with_file_name("intimacy-tuning.ini"))
+}
+
+/// The current values.
+pub fn get() -> Tuning {
+    STORE.lock().map_or(Tuning::DEFAULT, |s| s.current)
+}
+
+/// Loads the file at startup, writing the documented defaults if it does not exist.
+pub fn init() {
+    let Some(path) = ini_path() else { return };
+    if !path.exists() {
+        match fs::write(&path, default_ini_text()) {
+            Ok(()) => tracing::info!("intimacy[tuning]: wrote defaults to {}", path.display()),
+            Err(e) => tracing::warn!("intimacy[tuning]: could not write {}: {e}", path.display()),
+        }
+    }
+    reload(&path);
+}
+
+/// Re-reads the file if it changed (rate-limited); call once per frame.
+pub fn poll() {
+    let Some(path) = ini_path() else { return };
+    {
+        let Ok(mut s) = STORE.lock() else { return };
+        if s.last_check.is_some_and(|t| t.elapsed() < POLL_EVERY) {
+            return;
+        }
+        s.last_check = Some(Instant::now());
+        let mtime = fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if mtime.is_none() || mtime == s.last_mtime {
+            return;
+        }
+    }
+    reload(&path);
+}
+
+fn reload(path: &std::path::Path) {
+    let mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::warn!("intimacy[tuning]: could not read {}: {e}; using defaults", path.display());
+            String::new()
+        }
+    };
+    let (t, problems) = Tuning::parse(&text);
+    for p in &problems {
+        tracing::warn!("intimacy[tuning]: {}: {p} (default kept)", path.display());
+    }
+    if let Ok(mut s) = STORE.lock() {
+        let changed = s.current != t;
+        s.current = t;
+        s.last_mtime = mtime;
+        s.last_check = Some(Instant::now());
+        if changed {
+            tracing::info!("intimacy[tuning]: loaded {} ({} problem(s))", path.display(), problems.len());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_file_parses_back_to_the_defaults() {
+        let (t, problems) = Tuning::parse(&default_ini_text());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(t, Tuning::DEFAULT);
+        assert_eq!(Tuning::DEFAULT.clamped(), Tuning::DEFAULT);
+    }
+
+    #[test]
+    fn values_override_clamp_and_report_problems() {
+        let text = "[finisher]\nshake_count = 5 ; more shakes\nrecovery_ms=9000\ncrawl_speed = -3\nbogus = 1\n\
+                    [Camera]\nPOV_LOOK_LIMIT_DEGREES = 120\n[rewards]\npay_normal_min = 200\npay_normal_max = 100\n\
+                    relationship_boost = abc\n";
+        let (t, problems) = Tuning::parse(text);
+        assert_eq!(t.shake_count, 5);
+        assert_eq!(t.recovery_ms, 9_000);
+        assert_eq!(t.crawl_speed, 0.0);
+        assert_eq!(t.pov_look_limit_deg, 85.0);
+        assert_eq!(t.pay_normal, (200, 200), "max raised to min");
+        assert_eq!(t.relationship_boost, Tuning::DEFAULT.relationship_boost);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+    }
+
+    #[test]
+    fn timeline_totals() {
+        let d = Tuning::DEFAULT;
+        assert_eq!(d.shakes_total_ms(), 3 * (260 + 420));
+        assert_eq!(d.finisher_total_ms(), 2_500 + 2_040 + 5_800);
+    }
+}

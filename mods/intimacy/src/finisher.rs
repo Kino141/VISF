@@ -2,9 +2,10 @@
 //!
 //! 1. **Finisher:** pressing *End Scene* no longer cuts the scene off. The male partner (always
 //!    `actor0`, whether the player is Jason or Lucia) finishes first: the rhythm builds up, he
-//!    climaxes (his own native grunt, then her sigh), and over ~6 s the pair recover, the motion
-//!    easing down to a crawl with slow breathing sighs, before the scene ends normally. Pressing *End Scene* again skips straight to the end. Toggle:
-//!    `intimacy.finishers`.
+//!    shakes three times (fast bursts with a grunt each), finishes with a yell, she yells back
+//!    (usually happy, sometimes disgusted), and the pair recover, the motion easing down to a
+//!    crawl with slow breathing sighs, before the scene ends normally. Pressing *End Scene* again
+//!    skips straight to the end. Toggle: `intimacy.finishers`.
 //! 2. **Jason's cut:** when the player is Jason and the encounter was free (not a bootycall,
 //!    escort job, strip-club VIP or Mandy mission scene, which have their own money flows), a
 //!    finished scene credits real Wallet cash through the same `AddItemAutoResolve` path the
@@ -13,12 +14,16 @@
 //!    (`CHealthData::SetInvincible`, the writer behind `SET_ENTITY_INVINCIBLE`). It is only cleared
 //!    if we set it, so mission or other mods' invincibility is left alone. Choice:
 //!    `intimacy.afterglow`.
+//! 4. **Relationship:** a finished scene between Jason and Lucia raises the game's Jason/Lucia
+//!    relationship score (`relationship_boost` points, through the game's own score setter).
 //!
-//! Rewards need at least [`MIN_REWARD_SCENE_MS`] of scene time, so start/stop spam earns nothing.
+//! All numbers (timeline, payouts, Afterglow lengths, relationship points) come from
+//! `intimacy-tuning.ini` ([`crate::tuning`]). Rewards need at least `min_scene_seconds` of scene
+//! time, so start/stop spam earns nothing.
 //! Cash and invincibility run on the script thread under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 use crate::audio::{CTX_MOAN_INTIMATE, CTX_PAIN_LOW, CTX_PAIN_MEDIUM, CTX_SIGH_HIGH, CTX_SIGH_LOW};
 
@@ -47,8 +52,16 @@ pub enum PayTier {
 }
 
 impl PayTier {
-    pub const fn labels() -> [&'static str; 4] {
-        ["Off", "Small ($20-60)", "Normal ($50-150)", "Generous ($120-300)"]
+    /// Menu labels, with the dollar ranges from `intimacy-tuning.ini`.
+    pub fn labels() -> Vec<String> {
+        let t = crate::tuning::get();
+        let r = |(lo, hi): (u32, u32)| format!("${lo}-{hi}");
+        vec![
+            "Off".to_owned(),
+            format!("Small ({})", r(t.pay_small)),
+            format!("Normal ({})", r(t.pay_normal)),
+            format!("Generous ({})", r(t.pay_generous)),
+        ]
     }
 
     fn from_idx(i: usize) -> Self {
@@ -60,13 +73,13 @@ impl PayTier {
         }
     }
 
-    /// `(min, max)` dollars; the max is reached at [`FULL_PAY_SCENE_MS`] of scene time.
-    const fn range(self) -> (u32, u32) {
+    /// `(min, max)` dollars; the max is reached at `full_pay_scene_seconds` of scene time.
+    fn range(self, t: &Tuning) -> (u32, u32) {
         match self {
             Self::Off => (0, 0),
-            Self::Small => (20, 60),
-            Self::Normal => (50, 150),
-            Self::Generous => (120, 300),
+            Self::Small => t.pay_small,
+            Self::Normal => t.pay_normal,
+            Self::Generous => t.pay_generous,
         }
     }
 }
@@ -88,9 +101,24 @@ pub enum Afterglow {
     TwoMinutes = 3,
 }
 
+fn secs_label(secs: u64) -> String {
+    if secs >= 60 && secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{secs} s")
+    }
+}
+
 impl Afterglow {
-    pub const fn labels() -> [&'static str; 4] {
-        ["Off", "30 seconds", "1 minute", "2 minutes"]
+    /// Menu labels, with the lengths from `intimacy-tuning.ini`.
+    pub fn labels() -> Vec<String> {
+        let t = crate::tuning::get();
+        vec![
+            "Off".to_owned(),
+            format!("Short ({})", secs_label(t.afterglow_short_secs)),
+            format!("Medium ({})", secs_label(t.afterglow_medium_secs)),
+            format!("Long ({})", secs_label(t.afterglow_long_secs)),
+        ]
     }
 
     fn from_idx(i: usize) -> Self {
@@ -102,12 +130,12 @@ impl Afterglow {
         }
     }
 
-    const fn duration_ms(self) -> u64 {
-        match self {
+    fn duration_ms(self, t: &Tuning) -> u64 {
+        1000 * match self {
             Self::Off => 0,
-            Self::HalfMinute => 30_000,
-            Self::Minute => 60_000,
-            Self::TwoMinutes => 120_000,
+            Self::HalfMinute => t.afterglow_short_secs,
+            Self::Minute => t.afterglow_medium_secs,
+            Self::TwoMinutes => t.afterglow_long_secs,
         }
     }
 }
@@ -122,30 +150,54 @@ pub fn set_afterglow_idx(i: usize) {
 
 // ---------------------------------------------------------------------------------------------
 // Finisher timeline
+//
+// build-up (ramp up) -> shakes (fast burst + short pause, `shake_count` times, a grunt each) ->
+// he finishes (his yell, then hers: happy or, sometimes, disgusted) -> recovery (slows to a
+// crawl, breathing sighs) -> scene ends. Every length and speed comes from `intimacy-tuning.ini`
+// ([`crate::tuning`]); a running finisher keeps the values it started with.
 
-/// Build-up: the rhythm ramps up to [`peak_speed`].
-const BUILD_MS: u64 = 2_500;
-/// Climax: a few deep, slow strokes; his grunt fires at the start, her sigh shortly after.
-const CLIMAX_MS: u64 = 1_200;
-/// Recovery: the motion eases from [`CLIMAX_SPEED`] down to a crawl ([`CRAWL_SPEED`]) while
-/// both catch their breath. Climax + recovery = 7 s.
-const RECOVERY_MS: u64 = 5_800;
-const TOTAL_MS: u64 = BUILD_MS + CLIMAX_MS + RECOVERY_MS;
-/// Her reaction follows his climax by this much.
-const PARTNER_REACT_MS: u64 = 400;
-/// Slow breathing sighs during recovery (his, then hers), from the start of recovery.
-const MALE_BREATH_MS: u64 = 1_800;
-const FEMALE_BREATH_MS: u64 = 3_600;
+use crate::audio::{
+    CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST, CTX_LAUGH_INTIMATE, CTX_SCREAM_PANIC_SHORT,
+    CTX_WHIMPER,
+};
+use crate::tuning::Tuning;
 
-const CLIMAX_SPEED: f32 = 0.35;
-const CRAWL_SPEED: f32 = 0.03;
-/// Exponent of the recovery ease-out: most of the slowdown happens early, then it lingers.
-const RECOVERY_EASE: f32 = 2.5;
+/// Her second sound (the tone: a laugh or a curse) follows her yell by this much.
+const FEMALE_TONE_FOLLOW_MS: u64 = 900;
 
-/// A scene must have run this long to earn rewards.
-pub const MIN_REWARD_SCENE_MS: u64 = 30_000;
-/// Scene time at which the payout reaches its tier's maximum.
-const FULL_PAY_SCENE_MS: u64 = 5 * 60_000;
+/// Which way her climax yell goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Happy,
+    Disgusted,
+}
+
+impl Tone {
+    /// Her yell, then the follow-up that carries the tone.
+    fn female_lines(self) -> ([u32; 3], [u32; 3]) {
+        match self {
+            Self::Happy => (
+                [CTX_SCREAM_PANIC_SHORT, CTX_MOAN_INTIMATE, CTX_SIGH_HIGH],
+                [CTX_LAUGH_INTIMATE, CTX_MOAN_INTIMATE, CTX_SIGH_HIGH],
+            ),
+            Self::Disgusted => (
+                [CTX_GENERIC_SHOCKED, CTX_SCREAM_PANIC_SHORT, CTX_WHIMPER],
+                [CTX_GENERIC_CURSE_HIGH, CTX_GET_LOST, CTX_SIGH_LOW],
+            ),
+        }
+    }
+
+    /// Picks the tone from `seed` (any `u64`): disgusted with probability `disgusted_chance`.
+    pub fn pick(seed: u64, disgusted_chance: f32) -> Self {
+        // splitmix64 finaliser so nearby timestamps give unrelated rolls.
+        let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        let roll = (z >> 40) as f32 / (1u64 << 24) as f32; // [0, 1)
+        if roll < disgusted_chance { Self::Disgusted } else { Self::Happy }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Run {
@@ -153,8 +205,12 @@ struct Run {
     base_speed: f32,
     male: usize,
     female: usize,
-    male_voiced: bool,
-    female_voiced: bool,
+    tune: Tuning,
+    tone: Tone,
+    shakes_voiced: u32,
+    male_yelled: bool,
+    female_yelled: bool,
+    female_toned: bool,
     male_breathed: bool,
     female_breathed: bool,
 }
@@ -162,27 +218,43 @@ struct Run {
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Peak build-up speed: at least 0.6x faster than the current rhythm, within the 2.5x cap.
-fn peak_speed(base: f32) -> f32 {
-    (base.max(1.0) + 0.6).min(2.5)
+/// Peak build-up speed: `build_extra_speed` faster than the current rhythm (at least 1.0x), within
+/// the scene's `max_speed`.
+fn peak_speed(t: &Tuning, base: f32) -> f32 {
+    (base.max(1.0) + t.build_extra_speed).min(t.max_speed.max(base))
+}
+
+/// Start of the climax (his yell): after the build-up and the shakes.
+fn climax_at(t: &Tuning) -> u64 {
+    t.build_ms + t.shakes_total_ms()
 }
 
 /// Animation speed `elapsed_ms` into the finisher that started at `base` speed.
-fn speed_at(elapsed_ms: u64, base: f32) -> f32 {
-    if elapsed_ms < BUILD_MS {
-        let t = elapsed_ms as f32 / BUILD_MS as f32;
-        // Ease-in so the build-up accelerates toward the climax.
-        base + (peak_speed(base) - base) * t * t
-    } else if elapsed_ms < BUILD_MS + CLIMAX_MS {
-        CLIMAX_SPEED
-    } else {
-        let t = ((elapsed_ms - BUILD_MS - CLIMAX_MS) as f32 / RECOVERY_MS as f32).min(1.0);
-        CRAWL_SPEED + (CLIMAX_SPEED - CRAWL_SPEED) * (1.0 - t).powf(RECOVERY_EASE)
+fn speed_at(t: &Tuning, elapsed_ms: u64, base: f32) -> f32 {
+    if elapsed_ms < t.build_ms {
+        let x = elapsed_ms as f32 / t.build_ms as f32;
+        // Ease-in so the build-up accelerates toward the shakes.
+        return base + (peak_speed(t, base) - base) * x * x;
     }
+    let climax = climax_at(t);
+    if elapsed_ms < climax {
+        let cycle = t.shake_ms + t.shake_pause_ms;
+        let into = (elapsed_ms - t.build_ms) % cycle.max(1);
+        return if into < t.shake_ms { t.shake_speed } else { t.climax_speed };
+    }
+    if t.recovery_ms == 0 {
+        return t.crawl_speed;
+    }
+    let x = ((elapsed_ms - climax) as f32 / t.recovery_ms as f32).min(1.0);
+    t.crawl_speed + (t.climax_speed - t.crawl_speed) * (1.0 - x).powf(t.recovery_ease)
 }
 
 /// Starts the finisher for the running scene. Returns `false` when disabled or already running.
 pub fn begin(now_ms: u64, male: usize, female: usize, base_speed: f32) -> bool {
+    begin_with(now_ms, male, female, base_speed, crate::tuning::get())
+}
+
+fn begin_with(now_ms: u64, male: usize, female: usize, base_speed: f32, tune: Tuning) -> bool {
     if !finishers_enabled() || male == 0 || female == 0 {
         return false;
     }
@@ -190,9 +262,27 @@ pub fn begin(now_ms: u64, male: usize, female: usize, base_speed: f32) -> bool {
     if run.is_some() {
         return false;
     }
-    *run = Some(Run { started_ms: now_ms, base_speed, male, female, male_voiced: false, female_voiced: false, male_breathed: false, female_breathed: false });
+    let tone = Tone::pick(now_ms ^ (male as u64).rotate_left(21) ^ female as u64, tune.female_disgusted_chance);
+    *run = Some(Run {
+        started_ms: now_ms,
+        base_speed,
+        male,
+        female,
+        tune,
+        tone,
+        shakes_voiced: 0,
+        male_yelled: false,
+        female_yelled: false,
+        female_toned: false,
+        male_breathed: false,
+        female_breathed: false,
+    });
     RUNNING.store(true, Ordering::Release);
-    tracing::info!("intimacy[finisher]: started (base speed {base_speed:.2}x, {TOTAL_MS} ms)");
+    tracing::info!(
+        "intimacy[finisher]: started (base speed {base_speed:.2}x, {} shake(s), {} ms, her tone {tone:?})",
+        tune.shake_count,
+        tune.finisher_total_ms()
+    );
     true
 }
 
@@ -214,38 +304,59 @@ pub fn speed_override(now_ms: u64) -> Option<f32> {
         return None;
     }
     let run = (*RUN.lock().ok()?)?;
-    Some(speed_at(now_ms.saturating_sub(run.started_ms), run.base_speed))
+    Some(speed_at(&run.tune, now_ms.saturating_sub(run.started_ms), run.base_speed))
 }
 
-/// Advances the finisher: fires the climax vocals and returns `true` once it has finished
-/// (the caller then ends the scene). `skip` jumps straight to the end, still voicing the climax.
+/// Advances the finisher: fires the shake grunts, the climax yells and the recovery breaths, and
+/// returns `true` once it has finished (the caller then ends the scene). `skip` jumps straight to
+/// the end, still voicing the yells.
 pub fn tick(now_ms: u64, skip: bool) -> bool {
     if !is_running() {
         return false;
     }
     let Ok(mut guard) = RUN.lock() else { return false };
     let Some(run) = guard.as_mut() else { return false };
-    let elapsed = if skip { TOTAL_MS } else { now_ms.saturating_sub(run.started_ms) };
-    if !run.male_voiced && elapsed >= BUILD_MS {
-        run.male_voiced = true;
-        crate::audio::request_ambient_speech(run.male, &[CTX_PAIN_MEDIUM, CTX_PAIN_LOW, CTX_SIGH_HIGH]);
-        crate::scene_toast("INTIMACY", "He finished", 2.5);
-        tracing::info!("intimacy[finisher]: climax (male ped {:#x})", run.male);
+    let t = run.tune;
+    let total = t.finisher_total_ms();
+    let elapsed = if skip { total } else { now_ms.saturating_sub(run.started_ms) };
+    let climax = climax_at(&t);
+
+    // One grunt at the start of each shake.
+    if !skip {
+        let cycle = (t.shake_ms + t.shake_pause_ms).max(1);
+        while run.shakes_voiced < t.shake_count && elapsed >= t.build_ms + u64::from(run.shakes_voiced) * cycle {
+            run.shakes_voiced += 1;
+            crate::audio::request_ambient_speech(run.male, &[CTX_PAIN_LOW, CTX_SIGH_HIGH]);
+        }
     }
-    if !run.female_voiced && elapsed >= BUILD_MS + PARTNER_REACT_MS {
-        run.female_voiced = true;
-        crate::audio::request_ambient_speech(run.female, &[CTX_SIGH_HIGH, CTX_MOAN_INTIMATE, CTX_SIGH_LOW]);
+    if !run.male_yelled && elapsed >= climax {
+        run.male_yelled = true;
+        crate::audio::request_ambient_speech(run.male, &[CTX_PAIN_MEDIUM, CTX_SCREAM_PANIC_SHORT, CTX_PAIN_LOW]);
+        let how = match run.tone {
+            Tone::Happy => "she loved it",
+            Tone::Disgusted => "she's disgusted",
+        };
+        crate::scene_toast("INTIMACY", &format!("He finished - {how}"), 3.0);
+        tracing::info!("intimacy[finisher]: climax (male ped {:#x}, her tone {:?})", run.male, run.tone);
     }
-    let recovery = BUILD_MS + CLIMAX_MS;
-    if !skip && !run.male_breathed && elapsed >= recovery + MALE_BREATH_MS {
+    let (yell, follow) = run.tone.female_lines();
+    if !run.female_yelled && elapsed >= climax + t.partner_yell_delay_ms {
+        run.female_yelled = true;
+        crate::audio::request_ambient_speech(run.female, &yell);
+    }
+    if !skip && !run.female_toned && elapsed >= climax + t.partner_yell_delay_ms + FEMALE_TONE_FOLLOW_MS {
+        run.female_toned = true;
+        crate::audio::request_ambient_speech(run.female, &follow);
+    }
+    if !skip && !run.male_breathed && elapsed >= climax + t.male_breath_ms {
         run.male_breathed = true;
         crate::audio::request_ambient_speech(run.male, &[CTX_SIGH_LOW]);
     }
-    if !skip && !run.female_breathed && elapsed >= recovery + FEMALE_BREATH_MS {
+    if !skip && !run.female_breathed && elapsed >= climax + t.female_breath_ms {
         run.female_breathed = true;
         crate::audio::request_ambient_speech(run.female, &[CTX_SIGH_LOW, CTX_SIGH_HIGH]);
     }
-    if elapsed >= TOTAL_MS {
+    if elapsed >= total {
         *guard = None;
         RUNNING.store(false, Ordering::Release);
         tracing::info!("intimacy[finisher]: done{}", if skip { " (skipped)" } else { "" });
@@ -266,6 +377,8 @@ pub struct Completion {
     pub player_is_jason: bool,
     /// Bootycall, escort job, strip-club VIP or Mandy mission scene (they have their own payouts).
     pub paid_or_mission: bool,
+    /// The pair was Jason (`actor0`) and Lucia (`actor1`): the relationship gets a boost.
+    pub jason_and_lucia: bool,
 }
 
 /// Scene time from its start stamp (`0` = unknown start, which earns nothing).
@@ -275,6 +388,7 @@ pub fn scene_time_ms(started_ms: u64, now_ms: u64) -> u64 {
 
 static PENDING_PAY_USD: AtomicU32 = AtomicU32::new(0);
 static PENDING_AFTERGLOW_MS: AtomicU64 = AtomicU64::new(0);
+static PENDING_RELATIONSHIP: AtomicI32 = AtomicI32::new(0);
 /// `now_ms` at which the running Afterglow expires (`0` = none).
 static AFTERGLOW_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -288,15 +402,17 @@ struct Buff {
 
 static BUFF: Mutex<Option<Buff>> = Mutex::new(None);
 
-/// Payout for `scene_ms` of scene time: the tier's minimum at [`MIN_REWARD_SCENE_MS`], rising
-/// linearly to its maximum at [`FULL_PAY_SCENE_MS`], ±10% from `jitter` (any `u64`), rounded to $5.
-fn payout_usd(tier: PayTier, scene_ms: u64, jitter: u64) -> u32 {
-    let (lo, hi) = tier.range();
-    if hi == 0 || scene_ms < MIN_REWARD_SCENE_MS {
+/// Payout for `scene_ms` of scene time: the tier's minimum at `min_scene_seconds`, rising
+/// linearly to its maximum at `full_pay_scene_seconds`, ±10% from `jitter` (any `u64`), rounded to $5.
+fn payout_usd(tune: &Tuning, tier: PayTier, scene_ms: u64, jitter: u64) -> u32 {
+    let (lo, hi) = tier.range(tune);
+    let min_ms = tune.min_scene_secs * 1000;
+    let full_ms = (tune.full_pay_scene_secs * 1000).max(min_ms + 1);
+    if hi == 0 || scene_ms < min_ms {
         return 0;
     }
-    let span = (FULL_PAY_SCENE_MS - MIN_REWARD_SCENE_MS) as f32;
-    let t = ((scene_ms - MIN_REWARD_SCENE_MS) as f32 / span).clamp(0.0, 1.0);
+    let span = (full_ms - min_ms) as f32;
+    let t = ((scene_ms - min_ms) as f32 / span).clamp(0.0, 1.0);
     let base = lo as f32 + (hi - lo) as f32 * t;
     let wobble = 0.9 + 0.2 * ((jitter % 1001) as f32 / 1000.0);
     let usd = ((base * wobble) / 5.0).round() * 5.0;
@@ -305,17 +421,18 @@ fn payout_usd(tier: PayTier, scene_ms: u64, jitter: u64) -> u32 {
 
 /// Queues the rewards for a finished scene (called from `stop_scene` on a user exit).
 pub fn on_scene_completed(c: Completion, now_ms: u64) {
-    if c.scene_ms < MIN_REWARD_SCENE_MS {
+    let tune = crate::tuning::get();
+    if c.scene_ms < tune.min_scene_secs * 1000 {
         tracing::info!(
             "intimacy[finisher]: scene lasted {} s (< {} s) -> no rewards",
             c.scene_ms / 1000,
-            MIN_REWARD_SCENE_MS / 1000
+            tune.min_scene_secs
         );
         return;
     }
     let tier = PayTier::from_idx(pay_tier_idx());
     if c.player_is_jason && !c.paid_or_mission && tier != PayTier::Off {
-        let usd = payout_usd(tier, c.scene_ms, now_ms ^ c.scene_ms.rotate_left(17));
+        let usd = payout_usd(&tune, tier, c.scene_ms, now_ms ^ c.scene_ms.rotate_left(17));
         if usd > 0 {
             PENDING_PAY_USD.fetch_add(usd, Ordering::AcqRel);
             tracing::info!("intimacy[finisher]: queued Jason's cut +${usd} ({:?}, {} s scene)", tier, c.scene_ms / 1000);
@@ -327,15 +444,23 @@ pub fn on_scene_completed(c: Completion, now_ms: u64) {
             c.paid_or_mission
         );
     }
-    let glow = Afterglow::from_idx(afterglow_idx()).duration_ms();
+    let glow = Afterglow::from_idx(afterglow_idx()).duration_ms(&tune);
     if glow > 0 {
         PENDING_AFTERGLOW_MS.store(glow, Ordering::Release);
     }
+    if c.jason_and_lucia && tune.relationship_boost > 0 {
+        PENDING_RELATIONSHIP.fetch_add(tune.relationship_boost, Ordering::AcqRel);
+        tracing::info!("intimacy[finisher]: queued Jason/Lucia relationship +{}", tune.relationship_boost);
+    }
 }
 
-/// Script-thread work is pending: a payout, a new Afterglow, or an Afterglow to expire.
+/// Script-thread work is pending: a payout, a relationship boost, a new Afterglow, or an Afterglow
+/// to expire.
 pub fn has_script_work() -> bool {
-    if PENDING_PAY_USD.load(Ordering::Acquire) != 0 || PENDING_AFTERGLOW_MS.load(Ordering::Acquire) != 0 {
+    if PENDING_PAY_USD.load(Ordering::Acquire) != 0
+        || PENDING_AFTERGLOW_MS.load(Ordering::Acquire) != 0
+        || PENDING_RELATIONSHIP.load(Ordering::Acquire) != 0
+    {
         return true;
     }
     let until = AFTERGLOW_UNTIL_MS.load(Ordering::Acquire);
@@ -359,6 +484,18 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 );
             }
             None => tracing::warn!("intimacy[finisher]: add_player_cash_locked(+${usd}) failed; payout dropped"),
+        }
+    }
+
+    let points = PENDING_RELATIONSHIP.swap(0, Ordering::AcqRel);
+    if points != 0 {
+        match unsafe { crate::rva::boost_relationship_locked(points) } {
+            Some((before, after)) if after > before => {
+                crate::scene_toast("RELATIONSHIP", &format!("Jason & Lucia +{} ({after})", after - before), 3.5);
+                tracing::info!("intimacy[finisher]: relationship {before} -> {after}");
+            }
+            Some((before, _)) => tracing::info!("intimacy[finisher]: relationship already at its cap ({before})"),
+            None => tracing::warn!("intimacy[finisher]: relationship boost +{points} unavailable; dropped"),
         }
     }
 
@@ -422,59 +559,110 @@ unsafe fn end_afterglow_locked() {
 mod tests {
     use super::*;
 
+    const D: Tuning = Tuning::DEFAULT;
+
     #[test]
-    fn finisher_speed_builds_then_settles() {
-        assert!((speed_at(0, 1.0) - 1.0).abs() < 1e-6);
-        let mid = speed_at(BUILD_MS / 2, 1.0);
-        assert!(mid > 1.0 && mid < peak_speed(1.0));
-        assert!((speed_at(BUILD_MS - 1, 1.0) - peak_speed(1.0)).abs() < 0.01);
-        assert_eq!(speed_at(BUILD_MS, 1.0), CLIMAX_SPEED);
+    fn finisher_speed_builds_shakes_then_crawls() {
+        let t = D;
+        assert!((speed_at(&t, 0, 1.0) - 1.0).abs() < 1e-6);
+        let mid = speed_at(&t, t.build_ms / 2, 1.0);
+        assert!(mid > 1.0 && mid < peak_speed(&t, 1.0));
+        assert!((speed_at(&t, t.build_ms - 1, 1.0) - peak_speed(&t, 1.0)).abs() < 0.01);
+        // Three shakes: a fast burst then a slow pause, each.
+        let cycle = t.shake_ms + t.shake_pause_ms;
+        for k in 0..u64::from(t.shake_count) {
+            let s0 = t.build_ms + k * cycle;
+            assert_eq!(speed_at(&t, s0, 1.0), t.shake_speed, "shake {k}");
+            assert_eq!(speed_at(&t, s0 + t.shake_ms - 1, 1.0), t.shake_speed);
+            assert_eq!(speed_at(&t, s0 + t.shake_ms, 1.0), t.climax_speed, "pause {k}");
+        }
         // Recovery eases from the climax pace down to a crawl, never speeding back up.
-        let rec = BUILD_MS + CLIMAX_MS;
-        assert!((speed_at(rec, 1.0) - CLIMAX_SPEED).abs() < 1e-6);
-        let mut prev = CLIMAX_SPEED;
-        for ms in (0..=RECOVERY_MS).step_by(250) {
-            let v = speed_at(rec + ms, 1.0);
-            assert!(v <= prev + 1e-6 && v >= CRAWL_SPEED - 1e-6, "{ms}: {v}");
+        let rec = climax_at(&t);
+        assert_eq!(rec, t.build_ms + 3 * cycle);
+        assert!((speed_at(&t, rec, 1.0) - t.climax_speed).abs() < 1e-6);
+        let mut prev = t.climax_speed;
+        for ms in (0..=t.recovery_ms).step_by(250) {
+            let v = speed_at(&t, rec + ms, 1.0);
+            assert!(v <= prev + 1e-6 && v >= t.crawl_speed - 1e-6, "{ms}: {v}");
             prev = v;
         }
-        assert!((speed_at(TOTAL_MS, 1.0) - CRAWL_SPEED).abs() < 1e-6);
-        assert!(speed_at(rec + RECOVERY_MS / 2, 1.0) < 0.1, "half way it is already slow");
-        assert_eq!(CLIMAX_MS + RECOVERY_MS, 7_000);
-        assert_eq!(peak_speed(2.4), 2.5);
-        assert_eq!(peak_speed(0.4), 1.6);
+        assert!((speed_at(&t, t.finisher_total_ms(), 1.0) - t.crawl_speed).abs() < 1e-6);
+        assert!(speed_at(&t, rec + t.recovery_ms / 2, 1.0) < 0.1, "half way it is already slow");
+        assert_eq!(peak_speed(&t, 2.4), 2.5);
+        assert_eq!(peak_speed(&t, 0.4), 1.6);
+    }
+
+    #[test]
+    fn no_shakes_goes_straight_to_recovery() {
+        let t = Tuning { shake_count: 0, ..D };
+        assert_eq!(climax_at(&t), t.build_ms);
+        assert!((speed_at(&t, t.build_ms, 1.0) - t.climax_speed).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tone_follows_the_disgusted_chance() {
+        let n = 4_000u64;
+        let disgusted = (0..n).filter(|&s| Tone::pick(s * 7919, 0.3) == Tone::Disgusted).count() as f32 / n as f32;
+        assert!((0.25..0.35).contains(&disgusted), "{disgusted}");
+        assert!((0..500).all(|s| Tone::pick(s, 0.0) == Tone::Happy));
+        assert!((0..500).all(|s| Tone::pick(s, 1.0) == Tone::Disgusted));
     }
 
     #[test]
     fn payout_scales_with_scene_time_and_respects_tiers() {
-        assert_eq!(payout_usd(PayTier::Normal, MIN_REWARD_SCENE_MS - 1, 0), 0);
-        assert_eq!(payout_usd(PayTier::Off, FULL_PAY_SCENE_MS, 0), 0);
-        let short = payout_usd(PayTier::Normal, MIN_REWARD_SCENE_MS, 500);
-        let long = payout_usd(PayTier::Normal, FULL_PAY_SCENE_MS * 3, 500);
+        let min_ms = D.min_scene_secs * 1000;
+        let full_ms = D.full_pay_scene_secs * 1000;
+        assert_eq!(payout_usd(&D, PayTier::Normal, min_ms - 1, 0), 0);
+        assert_eq!(payout_usd(&D, PayTier::Off, full_ms, 0), 0);
+        let short = payout_usd(&D, PayTier::Normal, min_ms, 500);
+        let long = payout_usd(&D, PayTier::Normal, full_ms * 3, 500);
         assert_eq!((short, long), (50, 150));
         for j in [0, 250, 999, 12345] {
-            let v = payout_usd(PayTier::Small, 120_000, j);
+            let v = payout_usd(&D, PayTier::Small, 120_000, j);
             assert!((15..=90).contains(&v) && v % 5 == 0, "{v}");
-            let g = payout_usd(PayTier::Generous, FULL_PAY_SCENE_MS, j);
+            let g = payout_usd(&D, PayTier::Generous, full_ms, j);
             assert!((270..=330).contains(&g), "{g}");
         }
+        let custom = Tuning { pay_normal: (500, 1_000), ..D };
+        assert_eq!(payout_usd(&custom, PayTier::Normal, full_ms, 500), 1_000);
+    }
+
+    #[test]
+    fn relationship_boost_caps_and_never_lowers() {
+        use crate::rva::boosted_relationship_score as b;
+        assert_eq!(b(40, 100, 3), 43);
+        assert_eq!(b(99, 100, 3), 100);
+        assert_eq!(b(100, 100, 3), 100);
+        assert_eq!(b(120, 100, 3), 120, "already above the cap: untouched");
+        assert_eq!(b(10, 0, 5), 15, "unset max falls back to 100");
+        assert_eq!(b(98, -7, 5), 100);
+        assert_eq!(b(10, 100, -5), 10, "never lowers");
+    }
+
+    #[test]
+    fn labels_show_the_tuned_values() {
+        assert_eq!(secs_label(30), "30 s");
+        assert_eq!(secs_label(120), "2 min");
+        assert_eq!(PayTier::labels().len(), 4);
+        assert_eq!(Afterglow::labels().len(), 4);
     }
 
     #[test]
     fn finisher_runs_once_and_ends_after_total() {
         cancel();
         set_finishers_enabled(true);
-        assert!(begin(1_000, 0x10, 0x20, 1.0));
-        assert!(!begin(1_000, 0x10, 0x20, 1.0), "already running");
+        assert!(begin_with(1_000, 0x10, 0x20, 1.0, D));
+        assert!(!begin_with(1_000, 0x10, 0x20, 1.0, D), "already running");
         assert!(is_running());
-        assert!(!tick(1_000 + BUILD_MS / 2, false));
-        assert!(tick(1_000 + TOTAL_MS, false));
+        assert!(!tick(1_000 + D.build_ms / 2, false));
+        assert!(!tick(1_000 + climax_at(&D), false), "climax is not the end");
+        assert!(tick(1_000 + D.finisher_total_ms(), false));
         assert!(!is_running());
-        assert_eq!(speed_override(1_000 + TOTAL_MS), None);
-        assert!(begin(50_000, 0x10, 0x20, 1.0));
+        assert_eq!(speed_override(1_000 + D.finisher_total_ms()), None);
+        assert!(begin_with(50_000, 0x10, 0x20, 1.0, D));
         assert!(tick(50_001, true), "skip ends at once");
         set_finishers_enabled(false);
-        assert!(!begin(60_000, 0x10, 0x20, 1.0));
+        assert!(!begin_with(60_000, 0x10, 0x20, 1.0, D));
         set_finishers_enabled(true);
     }
 }

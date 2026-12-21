@@ -105,11 +105,13 @@ static INDOORS: AtomicBool = AtomicBool::new(false);
 static CAM_FWD_X: AtomicU32 = AtomicU32::new(0);
 static CAM_FWD_Y: AtomicU32 = AtomicU32::new(0x3F80_0000); // (0, 1) default
 /// First-person (POV) free look, relative to the default view toward the partner:
-/// yaw positive = right, pitch positive = up, radians, each clamped to ±[`POV_LOOK_LIMIT`].
+/// yaw positive = right, pitch positive = up, radians, each clamped to ±[`pov_look_limit`].
 static POV_LOOK_YAW: AtomicU32 = AtomicU32::new(0);
 static POV_LOOK_PITCH: AtomicU32 = AtomicU32::new(0);
-/// ±70° free look in both axes.
-pub const POV_LOOK_LIMIT: f32 = 70.0 * std::f32::consts::PI / 180.0;
+/// Current free-look limit each way, in radians (`intimacy-tuning.ini` `pov_look_limit_degrees`).
+pub fn pov_look_limit() -> f32 {
+    crate::tuning::get().pov_look_limit_deg.to_radians()
+}
 
 /// Updates the live camera anchor when the player repositions/rotates the whole scene.
 /// Compensates `ORBIT_YAW` by `-delta_yaw` so the Free Orbit camera stays steady in world space
@@ -246,8 +248,9 @@ pub fn is_pov_mode(m: CamMode) -> bool {
 /// Turns the first-person view: `dyaw` positive = right, `dpitch` positive = up (radians).
 pub fn adjust_pov_look(dyaw: f32, dpitch: f32) {
     let (yaw, pitch) = pov_look();
-    let yaw = (yaw + dyaw).clamp(-POV_LOOK_LIMIT, POV_LOOK_LIMIT);
-    let pitch = (pitch + dpitch).clamp(-POV_LOOK_LIMIT, POV_LOOK_LIMIT);
+    let lim = pov_look_limit();
+    let yaw = (yaw + dyaw).clamp(-lim, lim);
+    let pitch = (pitch + dpitch).clamp(-lim, lim);
     POV_LOOK_YAW.store(yaw.to_bits(), Ordering::Relaxed);
     POV_LOOK_PITCH.store(pitch.to_bits(), Ordering::Relaxed);
 }
