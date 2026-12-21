@@ -16,6 +16,10 @@
 //!    `intimacy.afterglow`.
 //! 4. **Relationship:** a finished scene between Jason and Lucia raises the game's Jason/Lucia
 //!    relationship score (`relationship_boost` points, through the game's own score setter).
+//! 5. **Mess:** as he finishes, a short white burst from his hips toward her, then white residue
+//!    that stays on her pelvis for `[mess] seconds` (default 60), following her even after the
+//!    scene ends. It is the game's own particle effects re-emitted on her pelvis bone (the blood /
+//!    bruise decal system only paints red). See [`start_mess`].
 //!
 //! All numbers (timeline, payouts, Afterglow lengths, relationship points) come from
 //! `intimacy-tuning.ini` ([`crate::tuning`]). Rewards need at least `min_scene_seconds` of scene
@@ -161,6 +165,7 @@ use crate::audio::{
     CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST, CTX_LAUGH_INTIMATE, CTX_SCREAM_PANIC_SHORT,
     CTX_WHIMPER,
 };
+use crate::math::Vec3;
 use crate::tuning::Tuning;
 
 /// Her second sound (the tone: a laugh or a curse) follows her yell by this much.
@@ -372,6 +377,7 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
             Tone::Disgusted => "she's disgusted",
         };
         crate::scene_toast("INTIMACY", &format!("He finished - {how}"), 3.0);
+        start_mess(now_ms, run.male, run.female, &t);
         tracing::info!("intimacy[finisher]: climax (male ped {:#x}, her tone {:?})", run.male, run.tone);
     }
     let (yell, follow) = run.tone.female_lines();
@@ -489,12 +495,190 @@ pub fn on_scene_completed(c: Completion, now_ms: u64) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Mess (white burst + residue that sticks to her)
+
+/// Bursts as he finishes, this far apart.
+const MESS_BURST_GAP_MS: u64 = 260;
+const MESS_BURSTS: u8 = 3;
+/// Give up when the asset has not streamed in by then.
+const MESS_ASSET_TIMEOUT_MS: u64 = 6_000;
+/// An effect that reports failure this many times in a row is skipped for the next candidate.
+const MESS_FX_MAX_FAILS: u8 = 3;
+
+#[derive(Clone, Debug)]
+struct Mess {
+    male: usize,
+    female: usize,
+    asset: u32,
+    effects: Vec<u32>,
+    fx_idx: usize,
+    fx_fails: u8,
+    /// Every candidate failed: keep using the first one without trusting the result.
+    fx_blind: bool,
+    fx_logged: bool,
+    started_ms: u64,
+    asset_requested_ms: u64,
+    asset_ready: bool,
+    bursts_left: u8,
+    next_burst_ms: u64,
+    next_residue_ms: u64,
+    until_ms: u64,
+    burst_scale: f32,
+    residue_scale: f32,
+    residue_interval_ms: u64,
+    jitter: u32,
+}
+
+static MESS: Mutex<Option<Mess>> = Mutex::new(None);
+static MESS_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Starts the mess as he finishes (a new one replaces any still running).
+fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
+    if t.mess_seconds == 0 || female == 0 {
+        return;
+    }
+    let effects = t.mess_effects();
+    if effects.is_empty() {
+        return;
+    }
+    let mess = Mess {
+        male,
+        female,
+        asset: t.mess_asset(),
+        effects,
+        fx_idx: 0,
+        fx_fails: 0,
+        fx_blind: false,
+        fx_logged: false,
+        started_ms: now_ms,
+        asset_requested_ms: 0,
+        asset_ready: false,
+        bursts_left: MESS_BURSTS,
+        next_burst_ms: now_ms,
+        next_residue_ms: now_ms + u64::from(MESS_BURSTS) * MESS_BURST_GAP_MS,
+        until_ms: now_ms + t.mess_seconds * 1000,
+        burst_scale: t.mess_burst_scale,
+        residue_scale: t.mess_residue_scale,
+        residue_interval_ms: t.mess_residue_interval_ms,
+        jitter: (now_ms as u32) | 1,
+    };
+    if let Ok(mut m) = MESS.lock() {
+        *m = Some(mess);
+        MESS_PENDING.store(true, Ordering::Release);
+        tracing::info!("intimacy[mess]: started ({} s on her)", t.mess_seconds);
+    }
+}
+
+/// Euler degrees `(pitch, roll, yaw)` that point an effect's +Y along `dir`.
+fn aim_rot_deg(dir: Vec3) -> Vec3 {
+    let horiz = (dir.x * dir.x + dir.y * dir.y).sqrt();
+    if horiz < 1e-4 && dir.z.abs() < 1e-4 {
+        return Vec3::ZERO;
+    }
+    let yaw = (-dir.x).atan2(dir.y).to_degrees();
+    let pitch = dir.z.atan2(horiz).to_degrees();
+    Vec3::new(pitch, 0.0, yaw)
+}
+
+/// Spawns the current candidate effect; on repeated failure moves to the next one.
+unsafe fn mess_emit(m: &mut Mess, pos: Vec3, rot: Vec3, scale: f32) {
+    let fx = m.effects[m.fx_idx];
+    let Some(ok) = (unsafe { crate::rva::spawn_ptfx_at_coord_checked_locked(m.asset, fx, pos, rot, scale) }) else {
+        return;
+    };
+    if ok || m.fx_blind {
+        m.fx_fails = 0;
+        if !m.fx_logged {
+            m.fx_logged = true;
+            tracing::info!(
+                "intimacy[mess]: effect #{} ({fx:#010x}) {}",
+                m.fx_idx + 1,
+                if ok { "spawned" } else { "in use (unconfirmed)" }
+            );
+        }
+        return;
+    }
+    m.fx_fails += 1;
+    if m.fx_fails < MESS_FX_MAX_FAILS {
+        return;
+    }
+    tracing::warn!("intimacy[mess]: effect #{} ({fx:#010x}) did not spawn; trying the next one", m.fx_idx + 1);
+    m.fx_fails = 0;
+    m.fx_idx += 1;
+    if m.fx_idx >= m.effects.len() {
+        tracing::warn!(
+            "intimacy[mess]: none of the {} effects confirmed; using the first anyway (set [mess] effects in intimacy-tuning.ini)",
+            m.effects.len()
+        );
+        m.fx_idx = 0;
+        m.fx_blind = true;
+    }
+}
+
+/// Runs the mess: streams the asset, fires the bursts, keeps the residue on her.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn pump_mess_locked(now_ms: u64) {
+    let Ok(mut guard) = MESS.lock() else { return };
+    let Some(m) = guard.as_mut() else {
+        MESS_PENDING.store(false, Ordering::Release);
+        return;
+    };
+    if now_ms >= m.until_ms || !crate::rva::is_ped_live(m.female) {
+        tracing::info!("intimacy[mess]: ended");
+        *guard = None;
+        MESS_PENDING.store(false, Ordering::Release);
+        return;
+    }
+    if !m.asset_ready {
+        if unsafe { crate::rva::has_named_ptfx_asset_loaded_locked(m.asset) } {
+            m.asset_ready = true;
+        } else {
+            if now_ms.saturating_sub(m.started_ms) >= MESS_ASSET_TIMEOUT_MS {
+                tracing::warn!("intimacy[mess]: PTFX asset {:#010x} never loaded; no mess", m.asset);
+                *guard = None;
+                MESS_PENDING.store(false, Ordering::Release);
+                return;
+            }
+            if m.asset_requested_ms == 0 || now_ms.saturating_sub(m.asset_requested_ms) >= 1_000 {
+                m.asset_requested_ms = now_ms;
+                unsafe { crate::rva::request_named_ptfx_asset_locked(m.asset) };
+            }
+            return;
+        }
+    }
+    let pelvis = crate::math::joaat32("SKEL_Pelvis");
+    let Some(her) = crate::rva::entity_bone_world_pos(m.female, pelvis) else { return };
+    if m.bursts_left > 0 && now_ms >= m.next_burst_ms {
+        m.bursts_left -= 1;
+        m.next_burst_ms = now_ms + MESS_BURST_GAP_MS;
+        let his = crate::rva::entity_bone_world_pos(m.male, pelvis).unwrap_or(her);
+        let dir = her.sub(his);
+        let from = his.add(dir.scale(0.35));
+        unsafe { mess_emit(m, from, aim_rot_deg(dir), m.burst_scale) };
+    }
+    if now_ms >= m.next_residue_ms {
+        m.next_residue_ms = now_ms + m.residue_interval_ms;
+        // Small wander around her pelvis so it reads as a patch, not a point.
+        m.jitter ^= m.jitter << 13;
+        m.jitter ^= m.jitter >> 17;
+        m.jitter ^= m.jitter << 5;
+        let jx = ((m.jitter & 0xFF) as f32 / 255.0 - 0.5) * 0.08;
+        let jy = (((m.jitter >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 0.08;
+        let at = Vec3::new(her.x + jx, her.y + jy, her.z + 0.02);
+        unsafe { mess_emit(m, at, Vec3::new(-90.0, 0.0, 0.0), m.residue_scale) };
+    }
+}
+
 /// Script-thread work is pending: a payout, a relationship boost, a new Afterglow, or an Afterglow
 /// to expire.
 pub fn has_script_work() -> bool {
     if PENDING_PAY_USD.load(Ordering::Acquire) != 0
         || PENDING_AFTERGLOW_MS.load(Ordering::Acquire) != 0
         || PENDING_RELATIONSHIP.load(Ordering::Acquire) != 0
+        || MESS_PENDING.load(Ordering::Acquire)
     {
         return true;
     }
@@ -520,6 +704,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             None => tracing::warn!("intimacy[finisher]: add_player_cash_locked(+${usd}) failed; payout dropped"),
         }
+    }
+
+    if MESS_PENDING.load(Ordering::Acquire) {
+        unsafe { pump_mess_locked(now_ms) };
     }
 
     let points = PENDING_RELATIONSHIP.swap(0, Ordering::AcqRel);
@@ -669,6 +857,17 @@ mod tests {
         }
         let custom = Tuning { pay_normal: (500, 1_000), ..D };
         assert_eq!(payout_usd(&custom, PayTier::Normal, full_ms, 500), 1_000);
+    }
+
+    #[test]
+    fn mess_aims_along_the_direction() {
+        let r = aim_rot_deg(Vec3::new(0.0, 1.0, 0.0));
+        assert!(r.x.abs() < 1e-4 && r.z.abs() < 1e-4);
+        let r = aim_rot_deg(Vec3::new(1.0, 0.0, 0.0));
+        assert!((r.z + 90.0).abs() < 1e-3, "east is heading -90");
+        let r = aim_rot_deg(Vec3::new(0.0, 1.0, 1.0));
+        assert!((r.x - 45.0).abs() < 1e-3);
+        assert_eq!(aim_rot_deg(Vec3::ZERO), Vec3::ZERO);
     }
 
     #[test]

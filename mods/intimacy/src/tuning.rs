@@ -50,6 +50,18 @@ pub struct Tuning {
     pub afterglow_long_secs: u64,
     pub relationship_boost: i32,
 
+    // [mess]
+    /// How long the white residue stays on her after he finishes (0 = no mess at all).
+    pub mess_seconds: u64,
+    pub mess_burst_scale: f32,
+    pub mess_residue_scale: f32,
+    pub mess_residue_interval_ms: u64,
+    /// PTFX asset hash (`0` = `core`).
+    pub mess_fx_asset: u32,
+    /// Effect hashes to try in order (`mess_fx_count == 0` = the built-in list, [`MESS_FX_DEFAULT`]).
+    pub mess_fx: [u32; MESS_FX_MAX],
+    pub mess_fx_count: u8,
+
     // [camera]
     pub pov_look_limit_deg: f32,
     pub pov_mouse_sensitivity: f32,
@@ -87,6 +99,14 @@ impl Tuning {
         afterglow_medium_secs: 60,
         afterglow_long_secs: 120,
         relationship_boost: 3,
+
+        mess_seconds: 60,
+        mess_burst_scale: 0.6,
+        mess_residue_scale: 0.25,
+        mess_residue_interval_ms: 600,
+        mess_fx_asset: 0,
+        mess_fx: [0; MESS_FX_MAX],
+        mess_fx_count: 0,
 
         pov_look_limit_deg: 70.0,
         pov_mouse_sensitivity: 1.0,
@@ -182,6 +202,29 @@ impl Tuning {
             "rewards.afterglow_long_seconds" => self.afterglow_long_secs = u(v)?,
             "rewards.relationship_boost" => self.relationship_boost = i(v)?,
 
+            "mess.seconds" => self.mess_seconds = u(v)?,
+            "mess.burst_scale" => self.mess_burst_scale = f(v)?,
+            "mess.residue_scale" => self.mess_residue_scale = f(v)?,
+            "mess.residue_interval_ms" => self.mess_residue_interval_ms = u(v)?,
+            "mess.fx_asset" => {
+                let name = v.trim();
+                if name.is_empty() {
+                    return Err("empty asset name".to_owned());
+                }
+                self.mess_fx_asset = crate::math::joaat32(name);
+            }
+            "mess.effects" => {
+                let names: Vec<&str> = v.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+                if names.is_empty() {
+                    return Err("no effect names".to_owned());
+                }
+                self.mess_fx = [0; MESS_FX_MAX];
+                for (i, n) in names.iter().take(MESS_FX_MAX).enumerate() {
+                    self.mess_fx[i] = crate::math::joaat32(n);
+                }
+                self.mess_fx_count = names.len().min(MESS_FX_MAX) as u8;
+            }
+
             "camera.pov_look_limit_degrees" => self.pov_look_limit_deg = f(v)?,
             "camera.pov_mouse_sensitivity" => self.pov_mouse_sensitivity = f(v)?,
             "camera.pov_stick_sensitivity" => self.pov_stick_sensitivity = f(v)?,
@@ -226,10 +269,29 @@ impl Tuning {
         self.afterglow_long_secs = self.afterglow_long_secs.min(3_600);
         self.relationship_boost = self.relationship_boost.clamp(0, 100);
 
+        self.mess_seconds = self.mess_seconds.min(600);
+        self.mess_burst_scale = self.mess_burst_scale.clamp(0.05, 3.0);
+        self.mess_residue_scale = self.mess_residue_scale.clamp(0.02, 2.0);
+        self.mess_residue_interval_ms = self.mess_residue_interval_ms.clamp(150, 5_000);
+
         self.pov_look_limit_deg = self.pov_look_limit_deg.clamp(5.0, 85.0);
         self.pov_mouse_sensitivity = self.pov_mouse_sensitivity.clamp(0.05, 10.0);
         self.pov_stick_sensitivity = self.pov_stick_sensitivity.clamp(0.05, 10.0);
         self
+    }
+
+    /// PTFX asset for the mess (`core` unless set).
+    pub fn mess_asset(&self) -> u32 {
+        if self.mess_fx_asset != 0 { self.mess_fx_asset } else { crate::math::joaat32("core") }
+    }
+
+    /// Effects to try for the mess, in order.
+    pub fn mess_effects(&self) -> Vec<u32> {
+        if self.mess_fx_count == 0 {
+            MESS_FX_DEFAULT.iter().map(|n| crate::math::joaat32(n)).collect()
+        } else {
+            self.mess_fx[..usize::from(self.mess_fx_count)].to_vec()
+        }
     }
 
     /// Total finisher length: build-up, shakes, recovery.
@@ -242,6 +304,14 @@ impl Tuning {
         u64::from(self.shake_count) * (self.shake_ms + self.shake_pause_ms)
     }
 }
+
+/// Most effect names `[mess] effects` takes.
+pub const MESS_FX_MAX: usize = 6;
+/// Built-in mess effects, tried in order until one spawns: pale foam / liquid / spray effects from
+/// the `core` asset. Particle names can't be listed offline (hashed in the exe, archives
+/// unreadable), so the log says which one worked; override with `[mess] effects`.
+pub const MESS_FX_DEFAULT: [&str; 5] =
+    ["ent_sht_extinguisher", "ent_sht_water", "water_splash_ped", "ent_sht_steam", "ent_amb_foam"];
 
 /// What the protagonists are called in notifications (`[names]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -394,6 +464,18 @@ pub fn default_ini_text() -> String {
          ; relationship score runs up to 100).\n\
          relationship_boost = {}\n\
          \n\
+         [mess]\n\
+         ; When he finishes: a white burst from him, then white residue that stays on her (following\n\
+         ; her, even after the scene) for this many seconds. 0 = off.\n\
+         seconds = {}\n\
+         burst_scale = {}\n\
+         residue_scale = {}\n\
+         ; How often the residue is refreshed (lower = denser, steadier).\n\
+         residue_interval_ms = {}\n\
+         ; Particle effects to try, in order, until one works (see visf.log: 'intimacy[mess]').\n\
+         ; fx_asset = core\n\
+         ; effects = {}\n\
+         \n\
          [camera]\n\
          ; First-person (POV) free look limit, each way, in degrees (5 - 85).\n\
          pov_look_limit_degrees = {}\n\
@@ -429,6 +511,11 @@ pub fn default_ini_text() -> String {
         d.afterglow_medium_secs,
         d.afterglow_long_secs,
         d.relationship_boost,
+        d.mess_seconds,
+        d.mess_burst_scale,
+        d.mess_residue_scale,
+        d.mess_residue_interval_ms,
+        MESS_FX_DEFAULT.join(", "),
         d.pov_look_limit_deg,
         d.pov_mouse_sensitivity,
         d.pov_stick_sensitivity,
@@ -563,6 +650,20 @@ mod tests {
         let mut long = Names::default();
         assert!(long.set("names.jason", "ABCDEFGHIJKLMNOPQRSTUVWXYZ").is_err());
         assert!(long.set("names.jason", "~r~Red").is_err());
+    }
+
+    #[test]
+    fn mess_effects_default_and_override() {
+        let d = Tuning::DEFAULT;
+        assert_eq!(d.mess_effects().len(), MESS_FX_DEFAULT.len());
+        assert_eq!(d.mess_asset(), crate::math::joaat32("core"));
+        let (t, p) = Tuning::parse("[mess]\nseconds = 90\nfx_asset = scr_custom\neffects = A_One, b_two ,\n");
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!(t.mess_seconds, 90);
+        assert_eq!(t.mess_effects(), vec![crate::math::joaat32("a_one"), crate::math::joaat32("b_two")]);
+        assert_eq!(t.mess_asset(), crate::math::joaat32("scr_custom"));
+        let (t, p) = Tuning::parse("[mess]\nseconds = 5000\neffects = ,\n");
+        assert_eq!((t.mess_seconds, p.len()), (600, 1));
     }
 
     #[test]

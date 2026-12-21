@@ -5810,6 +5810,41 @@ pub unsafe fn spawn_ptfx_at_coord_locked(
     true
 }
 
+/// Like [`spawn_ptfx_at_coord_locked`], but returns what the game reported:
+/// `START_PARTICLE_FX_NON_LOOPED_AT_COORD` returns a BOOL (`false` for an unknown effect name or an
+/// asset that is not loaded). `None` = not called (no script handler / bad input).
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+pub unsafe fn spawn_ptfx_at_coord_checked_locked(
+    asset_hash: u32,
+    effect_hash: u32,
+    pos: Vec3,
+    rot_deg: Vec3,
+    scale: f32,
+) -> Option<bool> {
+    let b = base();
+    if b == 0
+        || asset_hash == 0
+        || effect_hash == 0
+        || !(pos.x.is_finite() && pos.y.is_finite() && pos.z.is_finite())
+        || !unsafe { has_current_script_handler_locked() }
+    {
+        return None;
+    }
+    #[repr(C, align(16))]
+    struct Vec4A([f32; 4]);
+    let p4 = Vec4A([pos.x, pos.y, pos.z, 0.0]);
+    let r4 = Vec4A([rot_deg.x, rot_deg.y, rot_deg.z, 0.0]);
+    let use_asset: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(b + RVA_USE_PTFX_ASSET) };
+    let start_fx: unsafe extern "win64" fn(u32, *const [f32; 4], *const [f32; 4], f32, u8, u8, u8, u32) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_START_PTFX_NL_COORD) };
+    unsafe {
+        use_asset(asset_hash);
+        Some(start_fx(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0) != 0)
+    }
+}
+
 // ============================================================================
 // Native Club Shift Staff Clearing, Scenario Blocking & Trespass Authorization
 // ============================================================================
