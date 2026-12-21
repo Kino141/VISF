@@ -4,7 +4,7 @@
 //! - `audSpeechInitParams::ctor` (`0x1407D1E30`, max touched offset `+0x1CC`, 16-byte aligned)
 //! - `audSpeechInitParams::SetSpeechParams` (`0x142A9E610`, `SPEECH_PARAMS_FORCE = 0xF85DD899`)
 //! - `PlayPedSpeech(CPed*, &params, &out_handle) -> i32` (`0x141799F00` -> `0x140A60AF0` -> `0x140E80F90`)
-//!   - Return codes `0x4B..=0x4F` (`75..=79`) confirm native playback started (`0x144C0D557`).
+//!   - Return codes `0x4B..=0x4F` (`75..=79`) mean the request was accepted. Wave preparation can still fail.
 //! - `SpeechHandle::Resolve` (`0x1451DC190`), `StopSpeechHandle` (`0x140D87A10`), `SpeechHandle::dtor` (`0x14068ADE0`)
 //! - `audSpeechInitParams::dtor` (`0x1403C9020` + `0x144D9C130` heap buffer free when `word [params + 0xE2] != 0`)
 //!
@@ -291,7 +291,7 @@ const MALE_INTENSE: [IntenseCue; 2] = [
 ];
 const MAX_INTENSE_CUES: usize = 4;
 
-/// How an intense cue is voiced. Tried in order; a route that fails twice (non-`0x1F`) is dropped
+/// How an intense cue is voiced. A route that fails twice in a row (excluding collisions) is dropped
 /// for the rest of the scene.
 /// - `VofxPinned`: the character's VOFX voice through an already-resident pinned bank slot.
 /// - `VofxStream`: the character's VOFX voice, letting the engine pick & stream the bank for this context.
@@ -307,36 +307,44 @@ const ROUTE_MAX_FAILS: u8 = 2;
 
 #[derive(Clone, Copy)]
 struct IntenseRoutes {
-    fails: [[u8; 3]; MAX_INTENSE_CUES],
+    consecutive_fails: [[u8; 3]; MAX_INTENSE_CUES],
+    fails: [[u16; 3]; MAX_INTENSE_CUES],
     oks: [[u16; 3]; MAX_INTENSE_CUES],
 }
 
 impl IntenseRoutes {
     const fn new() -> Self {
-        Self { fails: [[0; 3]; MAX_INTENSE_CUES], oks: [[0; 3]; MAX_INTENSE_CUES] }
-    }
-    fn first_live_route(&self, cue: usize) -> Option<IntenseRoute> {
-        ROUTES.iter().copied().find(|&r| self.fails[cue][r as usize] < ROUTE_MAX_FAILS)
-    }
-    fn mark_fail(&mut self, cue: usize, route: IntenseRoute) {
-        // A route that has already played successfully is never dropped by a stray failure.
-        if self.oks[cue][route as usize] == 0 {
-            let f = &mut self.fails[cue][route as usize];
-            *f = f.saturating_add(1);
+        Self {
+            consecutive_fails: [[0; 3]; MAX_INTENSE_CUES],
+            fails: [[0; 3]; MAX_INTENSE_CUES],
+            oks: [[0; 3]; MAX_INTENSE_CUES],
         }
     }
+    fn first_live_route(&self, cue: usize, pinned_ready: bool) -> Option<IntenseRoute> {
+        ROUTES.iter().copied().find(|&r| {
+            (r != IntenseRoute::VofxPinned || pinned_ready)
+                && self.consecutive_fails[cue][r as usize] < ROUTE_MAX_FAILS
+        })
+    }
+    fn mark_fail(&mut self, cue: usize, route: IntenseRoute) {
+        let f = &mut self.fails[cue][route as usize];
+        *f = f.saturating_add(1);
+        let streak = &mut self.consecutive_fails[cue][route as usize];
+        *streak = streak.saturating_add(1);
+    }
     fn mark_ok(&mut self, cue: usize, route: IntenseRoute) {
+        self.consecutive_fails[cue][route as usize] = 0;
         let o = &mut self.oks[cue][route as usize];
         *o = o.saturating_add(1);
     }
 }
 
-/// An intense cue that `PlayPedSpeech` accepted, re-checked on the actor's next beat: an early engine
-/// stop (`stop_reason` other than `1 = finished` / `0 = our own stop`) means the wave never resolved.
+/// Accepted request awaiting evidence of playback. Retain the bank until the attempt resolves.
 #[derive(Clone, Copy)]
 struct PendingVerify {
-    cue: usize,
-    route: IntenseRoute,
+    ctx: u32,
+    bank: Option<usize>,
+    intense: Option<(usize, IntenseRoute)>,
     at_ms: u64,
 }
 
@@ -383,7 +391,7 @@ struct AudioState {
     banks_pin_ms: u64,
     pinned_ok: [bool; NUM_PINNED_BANKS],
     bank_status: [i32; NUM_PINNED_BANKS],
-    /// Last pinned bank index used per actor (`[0]` = actor0/male, `[1]` = actor1/female) to avoid repeats.
+    /// Last confirmed VOFX bank per actor. Requests and rejected attempts never change this.
     last_bank: [usize; 2],
     /// Scene arousal `0.0..=1.0`: builds during sex/oral, cools during foreplay; scales scream odds.
     heat: f32,
@@ -565,15 +573,15 @@ impl AudioState {
     /// Picks one of the character's pinned VOFX banks: prefers fully loaded (`st=3`) banks, then any
     /// pinned bank, then the first two (original behavior), never repeating the previous bank when
     /// another candidate exists, so consecutive moans cycle through all 8 takes.
-    fn pick_pinned_voice(&mut self, is_female: bool) -> (u32, usize) {
+    fn pick_pinned_voice(&mut self, is_female: bool, slots: &[u32; NUM_PINNED_BANKS]) -> usize {
         let base_idx = if is_female { 0 } else { BANKS_PER_VOICE };
         let actor_slot = usize::from(is_female);
         let last = self.last_bank[actor_slot];
         let mut cands = [0usize; BANKS_PER_VOICE];
         let mut n = 0;
-        for i in base_idx..base_idx + BANKS_PER_VOICE {
-            if self.bank_status[i] == 3 {
-                cands[n] = i;
+        for (offset, &handle) in slots[base_idx..base_idx + BANKS_PER_VOICE].iter().enumerate() {
+            if handle != INVALID_SLOT_HANDLE {
+                cands[n] = base_idx + offset;
                 n += 1;
             }
         }
@@ -595,8 +603,7 @@ impl AudioState {
             let pos = cands[..n].iter().position(|&c| c == idx).unwrap_or(0);
             idx = cands[(pos + 1 + (self.next_u32() as usize) % (n - 1)) % n];
         }
-        self.last_bank[actor_slot] = idx;
-        (PINNED_BANK_VOICES[idx], idx)
+        idx
     }
 
     /// Advances scene heat by elapsed real time. Builds fastest in fast sex, slower in slow sex/oral,
@@ -620,7 +627,7 @@ impl AudioState {
     }
 
     /// Probability (`0.0..=1.0`) that this actor's next beat is an intense cue instead of a moan.
-    fn intense_chance(&self, is_female: bool) -> f32 {
+    fn intense_chance(&self, is_female: bool, intensity: VocalIntensity) -> f32 {
         let h = self.heat;
         let spd_boost = (0.75 + 0.25 * self.speed.clamp(0.4, 2.5)).clamp(0.85, 1.4);
         let base = match (self.mood, is_female) {
@@ -635,23 +642,23 @@ impl AudioState {
             (VocalMood::FastSex, true) => 0.10 + 0.22 * h,
             (VocalMood::FastSex, false) => 0.05 + 0.10 * h,
         };
-        (base * spd_boost * vocal_intensity().chance_mul()).clamp(0.0, 0.85)
+        (base * spd_boost * intensity.chance_mul()).clamp(0.0, 0.85)
     }
 
     /// Minimum gap between two intense cues for one actor.
-    fn intense_cooldown_ms(&self, is_female: bool) -> u64 {
+    fn intense_cooldown_ms(&self, is_female: bool, intensity: VocalIntensity) -> u64 {
         let base = if is_female { 3800.0 } else { 6500.0 };
         let inv_spd = 1.0 / self.speed.clamp(0.4, 2.5);
-        (base * inv_spd.clamp(0.6, 1.6) * vocal_intensity().cooldown_mul()) as u64
+        (base * inv_spd.clamp(0.6, 1.6) * intensity.cooldown_mul()) as u64
     }
 
     /// Weighted pick of an intense cue whose `min_heat` is met and that still has a live route.
-    fn pick_intense_cue(&mut self, is_female: bool) -> Option<(usize, IntenseRoute)> {
+    fn pick_intense_cue(&mut self, is_female: bool, pinned_ready: bool) -> Option<(usize, IntenseRoute)> {
         let cues: &[IntenseCue] = if is_female { &FEMALE_INTENSE } else { &MALE_INTENSE };
         let slot = usize::from(is_female);
         let mut total = 0u32;
         for (i, c) in cues.iter().enumerate() {
-            if self.heat >= c.min_heat && self.routes[slot].first_live_route(i).is_some() {
+            if self.heat >= c.min_heat && self.routes[slot].first_live_route(i, pinned_ready).is_some() {
                 total += c.weight;
             }
         }
@@ -663,7 +670,7 @@ impl AudioState {
             if self.heat < c.min_heat {
                 continue;
             }
-            let Some(route) = self.routes[slot].first_live_route(i) else { continue };
+            let Some(route) = self.routes[slot].first_live_route(i, pinned_ready) else { continue };
             if roll < c.weight {
                 return Some((i, route));
             }
@@ -699,7 +706,7 @@ pub fn vocal_pulse(actor_idx: usize, now_ms: u64) -> (f32, u32) {
     if actor_idx > 1 {
         return (0.0, 0);
     }
-    let t0 = LAST_VOCAL_MS[actor_idx].load(Ordering::Relaxed);
+    let t0 = LAST_VOCAL_MS[actor_idx].load(Ordering::Acquire);
     if t0 == 0 || now_ms < t0 {
         return (0.0, 0);
     }
@@ -839,14 +846,62 @@ pub fn has_work() -> bool {
     STATE.try_lock().map(|s| s.active || s.pending_stop).unwrap_or(false)
 }
 
-/// Resolves a `SpeechHandle` (`0x1451DC190`) to check if its speech instance is still live.
-unsafe fn is_handle_playing(b: usize, handle: &SpeechHandle) -> bool {
+/// Resolve only on the script thread. Never treat the raw handle as a live speech pointer.
+unsafe fn resolve_live_speech(b: usize, handle: &SpeechHandle) -> Option<usize> {
     if handle.0[0] == 0 {
-        return false;
+        return None;
     }
     unsafe {
         let resolve: unsafe extern "win64" fn(u64) -> usize = std::mem::transmute(b + RVA_SPEECH_HANDLE_RESOLVE);
-        is_valid_ptr(resolve(handle.0[0]))
+        let live = resolve(handle.0[0]);
+        is_valid_ptr(live).then_some(live)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Playback {
+    Preparing,
+    Playing,
+    Finished,
+    Cancelled,
+    Failed,
+}
+
+fn stopped_playback(reason: u32) -> Playback {
+    match reason {
+        0 => Playback::Cancelled,
+        1 => Playback::Finished,
+        _ => Playback::Failed,
+    }
+}
+
+/// Use the same state, sound type and start flag as the live speech diagnostics below.
+/// A live handle alone can still be loading or playing a silent dummy.
+unsafe fn playback_status(b: usize, handle: &SpeechHandle) -> Playback {
+    unsafe {
+        let Some(live) = resolve_live_speech(b, handle) else {
+            // OnLiveDestroyed clears the handle and writes the stop reason in the low word.
+            return if handle.0[0] == 0 { stopped_playback(handle.0[1] as u32) } else { Playback::Failed };
+        };
+        match rd::<u32>(live + 0x214) {
+            Some(6) => stopped_playback(rd::<u32>(live + 0x218).unwrap_or(0)),
+            Some(4) => {
+                let Some(sound) = rd::<usize>(live + 0x1C8).filter(|&p| is_valid_ptr(p)) else {
+                    return Playback::Preparing;
+                };
+                let vt = rd::<usize>(sound);
+                if vt == Some(b + RVA_SPEECH_SOUND_VTABLE_DUMMY) {
+                    Playback::Failed
+                } else if vt == Some(b + RVA_SPEECH_SOUND_VTABLE_WAVE)
+                    && rd::<u8>(sound + 0xA8D).unwrap_or(0) & 1 != 0
+                {
+                    Playback::Playing
+                } else {
+                    Playback::Preparing
+                }
+            }
+            _ => Playback::Preparing,
+        }
     }
 }
 
@@ -1067,7 +1122,7 @@ unsafe fn poll_vofx_bank_status(b: usize, pinned_ok: &[bool; NUM_PINNED_BANKS], 
 #[inline]
 fn voice_bank_ready(bank_status: &[i32; NUM_PINNED_BANKS], is_female: bool) -> bool {
     let base_idx = if is_female { 0 } else { BANKS_PER_VOICE };
-    bank_status[base_idx..base_idx + BANKS_PER_VOICE].iter().any(|&st| st == 3)
+    bank_status[base_idx..base_idx + BANKS_PER_VOICE].contains(&3)
 }
 
 /// Releases all pinned VOFX wave slots (`0x14068AE90`) cleanly back to the Xbox title when the scene stops.
@@ -1227,6 +1282,13 @@ pub fn tick_on_main_thread(now_ms: u64) {
     if s.pending_stop || (!s.active && (s.banks_pinned || s.handle0.0[0] != 0 || s.handle1.0[0] != 0)) {
         unsafe {
             let st = &mut *s;
+            // Record results already available at scene exit without issuing another sound.
+            for female in [false, true] {
+                if st.verify[usize::from(female)].is_some() {
+                    let status = playback_status(b, actor_handle(st, female));
+                    settle_playback(st, female, status, now_ms);
+                }
+            }
             stop_and_release_handle(b, &mut st.handle0);
             stop_and_release_handle(b, &mut st.handle1);
             if st.banks_pinned {
@@ -1237,6 +1299,9 @@ pub fn tick_on_main_thread(now_ms: u64) {
         s.pending_stop = false;
         s.banks_ready_logged = false;
         s.verify = [None; 2];
+        for ms in &LAST_VOCAL_MS {
+            ms.store(0, Ordering::Relaxed);
+        }
         SCENE_VOCALS_LIVE.store(false, Ordering::Relaxed);
         tracing::info!(
             "intimacy[audio]: stopped native vocalizations & released VOFX banks cleanly (played_ok={}, played_fail={}, intense_ok={}, intense_fail={}, routes: {})",
@@ -1297,13 +1362,13 @@ pub fn tick_on_main_thread(now_ms: u64) {
 
     s.update_heat(now_ms);
 
-    // Actor 1 (Mandy / female partner — pinned `lucia_01..04` native VOFX)
-    if s.actor1 != 0 && (lucia_ready || pin_timeout_ok) && now_ms >= s.next_actor1_ms {
+    // Check accepted requests every frame so a failed load can fall back before the next beat.
+    if s.actor1 != 0 && (s.verify[1].is_some() || ((lucia_ready || pin_timeout_ok) && now_ms >= s.next_actor1_ms)) {
         unsafe { tick_actor(b, &mut s, true, now_ms) };
     }
 
     // Actor 0 (Jason / male partner — pinned `jason_01..04` native VOFX)
-    if s.actor0 != 0 && (jason_ready || pin_timeout_ok) && now_ms >= s.next_actor0_ms {
+    if s.actor0 != 0 && (s.verify[0].is_some() || ((jason_ready || pin_timeout_ok) && now_ms >= s.next_actor0_ms)) {
         unsafe { tick_actor(b, &mut s, false, now_ms) };
     }
 }
@@ -1322,164 +1387,172 @@ fn set_next_beat(st: &mut AudioState, is_female: bool, at_ms: u64) {
     }
 }
 
-/// Records a successful vocalization for `face.rs` lip/eye sync and first-play telemetry.
-unsafe fn note_played(b: usize, st: &mut AudioState, is_female: bool, ctx: u32, voice: u32, rc: i32, delay: u64, now_ms: u64) {
-    let slot = usize::from(is_female);
-    let label = if is_female { "actor1" } else { "actor0" };
-    st.played_ok += 1;
-    LAST_VOCAL_MS[slot].store(now_ms, Ordering::Relaxed);
-    LAST_VOCAL_CTX[slot].store(ctx, Ordering::Relaxed);
-    let (probed, logged) = if is_female { (st.probed1, st.logged_ok1) } else { (st.probed0, st.logged_ok0) };
-    if probed < 3 {
-        if is_female {
-            st.probed1 += 1;
-            st.probe1_at_ms = now_ms.saturating_add(220);
-        } else {
-            st.probed0 += 1;
-            st.probe0_at_ms = now_ms.saturating_add(220);
-        }
-        let tag = format!("{label}@t0");
-        unsafe { log_live_handle_probe(b, &tag, actor_handle(st, is_female)) };
-    }
-    if logged < 6 {
-        if is_female {
-            st.logged_ok1 += 1;
-        } else {
-            st.logged_ok0 += 1;
-        }
-        tracing::info!(
-            "intimacy[audio]: {label} PLAYED '{}' ({ctx:#x}, voice={voice:#x}) rc={rc:#x} next=+{delay}ms",
-            context_name(ctx)
-        );
-    }
-}
-
-/// Settles a pending intense-cue verification once the actor's previous line is no longer playing:
-/// an engine stop reason other than `1` (finished) / `0` (our own stop) marks the route as failed.
-fn settle_intense_verify(st: &mut AudioState, is_female: bool, now_ms: u64) {
-    let slot = usize::from(is_female);
-    let Some(v) = st.verify[slot].take() else { return };
-    let h = *actor_handle(st, is_female);
-    let reason = (h.0[1] & 0xFFFF_FFFF) as u32;
-    let cue = intense_cue(is_female, v.cue);
-    if h.0[0] == 0 && reason != 0 && reason != 1 {
-        st.routes[slot].mark_fail(v.cue, v.route);
+/// A rejected request and a later preparation failure both count once against the same route.
+fn record_failure(st: &mut AudioState, slot: usize, intense: Option<(usize, IntenseRoute)>) {
+    st.played_fail += 1;
+    if let Some((cue, route)) = intense {
+        st.routes[slot].mark_fail(cue, route);
         st.intense_fail += 1;
-        tracing::info!(
-            "intimacy[audio]: intense '{}' via {:?} stopped early (reason={reason:#x}, +{}ms) -> route {}",
-            context_name(cue.ctx),
-            v.route,
-            now_ms.saturating_sub(v.at_ms),
-            if st.routes[slot].fails[v.cue][v.route as usize] >= ROUTE_MAX_FAILS { "dropped" } else { "retry later" }
-        );
-    } else {
-        st.routes[slot].mark_ok(v.cue, v.route);
     }
 }
 
-/// Tries to voice one intense cue (scream / whimper / pain grunt). Returns `true` if this beat was
-/// consumed (played, or collided and rescheduled); `false` means fall back to a normal moan now.
-unsafe fn try_intense_beat(b: usize, st: &mut AudioState, is_female: bool, ped: usize, now_ms: u64) -> bool {
+/// Returns true only when a failed intense request needs an ordinary replacement this frame.
+fn settle_playback(st: &mut AudioState, is_female: bool, status: Playback, now_ms: u64) -> bool {
     let slot = usize::from(is_female);
-    let intensity = vocal_intensity();
-    if intensity == VocalIntensity::Soft {
+    if status == Playback::Preparing {
         return false;
     }
-    let first_beat = if is_female { st.logged_ok1 == 0 } else { st.logged_ok0 == 0 };
-    if first_beat || now_ms.saturating_sub(st.last_intense_ms[slot]) < st.intense_cooldown_ms(is_female) {
+    let Some(v) = st.verify[slot].take() else { return false };
+    if status == Playback::Cancelled {
         return false;
     }
-    let chance = st.intense_chance(is_female);
-    if chance <= 0.0 || (st.next_u32() % 10_000) as f32 >= chance * 10_000.0 {
-        return false;
+    if status == Playback::Failed {
+        record_failure(st, slot, v.intense);
+        tracing::debug!(
+            "intimacy[audio]: '{}' failed before playback (+{}ms)",
+            context_name(v.ctx),
+            now_ms.saturating_sub(v.at_ms)
+        );
+        return v.intense.is_some();
     }
-    let Some((cue_idx, route)) = st.pick_intense_cue(is_female) else { return false };
-    let ctx = intense_cue(is_female, cue_idx).ctx;
-    let (voice, slot_handle) = match route {
-        IntenseRoute::VofxPinned => {
-            let (v, idx) = st.pick_pinned_voice(is_female);
-            let h = if st.bank_status[idx] == 3 { unsafe { PINNED_BANK_REFS[idx].slot_handle } } else { INVALID_SLOT_HANDLE };
-            (v, h)
-        }
-        IntenseRoute::VofxStream => (st.pick_pinned_voice(is_female).0, INVALID_SLOT_HANDLE),
-        IntenseRoute::NativeVoice => (0, INVALID_SLOT_HANDLE),
-    };
-    let rc = unsafe { play_ped_vocalization(b, ped, ctx, voice, slot_handle, actor_handle(st, is_female)) };
-    if is_play_speech_ok(rc) {
-        st.verify[slot] = Some(PendingVerify { cue: cue_idx, route, at_ms: now_ms });
-        st.last_intense_ms[slot] = now_ms;
+
+    // A short line can finish between ticks. Count it once without animating it after the fact.
+    let started_ms = if status == Playback::Playing { now_ms } else { v.at_ms };
+    if status == Playback::Playing {
+        LAST_VOCAL_CTX[slot].store(v.ctx, Ordering::Relaxed);
+        LAST_VOCAL_MS[slot].store(started_ms, Ordering::Release);
+    }
+    if let Some(bank) = v.bank {
+        st.last_bank[slot] = bank;
+    }
+    if let Some((cue, route)) = v.intense {
+        st.routes[slot].mark_ok(cue, route);
+        st.last_intense_ms[slot] = started_ms;
         st.intense_ok += 1;
-        let (_, d) = st.pick_context_and_delay(is_female);
-        let hold = if ctx == CTX_SCREAM_PANIC { 1800 } else { 1100 };
-        let delay = d.max(hold);
-        set_next_beat(st, is_female, now_ms.saturating_add(delay));
         if st.intense_ok <= 8 {
             tracing::info!(
-                "intimacy[audio]: {} INTENSE '{}' via {route:?} (voice={voice:#x}, heat={:.2}, p={chance:.2}) rc={rc:#x}",
-                if is_female { "actor1" } else { "actor0" },
-                context_name(ctx),
-                st.heat
+                "intimacy[audio]: actor{slot} INTENSE '{}' via {route:?} (heat={:.2})",
+                context_name(v.ctx), st.heat
             );
         }
-        unsafe { note_played(b, st, is_female, ctx, voice, rc, delay, now_ms) };
-        return true;
     }
-    if rc == 0x1F {
-        // Collision with another live line: not a route failure, just retry shortly.
-        set_next_beat(st, is_female, now_ms.saturating_add(450));
-        return true;
+    st.played_ok += 1;
+    let logged = if is_female { &mut st.logged_ok1 } else { &mut st.logged_ok0 };
+    if *logged < 6 {
+        *logged += 1;
+        tracing::info!("intimacy[audio]: actor{slot} PLAYED '{}' ({status:?}, bank={:?})", context_name(v.ctx), v.bank);
     }
-    st.routes[slot].mark_fail(cue_idx, route);
-    st.intense_fail += 1;
-    tracing::debug!(
-        "intimacy[audio]: intense '{}' via {route:?} rejected rc={rc:#x} ({rc}) -> falling back to moan",
-        context_name(ctx)
-    );
     false
 }
 
-/// One scheduling beat for an actor (`is_female` = actor1 / Lucia VOFX, else actor0 / Jason VOFX).
+fn select_intense_beat(st: &mut AudioState, is_female: bool, now_ms: u64, pinned_ready: bool) -> Option<(usize, IntenseRoute)> {
+    let slot = usize::from(is_female);
+    let first_beat = if is_female { st.logged_ok1 == 0 } else { st.logged_ok0 == 0 };
+    let intensity = vocal_intensity();
+    if first_beat || now_ms.saturating_sub(st.last_intense_ms[slot]) < st.intense_cooldown_ms(is_female, intensity) {
+        return None;
+    }
+    let chance = st.intense_chance(is_female, intensity);
+    if chance <= 0.0 || (st.next_u32() % 10_000) as f32 >= chance * 10_000.0 {
+        return None;
+    }
+    st.pick_intense_cue(is_female, pinned_ready)
+}
+
+/// At most one intense request and one ordinary request per beat. A collision consumes the beat
+/// without changing the bank history or penalizing the route.
+fn schedule_beat(
+    st: &mut AudioState,
+    is_female: bool,
+    now_ms: u64,
+    fallback: bool,
+    slots: &[u32; NUM_PINNED_BANKS],
+    mut play: impl FnMut(u32, u32, u32, &mut SpeechHandle) -> i32,
+) {
+    let slot = usize::from(is_female);
+    let base_idx = if is_female { 0 } else { BANKS_PER_VOICE };
+    let pinned_ready = slots[base_idx..base_idx + BANKS_PER_VOICE].iter().any(|&h| h != INVALID_SLOT_HANDLE);
+    let mut intense = if fallback { None } else { select_intense_beat(st, is_female, now_ms, pinned_ready) };
+    loop {
+        let (ctx, delay) = if let Some((cue, _)) = intense {
+            let ctx = intense_cue(is_female, cue).ctx;
+            let hold = if ctx == CTX_SCREAM_PANIC { 1800 } else { 1100 };
+            (ctx, st.pick_context_and_delay(is_female).1.max(hold))
+        } else {
+            let (ctx, delay) = st.pick_context_and_delay(is_female);
+            let first = is_female && st.logged_ok1 == 0;
+            (if first { CTX_MOAN_INTIMATE } else { ctx }, delay)
+        };
+        let route = intense.map(|(_, route)| route);
+        let (bank, voice, handle) = if route == Some(IntenseRoute::NativeVoice) {
+            (None, 0, INVALID_SLOT_HANDLE)
+        } else {
+            let idx = st.pick_pinned_voice(is_female, slots);
+            let handle = if route == Some(IntenseRoute::VofxStream) { INVALID_SLOT_HANDLE } else { slots[idx] };
+            (Some(idx), PINNED_BANK_VOICES[idx], handle)
+        };
+        let rc = play(ctx, voice, handle, actor_handle(st, is_female));
+        if is_play_speech_ok(rc) {
+            st.verify[slot] = Some(PendingVerify { ctx, bank, intense, at_ms: now_ms });
+            set_next_beat(st, is_female, now_ms.saturating_add(delay));
+            return;
+        }
+        if rc == 0x1F {
+            set_next_beat(st, is_female, now_ms.saturating_add(450));
+            return;
+        }
+
+        record_failure(st, slot, intense);
+        if intense.take().is_some() {
+            tracing::debug!("intimacy[audio]: '{}' rejected via {route:?} rc={rc:#x}, falling back", context_name(ctx));
+            continue;
+        }
+        set_next_beat(st, is_female, now_ms.saturating_add(delay));
+        if now_ms.saturating_sub(st.last_fail_log_ms) >= 3000 {
+            st.last_fail_log_ms = now_ms;
+            tracing::warn!("intimacy[audio]: actor{slot} '{}' failed (voice={voice:#x}, rc={rc:#x})", context_name(ctx));
+        }
+        return;
+    }
+}
+
+/// Main-thread adapter for the native handle and fixed-address bank slots.
 unsafe fn tick_actor(b: usize, st: &mut AudioState, is_female: bool, now_ms: u64) {
-    let ped = if is_female { st.actor1 } else { st.actor0 };
-    let label = if is_female { "actor1" } else { "actor0" };
-    let still_playing = unsafe { is_handle_playing(b, actor_handle(st, is_female)) };
-    if still_playing {
-        // Let the current breath/moan/scream finish cleanly before scheduling the next beat.
+    let slot = usize::from(is_female);
+    let due = if is_female { st.next_actor1_ms } else { st.next_actor0_ms };
+    let mut fallback = false;
+    if st.verify[slot].is_some() {
+        let status = unsafe { playback_status(b, actor_handle(st, is_female)) };
+        fallback = settle_playback(st, is_female, status, now_ms);
+        if status == Playback::Preparing || (!fallback && now_ms < due) {
+            return;
+        }
+    }
+    // A failed dummy may still have a live handle. The replacement releases it before playing.
+    if !fallback && unsafe { resolve_live_speech(b, actor_handle(st, is_female)) }.is_some() {
         set_next_beat(st, is_female, now_ms.saturating_add(if is_female { 160 } else { 180 }));
         return;
     }
-    settle_intense_verify(st, is_female, now_ms);
-    if unsafe { try_intense_beat(b, st, is_female, ped, now_ms) } {
-        return;
-    }
 
-    let first_beat = if is_female { st.logged_ok1 == 0 } else { st.logged_ok0 == 0 };
-    let (ctx, delay) = if is_female && first_beat {
-        // Guarantee the partner's very first vocalization is an unmistakable moan (never a tiny 200ms kiss).
-        let (_, d) = st.pick_context_and_delay(true);
-        (CTX_MOAN_INTIMATE, d)
+    let slots = std::array::from_fn(|i| {
+        if st.bank_status[i] == 3 { unsafe { PINNED_BANK_REFS[i].slot_handle } } else { INVALID_SLOT_HANDLE }
+    });
+    let ped = if is_female { st.actor1 } else { st.actor0 };
+    schedule_beat(st, is_female, now_ms, fallback, &slots, |ctx, voice, pinned_slot, h| unsafe {
+        play_ped_vocalization(b, ped, ctx, voice, pinned_slot, h)
+    });
+
+    // Keep the first three diagnostic probes independent of the success counters.
+    let (probed, probe_at) = if is_female {
+        (&mut st.probed1, &mut st.probe1_at_ms)
     } else {
-        st.pick_context_and_delay(is_female)
+        (&mut st.probed0, &mut st.probe0_at_ms)
     };
-    let (voice, bank_idx) = st.pick_pinned_voice(is_female);
-    let pinned_slot = if st.bank_status[bank_idx] == 3 {
-        unsafe { PINNED_BANK_REFS[bank_idx].slot_handle }
-    } else {
-        INVALID_SLOT_HANDLE
-    };
-    let rc = unsafe { play_ped_vocalization(b, ped, ctx, voice, pinned_slot, actor_handle(st, is_female)) };
-    set_next_beat(st, is_female, now_ms.saturating_add(if rc == 0x1F { 450 } else { delay }));
-    if is_play_speech_ok(rc) {
-        unsafe { note_played(b, st, is_female, ctx, voice, rc, delay, now_ms) };
-    } else {
-        st.played_fail += 1;
-        if now_ms.saturating_sub(st.last_fail_log_ms) >= 3000 {
-            st.last_fail_log_ms = now_ms;
-            tracing::warn!(
-                "intimacy[audio]: {label} PlayPedSpeech '{}' ({ctx:#x}, voice={voice:#x}) failed rc={rc:#x} ({rc})",
-                context_name(ctx)
-            );
-        }
+    if st.verify[slot].is_some() && *probed < 3 {
+        *probed += 1;
+        *probe_at = now_ms.saturating_add(220);
+        let tag = if is_female { "actor1@t0" } else { "actor0@t0" };
+        unsafe { log_live_handle_probe(b, tag, actor_handle(st, is_female)) };
     }
 }
 
@@ -1611,49 +1684,182 @@ mod tests {
         s.heat = 1.0;
         s.mood = VocalMood::Oral;
         s.oral_role = OralRole::FemaleToMale;
-        assert_eq!(s.intense_chance(true), 0.0);
+        assert_eq!(s.intense_chance(true, VocalIntensity::Normal), 0.0);
+        s.oral_role = OralRole::Mutual69;
+        assert_eq!(s.intense_chance(true, VocalIntensity::Wild), 0.0);
+        assert_eq!(s.intense_chance(false, VocalIntensity::Wild), 0.0);
         s.mood = VocalMood::ForeplayKiss;
-        assert_eq!(s.intense_chance(true), 0.0);
+        assert_eq!(s.intense_chance(true, VocalIntensity::Normal), 0.0);
         s.mood = VocalMood::FastSex;
-        assert!(s.intense_chance(true) > s.intense_chance(false));
+        assert_eq!(s.intense_chance(true, VocalIntensity::Soft), 0.0);
+        assert!(s.intense_chance(true, VocalIntensity::Normal) > s.intense_chance(false, VocalIntensity::Normal));
     }
 
     #[test]
     fn dead_routes_fall_through_and_cues_exhaust() {
         let mut r = IntenseRoutes::new();
-        assert_eq!(r.first_live_route(0), Some(IntenseRoute::VofxPinned));
+        assert_eq!(r.first_live_route(0, true), Some(IntenseRoute::VofxPinned));
         r.mark_fail(0, IntenseRoute::VofxPinned);
         r.mark_fail(0, IntenseRoute::VofxPinned);
-        assert_eq!(r.first_live_route(0), Some(IntenseRoute::VofxStream));
+        assert_eq!(r.first_live_route(0, true), Some(IntenseRoute::VofxStream));
+        r.mark_fail(0, IntenseRoute::VofxStream);
         r.mark_ok(0, IntenseRoute::VofxStream);
         r.mark_fail(0, IntenseRoute::VofxStream);
+        assert_eq!(r.first_live_route(0, true), Some(IntenseRoute::VofxStream));
         r.mark_fail(0, IntenseRoute::VofxStream);
-        assert_eq!(r.first_live_route(0), Some(IntenseRoute::VofxStream), "proven route never dropped");
+        assert_eq!(r.first_live_route(0, true), Some(IntenseRoute::NativeVoice));
+        assert_eq!(r.fails[0][IntenseRoute::VofxStream as usize], 3);
+        assert_eq!(r.first_live_route(1, true), Some(IntenseRoute::VofxPinned));
         let mut r2 = IntenseRoutes::new();
         for rt in ROUTES {
             r2.mark_fail(1, rt);
             r2.mark_fail(1, rt);
         }
-        assert_eq!(r2.first_live_route(1), None);
+        assert_eq!(r2.first_live_route(1, true), None);
     }
 
     #[test]
     fn pinned_voice_rotation_avoids_repeats() {
         let mut s = AudioState::new();
-        s.bank_status = [3; NUM_PINNED_BANKS];
-        let mut last = usize::MAX;
-        for _ in 0..64 {
-            let (v, idx) = s.pick_pinned_voice(true);
-            assert!(idx < BANKS_PER_VOICE);
-            assert_eq!(v, VOICE_LUCIA_VOFX[idx]);
-            assert_ne!(idx, last);
-            last = idx;
+        let slots = std::array::from_fn(|i| i as u32);
+        for i in 0..64 {
+            let female = i % 2 == 0;
+            let slot = usize::from(female);
+            let last = s.last_bank[slot];
+            schedule_beat(&mut s, female, i, true, &slots, |_, v, h, _| {
+                let idx = h as usize;
+                assert_eq!(idx < BANKS_PER_VOICE, female);
+                assert_eq!(v, PINNED_BANK_VOICES[idx]);
+                assert_ne!(idx, last);
+                0x4B
+            });
+            assert_eq!(s.last_bank[slot], last);
+            settle_playback(&mut s, female, Playback::Finished, i + 1);
+            assert_ne!(s.last_bank[slot], last);
         }
-        for _ in 0..16 {
-            let (v, idx) = s.pick_pinned_voice(false);
-            assert!((BANKS_PER_VOICE..NUM_PINNED_BANKS).contains(&idx));
-            assert_eq!(v, VOICE_JASON_VOFX[idx - BANKS_PER_VOICE]);
+    }
+
+    // Seed 77 rolls an intense beat followed by the first female cue at full heat.
+    fn ready_actor() -> AudioState {
+        let mut s = AudioState::new();
+        s.mood = VocalMood::FastSex;
+        s.heat = 1.0;
+        s.logged_ok1 = 1;
+        s.rng = 77;
+        s
+    }
+
+    const TWO_BANKS: [u32; NUM_PINNED_BANKS] = [
+        11, 12, INVALID_SLOT_HANDLE, INVALID_SLOT_HANDLE,
+        INVALID_SLOT_HANDLE, INVALID_SLOT_HANDLE, INVALID_SLOT_HANDLE, INVALID_SLOT_HANDLE,
+    ];
+
+    #[test]
+    fn preparation_failure_replaces_the_cue_without_a_false_pulse_or_cooldown() {
+        let mut s = ready_actor();
+        let now = 100_000;
+        s.last_bank[1] = 0;
+        schedule_beat(&mut s, true, now, false, &TWO_BANKS, |ctx, _, h, _| {
+            assert_eq!((ctx, h), (CTX_SCREAM_PANIC_SHORT, 12));
+            0x4B
+        });
+        assert!(!settle_playback(&mut s, true, Playback::Preparing, now + 10));
+        assert!(s.verify[1].is_some());
+        assert!(s.next_actor1_ms > now + 45);
+        let fallback = settle_playback(&mut s, true, stopped_playback(4), now + 45);
+        assert!(fallback);
+        assert_eq!(vocal_pulse(1, now + 110), (0.0, 0));
+        assert_eq!((s.played_ok, s.played_fail, s.intense_ok, s.intense_fail), (0, 1, 0, 1));
+        assert_eq!((s.last_intense_ms[1], s.last_bank[1]), (0, 0));
+        assert_eq!(s.routes[1].fails[0][0], 1);
+
+        s.rng = 77;
+        schedule_beat(&mut s, true, now + 45, fallback, &TWO_BANKS, |ctx, _, h, _| {
+            assert_eq!((ctx, h), (CTX_MOAN_INTIMATE, 12));
+            0x4B
+        });
+        assert!(!settle_playback(&mut s, true, Playback::Playing, now + 60));
+        assert_eq!(vocal_pulse(1, now + 220), (1.0, CTX_MOAN_INTIMATE));
+        assert_eq!((s.played_ok, s.intense_ok, s.last_bank[1]), (1, 0, 1));
+        LAST_VOCAL_MS[1].store(0, Ordering::Relaxed);
+        LAST_VOCAL_CTX[1].store(0, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn rejected_attempt_does_not_advance_rotation_or_repeat_the_previous_bank() {
+        let mut s = ready_actor();
+        s.last_bank[1] = 0;
+        let mut calls = Vec::new();
+        schedule_beat(&mut s, true, 100_000, false, &TWO_BANKS, |ctx, _, h, _| {
+            calls.push((ctx, h));
+            if calls.len() == 1 { 3 } else { 0x4B }
+        });
+        assert_eq!(calls, [(CTX_SCREAM_PANIC_SHORT, 12), (CTX_MOAN_INTIMATE, 12)]);
+        assert_eq!(s.last_bank[1], 0);
+        settle_playback(&mut s, true, stopped_playback(1), 100_200);
+        assert_eq!((s.last_bank[1], s.intense_fail, s.played_ok), (1, 1, 1));
+    }
+
+    #[test]
+    fn missing_slots_skip_pinned_and_reach_native_on_third_attempt() {
+        let mut s = ready_actor();
+        let mut slots = [INVALID_SLOT_HANDLE; NUM_PINNED_BANKS];
+        slots[BANKS_PER_VOICE] = 13; // A ready bank for the other actor doesn't count.
+        let mut requests = Vec::new();
+        for i in 0..3 {
+            s.rng = 77;
+            let now = 100_000 + i * 5000;
+            schedule_beat(&mut s, true, now, false, &slots, |ctx, voice, h, _| {
+                if ctx == CTX_SCREAM_PANIC_SHORT {
+                    requests.push((voice == 0, h));
+                    if voice != 0 { return 3; }
+                }
+                0x4B
+            });
+            settle_playback(&mut s, true, Playback::Finished, now + 200);
         }
+        assert_eq!(requests, [(false, INVALID_SLOT_HANDLE), (false, INVALID_SLOT_HANDLE), (true, INVALID_SLOT_HANDLE)]);
+        assert_eq!(s.routes[1].fails[0], [0, 2, 0]);
+        assert_eq!(s.routes[1].oks[0], [0, 0, 1]);
+        assert_eq!(s.routes[1].first_live_route(0, true), Some(IntenseRoute::VofxPinned));
+    }
+
+    #[test]
+    fn confirmed_cue_can_later_fail_over_and_counts_once() {
+        let mut s = ready_actor();
+        let mut requests = Vec::new();
+        for i in 0..4 {
+            s.rng = 77;
+            let now = 100_000 + i * 5000;
+            schedule_beat(&mut s, true, now, false, &TWO_BANKS, |ctx, _, h, _| {
+                assert_eq!(ctx, CTX_SCREAM_PANIC_SHORT);
+                requests.push(h);
+                0x4B
+            });
+            let failed = i == 1 || i == 2;
+            let status = if failed { Playback::Failed } else { Playback::Finished };
+            assert_eq!(settle_playback(&mut s, true, status, now + 100), failed);
+            assert!(!settle_playback(&mut s, true, status, now + 101));
+        }
+        assert!(requests[..3].iter().all(|&h| h != INVALID_SLOT_HANDLE));
+        assert_eq!(requests[3], INVALID_SLOT_HANDLE);
+        assert_eq!((s.intense_ok, s.intense_fail, s.last_intense_ms[1]), (2, 2, 115_000));
+        assert_eq!(s.routes[1].fails[0], [2, 0, 0]);
+        assert_eq!(s.routes[1].oks[0], [1, 1, 0]);
+    }
+
+    #[test]
+    fn collisions_and_cancellations_do_not_consume_a_route_or_bank() {
+        let mut s = ready_actor();
+        schedule_beat(&mut s, true, 100_000, false, &TWO_BANKS, |_, _, _, _| 0x1F);
+        assert_eq!(s.next_actor1_ms, 100_450);
+        assert!(s.verify[1].is_none());
+        s.rng = 77;
+        schedule_beat(&mut s, true, 100_450, false, &TWO_BANKS, |_, _, _, _| 0x4B);
+        assert!(!settle_playback(&mut s, true, stopped_playback(0), 100_500));
+        assert_eq!((s.last_bank[1], s.last_intense_ms[1]), (usize::MAX, 0));
+        assert_eq!((s.played_ok, s.played_fail, s.intense_ok, s.intense_fail), (0, 0, 0, 0));
+        assert_eq!(intense_route_summary(&s), "none attempted");
     }
 
     #[test]

@@ -4,8 +4,9 @@
 - **More Varied Scene Vocals (Native Screams, Whimpers & Grunts):**
   - New **Mod Settings → Intimacy → Vocal Intensity** choice (`intimacy.vocal_intensity`): **Soft** (moans only, previous behavior), **Normal** (default), **Wild**.
   - Scenes now track a **heat** level that builds during sex/oral and cools during foreplay. As it rises, the partner occasionally voices the game's own `scream_panic_short`, `whimper`, `pain_low`, and (at high heat) `scream_panic` lines; the male partner adds `pain_low` / `pain_medium` grunts. No screams while a partner's mouth is busy (giving oral / 69) or during kissing.
-  - These context names come from the engine's own vocal-context switches (`0x142AA7F56`, `0x142AA7F5E`, `0x142AA7F70`, `0x142A8FA06`, `0x142A8FA12`). Which voice bank holds them per character can't be checked offline (`audio.rpf` is encrypted), so each cue tries three routes (pinned VOFX bank → streamed VOFX bank → the ped's own voice), drops a route after two failures, and falls back to a moan on the same beat — no silent gaps.
-  - Pins all **4** VOFX banks per character (`lucia_01..04`, `jason_01..04`, interleaved so both characters keep banks if wave slots run out) instead of 2, doubling the takes per context to 8, and never repeats the same bank twice in a row.
+  - These context names come from the engine's own vocal-context switches (`0x142AA7F56`, `0x142AA7F5E`, `0x142AA7F70`, `0x142A8FA06`, `0x142A8FA12`). The game tries a loaded VOFX bank, then streaming, then the character's own voice across successive attempts. It skips unavailable banks and retires a route for that cue and actor after two consecutive failures in the same scene.
+  - Requests all **4** VOFX banks per character (`lucia_01..04`, `jason_01..04`) in alternating order. Rotation avoids the last bank that played when another is available.
+  - A rejected or failed intense cue falls back to an ordinary vocalization. Failed requests no longer trigger lip sync, consume the intense cooldown, or count as successful playback.
   - Screams hold the facial mouth-open pulse longer (`face.rs` lip sync).
   - Scene-end log line now reports `intense_ok` / `intense_fail` and per-route results, for example `f:scream_panic_short pinned=0/2 stream=3/0 native=0/0`.
 
