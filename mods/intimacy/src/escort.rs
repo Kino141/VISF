@@ -585,6 +585,9 @@ struct EscortState {
     last_car_pos: Vec3,
     last_car_check_ms: u64,
     spot_walked_out: bool,
+    /// The client's leftover tasks (walking back to / entering his car) were cleared before he
+    /// joined Lucia's group on foot.
+    client_on_foot_tasks_cleared: bool,
     spot_primary_target: Option<FurnitureTarget>,
     spot_secondary_target: Option<FurnitureTarget>,
     last_spot_group_check_ms: u64,
@@ -681,6 +684,7 @@ impl EscortState {
             last_car_pos: Vec3::ZERO,
             last_car_check_ms: 0,
             spot_walked_out: false,
+            client_on_foot_tasks_cleared: false,
             spot_primary_target: None,
             spot_secondary_target: None,
             last_spot_group_check_ms: 0,
@@ -2329,12 +2333,12 @@ pub fn tick_frame(
                         st.pending_player_board_car = false;
                         set_desired_objective(
                             &mut st,
-                            Some("Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press [Y/E] to get in."),
+                            Some("Get in the ~COLOR_MISSION_SIDE~client's~s~ car [Y/E], or do it right here [X/G]."),
                         );
                         undress::request_toast(
                             "STREET CLIENT",
                             &format!(
-                                "Deal agreed (${rate}, {}). Follow him back to his car!",
+                                "Deal agreed (${rate}, {}). Ride with him, or do it right here.",
                                 if naked { "Naked" } else { "Keep Outfit" }
                             ),
                             4.0,
@@ -3074,6 +3078,30 @@ pub fn tick_frame(
                     HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 }
 
+                // `[X / G] Do It Right Here`: skip the drive. The client leaves (or never reaches) his
+                // car and follows her on foot, exactly as at a secluded spot, so any wall, furniture,
+                // car hood or open street spot works.
+                if !player_in_car
+                    && p_secondary
+                    && (ppos.dist_2d(cpos) <= 6.5 || ppos.dist_2d(vpos) <= 5.5)
+                {
+                    st.pending_player_board_car = false;
+                    st.solicit = SolicitPhase::AtSecludedSpot;
+                    st.client_entered_phase_ms = now;
+                    st.spot_walked_out = false;
+                    st.spot_primary_target = None;
+                    st.spot_secondary_target = None;
+                    st.client_exited_car_cmd_sent = false;
+                    st.last_spot_group_check_ms = 0;
+                    st.last_drive_cmd_ms = 0;
+                    st.client_on_foot_tasks_cleared = false;
+                    tracing::info!(
+                        "intimacy[escort]: 'do it right here' (client in car={client_in_car}) -> AtSecludedSpot on foot"
+                    );
+                    undress::request_toast("STREET CLIENT", "Right here, then. Lead him wherever you like.", 3.0);
+                    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                }
+
                 let (driver_opt, pass_opt) = find_vehicle_front_occupants(st.client_veh);
                 let player_entering = st.player_enter_task_active;
                 let client_entering = st.client_enter_task_active;
@@ -3097,7 +3125,9 @@ pub fn tick_frame(
                     st.both_seated_since_ms = 0;
                 }
 
-                if st.both_seated_since_ms != 0
+                if st.solicit != SolicitPhase::FollowToCar {
+                    // Switched to "do it right here" above.
+                } else if st.both_seated_since_ms != 0
                     && now.saturating_sub(st.both_seated_since_ms) >= 1_000
                 {
                     let (_, fwd, _, vpos_now) = entity_basis_and_pos(st.client_veh).unwrap_or((
@@ -3345,6 +3375,7 @@ pub fn tick_frame(
                     // Lucia walked out of the car -> client exits and follows her via native CPedGroup!
                     if !st.spot_walked_out {
                         st.spot_walked_out = true;
+                        st.client_on_foot_tasks_cleared = false;
                         st.spot_primary_target = None;
                         st.spot_secondary_target = None;
                         st.client_exited_car_cmd_sent = false;
@@ -3468,11 +3499,14 @@ fn compute_desired_prompts(
             }
         }
         SolicitPhase::FollowToCar => {
-            if in_veh.is_none()
-                && st.client_veh != 0
-                && entity_world_pos(st.client_veh).is_some_and(|vp| ppos.dist_2d(vp) <= 5.5)
-            {
-                return (Some("Get In Passenger Seat"), None, None);
+            if in_veh.is_none() {
+                let near_car = st.client_veh != 0
+                    && entity_world_pos(st.client_veh).is_some_and(|vp| ppos.dist_2d(vp) <= 5.5);
+                let near_client = st.client_ped != 0
+                    && entity_world_pos(st.client_ped).is_some_and(|cp| ppos.dist_2d(cp) <= 6.5);
+                if near_car || near_client {
+                    return (near_car.then_some("Get In Passenger Seat"), Some("Do It Right Here"), None);
+                }
             }
             return (None, None, None);
         }
@@ -4513,6 +4547,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             || now_ms.saturating_sub(st.last_spot_group_check_ms) >= 1_500
                         {
                             st.last_spot_group_check_ms = now_ms;
+                            // "Do it right here" can arrive while he is still tasked to walk back to
+                                // (or enter) his car: drop that once so the group follow takes over.
+                            if !st.client_on_foot_tasks_cleared {
+                                st.client_on_foot_tasks_cleared = true;
+                                unsafe {
+                                    let _ = clear_ped_tasks_real_locked(c_ped);
+                                }
+                            }
                             let in_grp = unsafe {
                                 if let Some(grp) = get_ped_group_index_locked(player) {
                                     if is_ped_in_group_of_locked(c_ped, &grp, false) {
