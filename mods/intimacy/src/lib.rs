@@ -21,7 +21,6 @@ mod bootycall;
 mod camera;
 mod cash_menu;
 mod cheer;
-mod damage_packs;
 mod dualsense;
 mod escort;
 mod face;
@@ -1465,7 +1464,6 @@ static TEST_STRIP_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// LT+Y: strips the nearest woman (or dresses her again), for testing nude NPCs.
 fn test_strip_nearest_woman() {
-    damage_packs::dump_once();
     let Some(player) = local_player_ped() else { return };
     let Some(ppos) = entity_world_pos(player) else { return };
     let mut best: Option<(usize, f32)> = None;
