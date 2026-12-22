@@ -405,7 +405,7 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
         if !run.quiet {
             crate::scene_toast("INTIMACY", &format!("He finished - {how}"), 3.0);
         }
-        start_mess(now_ms, run.male, run.female, &t);
+        start_mess(now_ms, run.female, &t);
         tracing::info!("intimacy[finisher]: climax (male ped {:#x}, her tone {:?})", run.male, run.tone);
     }
     let (yell, follow) = run.tone.female_lines();
@@ -674,11 +674,8 @@ pub fn on_scene_completed(c: Completion, now_ms: u64) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Mess (white burst + residue that sticks to her)
+// Mess (white patch stuck on her, drops running off it)
 
-/// Bursts as he finishes, this far apart.
-const MESS_BURST_GAP_MS: u64 = 260;
-const MESS_BURSTS: u8 = 3;
 /// Give up when the asset has not streamed in by then.
 const MESS_ASSET_TIMEOUT_MS: u64 = 6_000;
 /// An effect that reports failure this many times in a row is skipped for the next candidate.
@@ -686,7 +683,6 @@ const MESS_FX_MAX_FAILS: u8 = 3;
 
 #[derive(Clone, Debug)]
 struct Mess {
-    male: usize,
     female: usize,
     asset: u32,
     effects: Vec<u32>,
@@ -698,11 +694,8 @@ struct Mess {
     started_ms: u64,
     asset_requested_ms: u64,
     asset_ready: bool,
-    bursts_left: u8,
-    next_burst_ms: u64,
     next_residue_ms: u64,
     until_ms: u64,
-    burst_scale: f32,
     residue_scale: f32,
     residue_interval_ms: u64,
     jitter: u32,
@@ -726,6 +719,21 @@ struct Mess {
     stick_scale: f32,
     stick_interval_ms: u64,
     next_stick_ms: u64,
+    /// Her bone the patch is attached to, and the point on it (bone space): see [`mess_anchor`].
+    anchor: (u32, Vec3),
+}
+
+/// Where the patch sticks: her chin on an oral stage, her anus on an anal stage, else her vagina
+/// (the verified `fr1` points in `SKEL_Pelvis` space that the scene's penetration aim uses).
+fn mess_anchor(oral: bool, anal: bool) -> (u32, Vec3, &'static str) {
+    use crate::skeleton::{BM_CHIN_TAG, FR1_ANAL_IN_PELVIS, FR1_VAGINA_IN_PELVIS, SKEL_PELVIS_TAG};
+    if oral {
+        (BM_CHIN_TAG, Vec3::ZERO, "face")
+    } else if anal {
+        (SKEL_PELVIS_TAG, FR1_ANAL_IN_PELVIS, "anus")
+    } else {
+        (SKEL_PELVIS_TAG, FR1_VAGINA_IN_PELVIS, "vagina")
+    }
 }
 
 /// An orthonormal frame on her body built from three bone positions, so a point fixed on her skin
@@ -778,8 +786,6 @@ impl BodyFrame {
 
 /// Farthest a captured spot may sit from its frame origin (else it was not on her).
 const SPOT_MAX_DIST_M: f32 = 0.45;
-/// The burst starts this far in front of her spot, so it lands on her and not in the air.
-const BURST_STANDOFF_M: f32 = 0.04;
 /// `FB_Jaw` bone tag (same verified value as `skeleton.rs`).
 const FB_JAW_TAG: u32 = 0x067C_5ECA;
 
@@ -827,7 +833,7 @@ static MESS: Mutex<Option<Mess>> = Mutex::new(None);
 static MESS_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Starts the mess as he finishes (a new one replaces any still running).
-fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
+fn start_mess(now_ms: u64, female: usize, t: &Tuning) {
     if t.mess_seconds == 0 || female == 0 {
         return;
     }
@@ -838,8 +844,8 @@ fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
     // Oral when her mouth is on him this stage (blowjob, 69) or the penis is at her mouth.
     let contact = crate::skeleton::contact_point_world();
     let oral = crate::audio::ped_mouth_busy(female) || contact.is_some_and(|(_, mouth)| mouth);
+    let (bone, offset, place) = mess_anchor(oral, crate::skeleton::is_anal_stage());
     let mess = Mess {
-        male,
         female,
         asset: t.mess_asset(),
         effects,
@@ -850,11 +856,8 @@ fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
         started_ms: now_ms,
         asset_requested_ms: 0,
         asset_ready: false,
-        bursts_left: if t.mess_burst_scale > 0.0 { MESS_BURSTS } else { 0 },
-        next_burst_ms: now_ms,
-        next_residue_ms: now_ms + u64::from(MESS_BURSTS) * MESS_BURST_GAP_MS,
+        next_residue_ms: now_ms,
         until_ms: now_ms + t.mess_seconds * 1000,
-        burst_scale: t.mess_burst_scale,
         residue_scale: t.mess_residue_scale,
         residue_interval_ms: t.mess_residue_interval_ms,
         jitter: (now_ms as u32) | 1,
@@ -863,8 +866,8 @@ fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
         drip_interval_ms: t.drip_interval_ms,
         drip_fall_m: t.drip_fall_m,
         drip_hang_ms: t.drip_hang_ms,
-        // First drop as the burst ends.
-        next_drip_ms: now_ms + u64::from(MESS_BURSTS) * MESS_BURST_GAP_MS,
+        // First drop once the patch has formed.
+        next_drip_ms: now_ms + 600,
         drops: Vec::new(),
         oral,
         tint: t.mess_color,
@@ -876,27 +879,34 @@ fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
         stick_scale: t.stick_scale,
         stick_interval_ms: t.stick_interval_ms,
         next_stick_ms: now_ms,
+        anchor: (bone, offset),
     };
     if let Ok(mut m) = MESS.lock() {
         *m = Some(mess);
         MESS_PENDING.store(true, Ordering::Release);
         tracing::info!(
-            "intimacy[mess]: started ({} s on her {})",
-            t.mess_seconds,
-            if oral { "face" } else { "vaginal area" }
+            "intimacy[mess]: started ({} s, stuck on her {place})",
+            t.mess_seconds
         );
     }
 }
 
-/// Euler degrees `(pitch, roll, yaw)` that point an effect's +Y along `dir`.
-fn aim_rot_deg(dir: Vec3) -> Vec3 {
-    let horiz = (dir.x * dir.x + dir.y * dir.y).sqrt();
-    if horiz < 1e-4 && dir.z.abs() < 1e-4 {
-        return Vec3::ZERO;
+/// Spawns one particle attached to her anchor bone, `jitter` metres off the point (bone space), so
+/// it moves with her. Falls back to the world position `her` if the bone cannot be used.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn mess_emit_on_her(m: &mut Mess, jitter: Vec3, scale: f32, her: Option<Vec3>) {
+    let fx = m.effects[m.fx_idx];
+    let (bone, at) = m.anchor;
+    unsafe { crate::rva::set_next_ptfx_tint_locked(m.tint, m.alpha) };
+    // SAFETY: forwarded; `m.female` was checked live this pump.
+    if unsafe { crate::rva::spawn_ptfx_on_entity_bone_locked(m.asset, fx, m.female, bone, at.add(jitter), Vec3::ZERO, scale) } {
+        return;
     }
-    let yaw = (-dir.x).atan2(dir.y).to_degrees();
-    let pitch = dir.z.atan2(horiz).to_degrees();
-    Vec3::new(pitch, 0.0, yaw)
+    if let Some(her) = her {
+        unsafe { mess_emit(m, her.add(jitter), Vec3::new(-90.0, 0.0, 0.0), scale) };
+    }
 }
 
 /// Spawns the current candidate effect; on repeated failure moves to the next one.
@@ -988,18 +998,8 @@ unsafe fn pump_mess_locked(now_ms: u64) {
             }
         );
     }
-    // The spot on her body, followed through her bones. Nowhere else: no spot this pump, no mess.
-    let Some(her) = m.spot_local.and_then(|(l, oral)| BodyFrame::of(m.female, oral).map(|f| f.to_world(l))) else { return };
-    if m.bursts_left > 0 && now_ms >= m.next_burst_ms {
-        m.bursts_left -= 1;
-        m.next_burst_ms = now_ms + MESS_BURST_GAP_MS;
-        // Lands on her spot, aimed the way he faces her (no spray across the gap).
-        let pelvis = crate::math::joaat32("SKEL_Pelvis");
-        let his = crate::rva::entity_bone_world_pos(m.male, pelvis).unwrap_or(her);
-        let dir = her.sub(his);
-        let dir = if dir.len_sq() > 1e-6 { dir.normalize() } else { Vec3::new(0.0, 0.0, -1.0) };
-        unsafe { mess_emit(m, her.sub(dir.scale(BURST_STANDOFF_M)), aim_rot_deg(dir), m.burst_scale) };
-    }
+    // The spot on her body in world space (for the falling drops and the fallback).
+    let her = m.spot_local.and_then(|(l, oral)| BodyFrame::of(m.female, oral).map(|f| f.to_world(l)));
     if m.drip {
         if m.stick_interval_ms != 0 && now_ms >= m.next_stick_ms {
             m.next_stick_ms = now_ms + m.stick_interval_ms;
@@ -1007,9 +1007,11 @@ unsafe fn pump_mess_locked(now_ms: u64) {
             let jx = ((j & 0xFF) as f32 / 255.0 - 0.5) * 0.02;
             let jy = (((j >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 0.02;
             let scale = m.stick_scale;
-            unsafe { mess_emit(m, Vec3::new(her.x + jx, her.y + jy, her.z), Vec3::new(-90.0, 0.0, 0.0), scale) };
+            unsafe { mess_emit_on_her(m, Vec3::new(jx, jy, 0.0), scale, her) };
         }
-        unsafe { pump_drips(m, now_ms, her) };
+        if let Some(her) = her {
+            unsafe { pump_drips(m, now_ms, her) };
+        }
         return;
     }
     if now_ms >= m.next_residue_ms {
@@ -1022,8 +1024,8 @@ unsafe fn pump_mess_locked(now_ms: u64) {
         let spread = if m.oral { 0.04 } else { 0.08 };
         let jx = ((m.jitter & 0xFF) as f32 / 255.0 - 0.5) * spread;
         let jy = (((m.jitter >> 8) & 0xFF) as f32 / 255.0 - 0.5) * spread;
-        let at = Vec3::new(her.x + jx, her.y + jy, her.z + 0.02);
-        unsafe { mess_emit(m, at, Vec3::new(-90.0, 0.0, 0.0), m.residue_scale) };
+        let scale = m.residue_scale;
+        unsafe { mess_emit_on_her(m, Vec3::new(jx, jy, 0.0), scale, her) };
     }
 }
 
@@ -1483,6 +1485,16 @@ unsafe fn end_afterglow_locked() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mess_sticks_to_her_face_anus_or_vagina() {
+        use crate::skeleton::{BM_CHIN_TAG, FR1_ANAL_IN_PELVIS, FR1_VAGINA_IN_PELVIS, SKEL_PELVIS_TAG};
+        assert_eq!(mess_anchor(true, true).0, BM_CHIN_TAG, "oral wins");
+        let (b, o, _) = mess_anchor(false, true);
+        assert!(b == SKEL_PELVIS_TAG && o.x == FR1_ANAL_IN_PELVIS.x && o.y == FR1_ANAL_IN_PELVIS.y);
+        let (b, o, p) = mess_anchor(false, false);
+        assert!(b == SKEL_PELVIS_TAG && o.x == FR1_VAGINA_IN_PELVIS.x && p == "vagina");
+    }
+
     use super::*;
 
     fn completion(player_is_jason: bool) -> Completion {
@@ -1723,17 +1735,6 @@ mod tests {
         // 0.35 m at 2.6 m/s^2 takes ~0.5 s after the hang.
         assert!(drop_offset(350 + 450, 350, 0.35).is_some());
         assert_eq!(drop_offset(350 + 600, 350, 0.35), None);
-    }
-
-    #[test]
-    fn mess_aims_along_the_direction() {
-        let r = aim_rot_deg(Vec3::new(0.0, 1.0, 0.0));
-        assert!(r.x.abs() < 1e-4 && r.z.abs() < 1e-4);
-        let r = aim_rot_deg(Vec3::new(1.0, 0.0, 0.0));
-        assert!((r.z + 90.0).abs() < 1e-3, "east is heading -90");
-        let r = aim_rot_deg(Vec3::new(0.0, 1.0, 1.0));
-        assert!((r.x - 45.0).abs() < 1e-3);
-        assert_eq!(aim_rot_deg(Vec3::ZERO), Vec3::ZERO);
     }
 
     #[test]

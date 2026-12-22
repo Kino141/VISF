@@ -307,15 +307,15 @@ const HELPER_RESET_BONES: &[&str] = &[
 
 const SKEL_HEAD_TAG: u32 = 0x34C5_3E77;
 /// Verified `joaat32("SKEL_Pelvis")` (`math.rs`).
-const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
+pub(crate) const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
 /// Verified `bodygenitalsgen_fr1_008` vaginal entrance in `SKEL_Pelvis` local space (`core_restofworld.rpf @ 0xb01010`).
-const FR1_VAGINA_IN_PELVIS: Vec3 = Vec3::new(0.1333, 0.0150, 0.0);
+pub(crate) const FR1_VAGINA_IN_PELVIS: Vec3 = Vec3::new(0.1333, 0.0150, 0.0);
 /// Posterior anal canal entry offset in `SKEL_Pelvis` local space (`ContactMode::Anal`).
-const FR1_ANAL_IN_PELVIS: Vec3 = Vec3::new(0.1200, -0.0250, 0.0);
+pub(crate) const FR1_ANAL_IN_PELVIS: Vec3 = Vec3::new(0.1200, -0.0250, 0.0);
 /// Verified deep pelvic canal target in `SKEL_Pelvis` local space (vaginal canal axis points from entrance -> deep).
 const FR1_CANAL_DEEP_IN_PELVIS: Vec3 = Vec3::new(0.0300, -0.0100, 0.0);
 const FB_JAW_TAG: u32 = 0x067C_5ECA;
-const BM_CHIN_TAG: u32 = 0xFBE4_A1C8;
+pub(crate) const BM_CHIN_TAG: u32 = 0xFBE4_A1C8;
 const BM_L_CHEEK_TAG: u32 = 0x318E_D271;
 const BM_R_CHEEK_TAG: u32 = 0x9C2D_2CC4;
 const FB_TONGUE01_TAG: u32 = 0x3C4C_3546;
@@ -2274,6 +2274,11 @@ pub fn last_thrust_impact() -> (u64, f32) {
 
 /// Where the penis is on her right now: her open mouth on a female-oral stage, else her vaginal /
 /// anal entrance on a penetration stage (`true` = mouth). `None` on other stages.
+/// The stage playing now is anal (`pack.json` contact mode).
+pub fn is_anal_stage() -> bool {
+    DRIVER.lock().is_ok_and(|s| s.contact_mode == ContactMode::Anal)
+}
+
 pub fn contact_point_world() -> Option<(Vec3, bool)> {
     let read = |w: &[AtomicU32; 3]| {
         let v = Vec3::new(

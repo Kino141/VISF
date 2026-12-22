@@ -120,6 +120,7 @@ pub struct Tuning {
     // [mess]
     /// How long the white residue stays on her after he finishes (0 = no mess at all).
     pub mess_seconds: u64,
+    /// No longer used (the spray burst was removed); still read so older INIs load cleanly.
     pub mess_burst_scale: f32,
     pub mess_residue_scale: f32,
     pub mess_residue_interval_ms: u64,
@@ -1019,10 +1020,9 @@ fn tuning_ini_text() -> String {
          keep_shoes = {}\n\
          \n\
          [mess]\n\
-         ; When he finishes: a white burst from him (burst_scale, 0 = no burst), then white mess that\n\
-         ; stays on her (following her, even after the scene) for this many seconds. 0 = off.\n\
+         ; When he finishes, white mess sticks to her (her face on oral stages, else her vagina or\n\
+         ; anus) and moves with her, even after the scene, for this many seconds. 0 = off.\n\
          seconds = {}\n\
-         burst_scale = {}\n\
          ; style = drip: slow drops cling to her, then run down and fall off (drip_* keys).\n\
          ; style = spray: a patch re-sprayed on her every residue_interval_ms (residue_* keys).\n\
          style = {}\n\
@@ -1191,7 +1191,6 @@ fn tuning_ini_text() -> String {
         u8::from(d.strip_keep_accessories),
         u8::from(d.strip_keep_shoes),
         d.mess_seconds,
-        d.mess_burst_scale,
         if d.mess_drip { "drip" } else { "spray" },
         d.drip_scale,
         d.drip_interval_ms,
