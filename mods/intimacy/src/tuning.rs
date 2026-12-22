@@ -149,6 +149,19 @@ pub struct Tuning {
     /// How far they run.
     pub panic_flee_m: f32,
 
+    // [witness]
+    /// How far away a bystander can notice a nude person.
+    pub witness_radius_m: f32,
+    /// How long they turn and stare.
+    pub witness_look_ms: u64,
+    /// Chance (0-1) that they then walk away from a nude protagonist, and how far.
+    pub witness_walk_away_chance: f32,
+    pub witness_walk_away_m: f32,
+    /// The same bystander does not react again for this long.
+    pub witness_cooldown_secs: u64,
+    /// Most bystanders who start reacting in one second.
+    pub witness_max_at_once: u32,
+
     // [camera]
     pub pov_look_limit_deg: f32,
     pub pov_mouse_sensitivity: f32,
@@ -241,6 +254,13 @@ impl Tuning {
 
         panic_radius_m: 25.0,
         panic_flee_m: 45.0,
+
+        witness_radius_m: 18.0,
+        witness_look_ms: 4_000,
+        witness_walk_away_chance: 0.4,
+        witness_walk_away_m: 30.0,
+        witness_cooldown_secs: 120,
+        witness_max_at_once: 3,
 
         pov_look_limit_deg: 70.0,
         pov_mouse_sensitivity: 1.0,
@@ -437,6 +457,13 @@ impl Tuning {
             "aftermath.panic_radius_meters" => self.panic_radius_m = f(v)?,
             "aftermath.panic_flee_meters" => self.panic_flee_m = f(v)?,
 
+            "witness.radius_meters" => self.witness_radius_m = f(v)?,
+            "witness.look_ms" => self.witness_look_ms = u(v)?,
+            "witness.walk_away_chance" => self.witness_walk_away_chance = f(v)?,
+            "witness.walk_away_meters" => self.witness_walk_away_m = f(v)?,
+            "witness.cooldown_seconds" => self.witness_cooldown_secs = u(v)?,
+            "witness.max_at_once" => self.witness_max_at_once = u(v)? as u32,
+
             "camera.pov_look_limit_degrees" => self.pov_look_limit_deg = f(v)?,
             "camera.pov_mouse_sensitivity" => self.pov_mouse_sensitivity = f(v)?,
             "camera.pov_stick_sensitivity" => self.pov_stick_sensitivity = f(v)?,
@@ -515,6 +542,13 @@ impl Tuning {
 
         self.panic_radius_m = self.panic_radius_m.clamp(0.0, 80.0);
         self.panic_flee_m = self.panic_flee_m.clamp(10.0, 150.0);
+
+        self.witness_radius_m = self.witness_radius_m.clamp(3.0, 60.0);
+        self.witness_look_ms = self.witness_look_ms.clamp(500, 30_000);
+        self.witness_walk_away_chance = self.witness_walk_away_chance.clamp(0.0, 1.0);
+        self.witness_walk_away_m = self.witness_walk_away_m.clamp(5.0, 100.0);
+        self.witness_cooldown_secs = self.witness_cooldown_secs.clamp(10, 3_600);
+        self.witness_max_at_once = self.witness_max_at_once.clamp(1, 12);
 
         self.pov_look_limit_deg = self.pov_look_limit_deg.clamp(5.0, 85.0);
         self.pov_mouse_sensitivity = self.pov_mouse_sensitivity.clamp(0.05, 10.0);
@@ -898,6 +932,19 @@ fn tuning_ini_text() -> String {
          panic_radius_meters = {}\n\
          panic_flee_meters = {}\n\
          \n\
+         [witness]\n\
+         ; People who can see a nude person (you, your partner or an NPC) within this many meters\n\
+         ; turn and stare for look_ms. Switch: Mod Settings > Bystanders Notice Nudity.\n\
+         radius_meters = {}\n\
+         look_ms = {}\n\
+         ; Chance (0 - 1) that they then walk away from a nude Jason or Lucia, and how far.\n\
+         walk_away_chance = {}\n\
+         walk_away_meters = {}\n\
+         ; The same person does not react again for this long.\n\
+         cooldown_seconds = {}\n\
+         ; Most people who start reacting in one second.\n\
+         max_at_once = {}\n\
+         \n\
          [camera]\n\
          ; First-person (POV) free look limit, each way, in degrees (5 - 85).\n\
          pov_look_limit_degrees = {}\n\
@@ -983,6 +1030,12 @@ fn tuning_ini_text() -> String {
         d.slap_min_gap_ms,
         d.panic_radius_m,
         d.panic_flee_m,
+        d.witness_radius_m,
+        d.witness_look_ms,
+        d.witness_walk_away_chance,
+        d.witness_walk_away_m,
+        d.witness_cooldown_secs,
+        d.witness_max_at_once,
         d.pov_look_limit_deg,
         d.pov_mouse_sensitivity,
         d.pov_stick_sensitivity,
@@ -1292,6 +1345,14 @@ mod tests {
         assert!(g < k && k < f, "{text}");
         assert!(merge_defaults(&default_ini_text(), &default_ini_text()).is_none());
         assert!(merge_defaults(&text, &default_ini_text()).is_none(), "idempotent");
+    }
+
+    #[test]
+    fn witness_keys_override_and_clamp() {
+        let (t, p) = Tuning::parse("[witness]\nradius_meters = 500\nwalk_away_chance = 2\ncooldown_seconds = 1\nmax_at_once = 0\n");
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!((t.witness_radius_m, t.witness_walk_away_chance), (60.0, 1.0));
+        assert_eq!((t.witness_cooldown_secs, t.witness_max_at_once), (10, 1));
     }
 
     #[test]

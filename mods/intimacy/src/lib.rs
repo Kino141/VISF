@@ -51,6 +51,7 @@ mod strangers_textures;
 mod strip_club;
 mod tuning;
 mod undress;
+mod witness;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -2671,6 +2672,14 @@ fn register_switches() {
                 strip_club::request_abort("switch off");
             }
         },
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.nude_witness",
+        label: "Bystanders Notice Nudity",
+        help: "People who can see a nude person turn and stare, and some walk away from you ([witness] in intimacy-tuning.ini).",
+        get: witness::enabled,
+        set: witness::set_enabled,
     });
     register(Switch {
         group: "Intimacy",

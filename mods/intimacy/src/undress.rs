@@ -858,6 +858,20 @@ pub fn worn_pieces(ped: usize) -> Vec<Piece> {
     out
 }
 
+/// Nude below the waist: nothing worn in the pants / skirt / underwear slots and the genitals piece
+/// showing. Jason's own body has no separate genitals piece, so for him bare is enough. Requiring
+/// the piece for everyone else keeps dresses and one-piece outfits from counting as nude.
+fn worn_is_nude(worn: &[Piece], is_jason: bool) -> bool {
+    !worn.is_empty()
+        && !worn.iter().any(|p| BOTTOMS_ONLY_SLOTS.contains(&p.slot))
+        && (is_jason || worn.iter().any(|p| p.slot == SLOT_FEMALE_GENITALS || p.slot == SLOT_MALE_GENITALS))
+}
+
+/// True if `ped` is nude (see [`worn_is_nude`]).
+pub fn is_ped_nude(ped: usize) -> bool {
+    worn_is_nude(&worn_pieces(ped), is_jason_ped(ped))
+}
+
 /// Variant as clothing requests want it (`0` means the base variant).
 pub fn wear_variant(variant: u32) -> u32 {
     if variant == 0 { BASE_VARIANT } else { variant }
@@ -2796,6 +2810,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
         let finisher_work = crate::finisher::has_script_work();
         let strangers_work = crate::strangers::has_script_work();
         let cash_menu_work = crate::cash_menu::has_script_work();
+        let witness_work = crate::witness::has_script_work();
         if undress_work
             || bootycall_work
             || fappages_prompt_work
@@ -2806,6 +2821,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
             || finisher_work
             || strangers_work
             || cash_menu_work
+            || witness_work
         {
             let entered = IN_HOOK.with(|f| {
                 if f.get() {
@@ -2846,6 +2862,9 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 if cash_menu_work {
                     unsafe { crate::cash_menu::pump_script_thread_locked(crate::now_ms()) };
                 }
+                if witness_work {
+                    unsafe { crate::witness::pump_script_thread_locked(crate::now_ms()) };
+                }
                 IN_HOOK.with(|f| f.set(false));
             }
         }
@@ -2861,6 +2880,19 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nude_means_bare_below_and_unreadable_outfits_never_count() {
+        let p = |slot| Piece { item: 1, variant: BASE_VARIANT, slot };
+        let shoes = 0xD7C6_BADD;
+        let pants = BOTTOMS_ONLY_SLOTS[0];
+        assert!(worn_is_nude(&[p(shoes), p(SLOT_FEMALE_GENITALS)], false));
+        assert!(worn_is_nude(&[p(SLOT_MALE_GENITALS)], false));
+        assert!(!worn_is_nude(&[p(pants), p(SLOT_FEMALE_GENITALS)], false), "covered");
+        assert!(!worn_is_nude(&[p(shoes)], false), "a dress or an unknown outfit");
+        assert!(worn_is_nude(&[p(shoes)], true) && !worn_is_nude(&[p(pants)], true), "Jason");
+        assert!(!worn_is_nude(&[], true), "nothing readable");
+    }
 
     #[test]
     fn female_nude_profiles_select_exact_streamed_genital_variants() {
