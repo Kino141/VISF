@@ -227,6 +227,7 @@ pub struct Tuning {
     pub npc_sex_missionary: bool,
     pub npc_sex_blowjob: bool,
     pub npc_sex_deepthroat: bool,
+    pub npc_sex_prone_bone: bool,
 
     // [camera]
     pub pov_look_limit_deg: f32,
@@ -364,6 +365,7 @@ impl Tuning {
         npc_sex_missionary: true,
         npc_sex_blowjob: true,
         npc_sex_deepthroat: true,
+        npc_sex_prone_bone: true,
 
         pov_look_limit_deg: 70.0,
         pov_mouse_sensitivity: 1.0,
@@ -605,6 +607,7 @@ impl Tuning {
             "npc_sex.missionary" => self.npc_sex_missionary = u(v)? != 0,
             "npc_sex.blowjob" => self.npc_sex_blowjob = u(v)? != 0,
             "npc_sex.deepthroat" => self.npc_sex_deepthroat = u(v)? != 0,
+            "npc_sex.prone_bone" => self.npc_sex_prone_bone = u(v)? != 0,
 
             "camera.pov_look_limit_degrees" => self.pov_look_limit_deg = f(v)?,
             "camera.pov_mouse_sensitivity" => self.pov_mouse_sensitivity = f(v)?,
@@ -1203,6 +1206,7 @@ fn tuning_ini_text() -> String {
          missionary = {}\n\
          blowjob = {}\n\
          deepthroat = {}\n\
+         prone_bone = {}\n\
          \n\
          [sex_crowd]\n\
          ; People within radius_meters who can see a scene (yours or an NPC pair's) come over, stand\n\
@@ -1339,6 +1343,7 @@ fn tuning_ini_text() -> String {
         u8::from(d.npc_sex_missionary),
         u8::from(d.npc_sex_blowjob),
         u8::from(d.npc_sex_deepthroat),
+        u8::from(d.npc_sex_prone_bone),
         d.crowd_radius_m,
         d.crowd_watch_m,
         d.crowd_max,

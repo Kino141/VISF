@@ -2081,7 +2081,8 @@ pub fn set_stage(
         }
     }
     st.blend_duration = if crossfade {
-        (0.35 + max_root_jump * 0.45).clamp(0.35, 0.90)
+        // Near-instant: just enough to hide the pop, a touch longer for big lying<->standing moves.
+        (0.15 + max_root_jump * 0.10).clamp(0.15, 0.25)
     } else {
         0.35
     };
@@ -2183,6 +2184,32 @@ pub fn nudge_actor(actor_idx: usize, dxyz: Vec3, dyaw: f32, reset: bool) -> (Vec
     (Vec3::ZERO, 0.0)
 }
 
+fn scene_offset_for_move(next: Vec3, free: bool) -> Option<Vec3> {
+    if ![next.x, next.y, next.z].iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    if free {
+        return Some(next);
+    }
+    Some(Vec3::new(
+        next.x.clamp(-4.0, 4.0),
+        next.y.clamp(-4.0, 4.0),
+        next.z.clamp(-0.20, 2.5),
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn free_move_is_optional_and_cannot_inject_invalid_coordinates() {
+    let next = Vec3::new(11.0, -8.0, -0.9);
+    assert_eq!(scene_offset_for_move(next, true).unwrap().dist(next), 0.0);
+    let limited = scene_offset_for_move(next, false).unwrap();
+    assert_eq!((limited.x, limited.y, limited.z), (4.0, -4.0, -0.2));
+    for free in [false, true] {
+        assert!(scene_offset_for_move(Vec3::new(f32::NAN, 0.0, 0.0), free).is_none());
+    }
+}
+
 /// Moves and/or rotates the entire paired scene (both actors together) in world space so players
 /// can position the couple cleanly onto beds, couches, tables, or away from walls.
 /// Returns `(new_anchor, new_anchor_yaw, scene_offset, scene_yaw_offset)`.
@@ -2194,11 +2221,14 @@ pub fn nudge_scene(dxyz_world: Vec3, dyaw: f32, reset: bool) -> Option<(Vec3, f3
     if reset {
         st.scene_offset = Vec3::ZERO;
         st.scene_yaw_offset = 0.0;
+    } else if ![dxyz_world.x, dxyz_world.y, dxyz_world.z, dyaw].iter().all(|x| x.is_finite()) {
+        return None;
     } else {
+        let free = crate::FREE_SCENE_MOVEMENT.load(Ordering::Relaxed);
         // Respect world walls & solid furniture when sliding the scene horizontally (`RB + Stick` / Numpad):
         // probe at waist/hip height with a small clearance margin, falling back to axis-sliding on contact.
         let mut step_xy = Vec3::new(dxyz_world.x, dxyz_world.y, 0.0);
-        if step_xy.x != 0.0 || step_xy.y != 0.0 {
+        if !free && (step_xy.x != 0.0 || step_xy.y != 0.0) {
             let probe_z = st.anchor.z + st.stage_lift_z - 0.25;
             let cur_xy = Vec3::new(st.anchor.x, st.anchor.y, probe_z);
             let blocked = |dx: f32, dy: f32| -> bool {
@@ -2227,12 +2257,7 @@ pub fn nudge_scene(dxyz_world: Vec3, dyaw: f32, reset: bool) -> Option<(Vec3, f3
             }
         }
         let next = st.scene_offset.add(Vec3::new(step_xy.x, step_xy.y, dxyz_world.z));
-        st.scene_offset = Vec3::new(
-            next.x.clamp(-4.0, 4.0),
-            next.y.clamp(-4.0, 4.0),
-            // Floor guard: never let manual nudge push actors underground below `-0.20 m`.
-            next.z.clamp(-0.20, 2.5),
-        );
+        st.scene_offset = scene_offset_for_move(next, free)?;
         let pi = std::f32::consts::PI;
         st.scene_yaw_offset = (st.scene_yaw_offset + dyaw + pi).rem_euclid(2.0 * pi) - pi;
     }
@@ -3746,7 +3771,7 @@ unsafe fn capture_external_body_scales(skel: usize, actor_idx: usize) {
             smooth_store(&EXT_M_THIGH_BITS, s[1].max(s[2]), 0.65, 2.20);
         }
     } else if actor_idx == 1 {
-        // Read radial/max axes (`max(s[1], s[2])` / `max(s[0], s[1], s[2])`) so GTA 6 `RIG0`
+        // Read radial/max axes (`max(s[1], s[2])` / `max(s[0], s[1], s[2])`) so `RIG0`
         // presets (`CBBE Curvy`, `Bombshell`, `Thick`, etc.) are captured accurately even when
         // `s[0]` stays ~1.0 or shrinks on `BM_L_Thigh`!
         if let Some(s) = read_scale(SCALE_PROBE_IDX[1].load(Ordering::Acquire)) {
@@ -3795,7 +3820,7 @@ fn live_extended_body_scales() -> (f32, f32, f32, f32, f32) {
 }
 
 /// Computes a smooth world-space clearance separation applied to `actor0` (and straddling vertical
-/// lift on `actor1`) when GTA 6 `RIG0` or `vi_body` enlarges either actor's chest/breasts, hips,
+/// lift on `actor1`) when `RIG0` or `vi_body` enlarges either actor's chest/breasts, hips,
 /// glutes, thighs, waist, or penis — active across ALL modes including Foreplay (prevents chest-in-chest
 /// squishing on Standing Kiss / Standing Face-to-Face and thigh sinking on Cowgirl!).
 fn compute_morph_separation_world(st: &DriverState) -> Vec3 {
@@ -4361,7 +4386,7 @@ unsafe fn publish_oral_mouth_target(skel: usize, st: &DriverState) {
     let ht_r = unsafe { rd::<[f32; 3]>(hp + 0x10) }.unwrap_or([0.0; 3]);
     let hq = Quat::new(hq_r[0], hq_r[1], hq_r[2], hq_r[3]).normalize();
     let ht = Vec3::new(ht_r[0], ht_r[1], ht_r[2]);
-    // Exact real GTA 6 `sixng-core` lip midpoint (`FB_Retargeting_C_LipUpper` + `LipLower` in `SKEL_Head`).
+    // Exact `sixng-core` lip midpoint (`FB_Retargeting_C_LipUpper` + `LipLower` in `SKEL_Head`).
     let mouth_obj = ht.add(hq.rotate_vec(Vec3::new(-0.019, 0.098, 0.0)));
 
     let sblend = smoothstep(st.blend);

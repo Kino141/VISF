@@ -143,6 +143,28 @@
   - Screams hold the facial mouth-open pulse longer (`face.rs` lip sync).
   - Scene-end log line now reports `intense_ok` / `intense_fail` and per-route results, for example `f:scream_panic_short pinned=0/2 stream=3/0 native=0/0`.
 
+### Vocal intensity
+
+- Choose **Soft**, **Normal** or **Wild** under **Pause → Mod Settings → Intimacy → Vocal Intensity**. Soft keeps the original voices. Normal is the default and adds occasional reactions as a scene progresses. Wild adds them earlier and more often.
+- New reactions use the game's built-in voice banks. When a sound can't play, the scene falls back to a regular voice. Only confirmed playback starts lip sync and the cooldown.
+
+Thanks to [Kino141](https://github.com/fxceless/VISF/pull/40) for contributing the original vocal intensity feature.
+
+## v0.1.25-wip (2026-12-21)
+
+### Movable cameras and scene controls
+
+- Look around and zoom in both POV cameras, including the SFM first-person pack, and in Cinematic Close-Up. Tap **LB + RB** or **F6** to cycle views. Release the bumpers and use the **right stick** and **LT / RT**, or use the mouse and scroll wheel.
+- Switch positions faster. Your chosen speed carries across positions and packs until the scene ends. New VISF notifications replace the previous one.
+- **Free Scene Movement** under **Pause → Mod Settings → Intimacy** lets you move the whole scene through walls, furniture and floors. It starts off. With **Whole Scene** selected, press **RB + left stick click** or **Numpad 5** to reset.
+
+### Conversations and meetups
+
+- Some street and club openers now lead to a short conversation with an interest meter. Pick a reply with **A** or **X**, or leave with **B**. The three-minute cooldown still applies after an unsuccessful chat.
+- The Y Hotel room floor now counts as a safehouse. GPS still directs you to the lobby.
+
+Thanks to [kob-apps](https://github.com/fxceless/VISF/pull/33) for contributing these features.
+
 ## v0.1.24-wip (2026-12-21)
 
 ### Tempesta front trunk crash
@@ -237,7 +259,7 @@ Thanks to [kob-apps](https://github.com/fxceless/VISF/pull/33) for the original 
 
 ## v0.1.15-wip (2026-12-17)
 - **Native Stripper Pole Dance Overhaul (13 Verified Native Moves + Lucia's Own Pole Practice):**
-  - Replaced legacy misaligned pole animations with **13 native GTA 6 stripper pole moves** (`joh@pole_dancer`, `club_joh_vip_pole_dancer`, `delights@pole_dancer`, `ambient@scenarios@prop@stripperpole`) anchored natively via `TASK_SCRIPTED_ANIMATION` (`ANIM_FLAG_EXTRACT_INITIAL_OFFSET` + clip mover extraction) so hands, legs, and feet grip the brass pole cleanly with zero clipping or floating.
+  - Replaced legacy misaligned pole animations with **13 native stripper pole moves** (`joh@pole_dancer`, `club_joh_vip_pole_dancer`, `delights@pole_dancer`, `ambient@scenarios@prop@stripperpole`) anchored natively via `TASK_SCRIPTED_ANIMATION` (`ANIM_FLAG_EXTRACT_INITIAL_OFFSET` + clip mover extraction) so hands, legs, and feet grip the brass pole cleanly with zero clipping or floating.
   - Added **Lucia's native pole-practice routine** (`scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction` / `pole_dance_practice_lucia`) with exact triangulated scene-origin pole alignment working on both apartment poles and Jack of Hearts club stages.
 - **Native `camScriptDirector` Third-Person Pole Orbit Camera:**
   - Added a dedicated native `DEFAULT_SCRIPTED_CAMERA` (`0x0192_86A9`) third-person orbit camera during pole dancing, preventing `camFollowPedCamera` / `camCollision` from zooming in on low nightclub stage canopies or triggering near-camera ped alpha flashing during high pole climbs.
