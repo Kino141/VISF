@@ -192,6 +192,8 @@ pub struct Tuning {
     pub npc_sex_walk_away_m: f32,
     /// He gives up walking over after this long.
     pub npc_sex_approach_timeout_secs: u64,
+    /// Move speed walking over (1 = walk, 2 = jog, 3 = sprint).
+    pub npc_sex_approach_speed: f32,
     /// Men also ask a nude Lucia when you play her, and how long the Accept prompt stays up.
     pub npc_sex_ask_player: bool,
     pub npc_sex_prompt_secs: u64,
@@ -310,8 +312,8 @@ impl Tuning {
 
         npc_sex_radius_m: 30.0,
         npc_sex_approach_m: 15.0,
-        npc_sex_check_secs: 3,
-        npc_sex_approach_chance: 0.5,
+        npc_sex_check_secs: 1,
+        npc_sex_approach_chance: 1.0,
         npc_sex_accept_chance: 0.7,
         npc_sex_min_secs: 5,
         npc_sex_max_secs: 10,
@@ -319,6 +321,7 @@ impl Tuning {
         npc_sex_female_cooldown_secs: 60,
         npc_sex_walk_away_m: 30.0,
         npc_sex_approach_timeout_secs: 25,
+        npc_sex_approach_speed: 2.0,
         npc_sex_ask_player: true,
         npc_sex_prompt_secs: 8,
         npc_sex_lucia_pay: (50, 150),
@@ -546,6 +549,7 @@ impl Tuning {
             "npc_sex.female_cooldown_seconds" => self.npc_sex_female_cooldown_secs = u(v)?,
             "npc_sex.walk_away_meters" => self.npc_sex_walk_away_m = f(v)?,
             "npc_sex.approach_timeout_seconds" => self.npc_sex_approach_timeout_secs = u(v)?,
+            "npc_sex.approach_speed" => self.npc_sex_approach_speed = f(v)?,
             "npc_sex.ask_player" => self.npc_sex_ask_player = u(v)? != 0,
             "npc_sex.prompt_seconds" => self.npc_sex_prompt_secs = u(v)?,
             "npc_sex.lucia_pay_min" => self.npc_sex_lucia_pay.0 = u(v)? as u32,
@@ -658,6 +662,7 @@ impl Tuning {
         self.npc_sex_female_cooldown_secs = self.npc_sex_female_cooldown_secs.clamp(10, 3_600);
         self.npc_sex_walk_away_m = self.npc_sex_walk_away_m.clamp(5.0, 100.0);
         self.npc_sex_approach_timeout_secs = self.npc_sex_approach_timeout_secs.clamp(5, 120);
+        self.npc_sex_approach_speed = self.npc_sex_approach_speed.clamp(1.0, 3.0);
         self.npc_sex_prompt_secs = self.npc_sex_prompt_secs.clamp(3, 30);
 
         self.pov_look_limit_deg = self.pov_look_limit_deg.clamp(5.0, 85.0);
@@ -1090,6 +1095,9 @@ fn tuning_ini_text() -> String {
          ; Afterwards he walks this far away. He gives up walking over after approach_timeout_seconds.\n\
          walk_away_meters = {}\n\
          approach_timeout_seconds = {}\n\
+         ; How he comes over: 1 = walk, 2 = jog, 3 = sprint. He drops whatever he was doing (even\n\
+         ; fleeing or fighting) and ignores everything else until he leaves again.\n\
+         approach_speed = {}\n\
          ; 1 = men also ask you when you play a nude Lucia. An Accept prompt (Y / E) stays up for\n\
          ; prompt_seconds; let it run out or walk away to say no.\n\
          ask_player = {}\n\
@@ -1212,6 +1220,7 @@ fn tuning_ini_text() -> String {
         d.npc_sex_female_cooldown_secs,
         d.npc_sex_walk_away_m,
         d.npc_sex_approach_timeout_secs,
+        d.npc_sex_approach_speed,
         u8::from(d.npc_sex_ask_player),
         d.npc_sex_prompt_secs,
         d.npc_sex_lucia_pay.0,

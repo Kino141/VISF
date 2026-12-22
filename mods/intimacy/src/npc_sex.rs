@@ -113,12 +113,14 @@ struct State {
     men: Vec<Cooldown>,
     women: Vec<Cooldown>,
     leaving: Vec<Leave>,
+    /// NPC women to let react to the world again (their event blocking is lifted on the script thread).
+    release: Vec<Who>,
     next_check_ms: u64,
 }
 
 impl State {
     const fn new() -> Self {
-        Self { phase: Phase::Idle, men: Vec::new(), women: Vec::new(), leaving: Vec::new(), next_check_ms: 0 }
+        Self { phase: Phase::Idle, men: Vec::new(), women: Vec::new(), leaving: Vec::new(), release: Vec::new(), next_check_ms: 0 }
     }
 
     /// Ends the encounter: both get their cooldown, he walks away after `leave_in_ms`.
@@ -129,6 +131,9 @@ impl State {
         let pos = |w: Who| if live(w) { rva::entity_world_pos(w.ped) } else { None };
         let from = pos(pair.female).or_else(|| pos(pair.male)).unwrap_or(Vec3::ZERO);
         self.leaving.push(Leave { who: pair.male, at_ms: now_ms + leave_in_ms, from });
+        if !pair.player {
+            self.release.push(pair.female);
+        }
         self.phase = Phase::Idle;
         for slot in &INVOLVED {
             slot.store(0, Ordering::Release);
@@ -448,11 +453,22 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 /// # Safety
 /// Script thread, under `RVA_NATIVES_LOCK`.
 unsafe fn send_off_locked(st: &mut State, now_ms: u64, t: &Tuning) {
+    for w in std::mem::take(&mut st.release) {
+        if live(w) {
+            // SAFETY: live ped, script thread, natives lock held.
+            unsafe { rva::set_ped_blocking_non_temp_events_locked(w.ped, false) };
+        }
+    }
     st.leaving.retain(|l| {
         if now_ms < l.at_ms {
             return true;
         }
-        if !live(l.who) || now_ms > l.at_ms + LEAVE_GRACE_MS {
+        if !live(l.who) {
+            return false;
+        }
+        if now_ms > l.at_ms + LEAVE_GRACE_MS {
+            // SAFETY: live ped, script thread, natives lock held. He reacts to the world again.
+            unsafe { rva::set_ped_blocking_non_temp_events_locked(l.who.ped, false) };
             return false;
         }
         if !crate::witness::can_be_tasked(l.who.ped) {
@@ -462,6 +478,7 @@ unsafe fn send_off_locked(st: &mut State, now_ms: u64, t: &Tuning) {
         let to = away_from(pos, l.from, t.npc_sex_walk_away_m);
         // SAFETY: live ped, script thread, natives lock held.
         unsafe {
+            rva::set_ped_blocking_non_temp_events_locked(l.who.ped, false);
             rva::task_follow_nav_mesh_to_coord_locked(l.who.ped, to, WALK_SPEED, WALK_TIMEOUT_MS, 2.0, rva::DEFAULT_NAVMESH_FINAL_HEADING);
         }
         false
@@ -528,7 +545,7 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
             } else if now_ms >= tasked_ms + RETASK_MS || fpos.dist(tasked_to) > RETASK_MOVED_M {
                 // SAFETY: live ped, script thread, lock held.
                 unsafe {
-                    rva::task_follow_nav_mesh_to_coord_locked(pair.male.ped, fpos, WALK_SPEED, WALK_TIMEOUT_MS, ASK_M * 0.6, rva::DEFAULT_NAVMESH_FINAL_HEADING);
+                    rva::task_follow_nav_mesh_to_coord_locked(pair.male.ped, fpos, t.npc_sex_approach_speed, WALK_TIMEOUT_MS, ASK_M * 0.6, rva::DEFAULT_NAVMESH_FINAL_HEADING);
                 }
                 st.phase = Phase::Approaching { pair, since_ms, tasked_ms: now_ms, tasked_to: fpos };
             }
@@ -643,7 +660,8 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
         let who = Who { ped, handle };
         let is_player = ped == player;
         if rva::is_ped_female_human(ped) {
-            let free = if is_player { ask_player } else { crate::witness::can_be_tasked(ped) };
+            // Her clothes may be on VISF's record (she was stripped): that does not make her busy.
+            let free = if is_player { ask_player } else { crate::witness::can_be_tasked_any_outfit(ped) };
             if free && pos.dist(ppos) <= t.npc_sex_radius_m && !on_cooldown(&st.women, ped, handle) && crate::undress::is_ped_nude(ped) {
                 women.push((who, pos, is_player));
             }
@@ -666,10 +684,25 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
         return;
     };
     let pair = Pair { male, female, player: player_her };
+    // He drops whatever he was doing (fleeing, fighting, phoning) and ignores the world until he
+    // is sent off again (`send_off_locked`), then jogs over.
     // SAFETY: live ped read in this same locked call.
-    if !unsafe {
-        rva::task_follow_nav_mesh_to_coord_locked(male.ped, fpos, WALK_SPEED, WALK_TIMEOUT_MS, ASK_M * 0.6, rva::DEFAULT_NAVMESH_FINAL_HEADING)
-    } {
+    let tasked = unsafe {
+        rva::clear_ped_tasks_immediately_real_locked(male.ped, false);
+        rva::set_ped_blocking_non_temp_events_locked(male.ped, true);
+        if !player_her {
+            // She stops where she is and waits for him instead of fleeing or walking off.
+            rva::clear_ped_tasks_immediately_real_locked(female.ped, false);
+            rva::set_ped_blocking_non_temp_events_locked(female.ped, true);
+        }
+        rva::task_follow_nav_mesh_to_coord_locked(male.ped, fpos, t.npc_sex_approach_speed, WALK_TIMEOUT_MS, ASK_M * 0.6, rva::DEFAULT_NAVMESH_FINAL_HEADING)
+    };
+    if !tasked {
+        // SAFETY: as above.
+        unsafe {
+            rva::set_ped_blocking_non_temp_events_locked(male.ped, false);
+            rva::set_ped_blocking_non_temp_events_locked(female.ped, false);
+        }
         st.men.push(Cooldown { who: male, until_ms: now_ms + 30_000 });
         return;
     }

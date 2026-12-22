@@ -154,6 +154,12 @@ unsafe fn send_off_locked(seen: &mut [Seen], now_ms: u64, t: &Tuning) {
 
 /// An ordinary NPC on foot that no other feature owns.
 pub(crate) fn can_be_tasked(ped: usize) -> bool {
+    can_be_tasked_any_outfit(ped) && !crate::undress::is_outfit_in_use(ped)
+}
+
+/// [`can_be_tasked`], but VISF may have her clothes (a woman stripped earlier still has her
+/// clothes on record until she is dressed again).
+pub(crate) fn can_be_tasked_any_outfit(ped: usize) -> bool {
     rva::is_ped_live(ped)
         && !rva::is_ped_dead_or_dying(ped)
         && rva::ped_current_vehicle(ped).is_none()
@@ -162,7 +168,6 @@ pub(crate) fn can_be_tasked(ped: usize) -> bool {
         && !rva::is_lucia_ped(ped)
         && !rva::is_mandy_ped(ped)
         && crate::bootycall::active_companion_ped() != Some(ped)
-        && !crate::undress::is_outfit_in_use(ped)
         && rva::ped_cz_staff_roster_hash_native(ped).is_none()
         && !crate::npc_sex::is_involved(ped)
 }

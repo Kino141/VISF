@@ -1,6 +1,10 @@
 # VISF Changelog
 
 ## Unreleased
+- **Fix: Men Never Approached Stripped NPC Women:** a woman VISF had stripped (test button, or a scene that left her nude) was treated as "busy" because her clothes were still on VISF's record, so only Lucia could ever be asked. She now counts as free.
+  - **Men now come running:** the man drops whatever he was doing (fleeing, fighting, phoning, anything) and jogs over. He ignores the world until he leaves again. An NPC woman stops and waits for him the same way. New `[npc_sex] approach_speed` (1 = walk, 2 = jog (default), 3 = sprint).
+  - New defaults: `check_seconds = 1` and `approach_chance = 1` (an existing INI keeps its own values).
+  - **Not verified in-game yet** (`visf.log`: `intimacy[npc_sex]: man … walks over to woman …`, then `asks woman`).
 - **Women Keep Their Accessories When Stripped:** stripping a woman now takes off only her tops, bottoms and underwear. She keeps her necklace, watch, bracelets, rings, glasses, hat, scarf, belt, gloves and bandana, and her shoes and socks. This applies to every scene (player and NPC). Stage-lingerie and bikini outfits are unchanged, and men still strip fully. New `[strip]` keys in `intimacy-tuning.ini`: `keep_accessories = 1` and `keep_shoes = 1`; set either to `0` to remove those too, as before. **Not verified in-game yet**.
 - **Test Strip Button (LT+Y):** in free roam, controller LT+Y strips the nearest woman within 10 m (not the player). Press it again near her to dress her again. Scene ends never re-dress a woman stripped this way. Up to 8 at a time. Turn it off in Mod Settings > Intimacy > "Test Strip Button (LT+Y)". **Not verified in-game yet** (`visf.log`: `intimacy[test_strip]: ped=… -> stripped`).
 - **Mess: Whiter, and Only Where He Finished:** on an oral stage (her mouth on him, or a 69) it goes on her face. On every other stage it goes on her vaginal area. It's never left floating or sprayed across the gap from his hips any more: the burst lands on that spot, and the patch and drops form there and follow her body.
