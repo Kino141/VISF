@@ -111,6 +111,12 @@ pub struct Tuning {
     /// After Jason finishes a Quick Start scene, the woman keeps her clothes off.
     pub quick_female_stays_nude: bool,
 
+    // [strip]
+    /// Stripped women keep jewellery, watches, glasses, hats, belts, gloves, scarves.
+    pub strip_keep_accessories: bool,
+    /// Stripped women keep shoes / boots / socks.
+    pub strip_keep_shoes: bool,
+
     // [mess]
     /// How long the white residue stays on her after he finishes (0 = no mess at all).
     pub mess_seconds: u64,
@@ -268,6 +274,9 @@ impl Tuning {
         quick_lucia_pay: (20, 80),
         quick_jason_pay: (10, 50),
         quick_female_stays_nude: true,
+
+        strip_keep_accessories: true,
+        strip_keep_shoes: true,
 
         mess_seconds: 60,
         mess_burst_scale: 0.6,
@@ -471,6 +480,8 @@ impl Tuning {
             "quick_start.jason_max" => self.quick_jason_pay.1 = u(v)? as u32,
             "quick_start.female_stays_nude" => self.quick_female_stays_nude = u(v)? != 0,
 
+            "strip.keep_accessories" => self.strip_keep_accessories = u(v)? != 0,
+            "strip.keep_shoes" => self.strip_keep_shoes = u(v)? != 0,
             "mess.seconds" => self.mess_seconds = u(v)?,
             "mess.color_red" => self.mess_color[0] = f(v)?,
             "mess.color_green" => self.mess_color[1] = f(v)?,
@@ -992,6 +1003,12 @@ fn tuning_ini_text() -> String {
          ; hers back). 0 = dress her again.\n\
          female_stays_nude = {}\n\
          \n\
+         [strip]\n\
+         ; When a woman is stripped only her tops, bottoms and underwear come off. 1 = she keeps\n\
+         ; her jewellery, watch, glasses, hat, belt, gloves and scarf / her shoes and socks. 0 = off too.\n\
+         keep_accessories = {}\n\
+         keep_shoes = {}\n\
+         \n\
          [mess]\n\
          ; When he finishes: a white burst from him (burst_scale, 0 = no burst), then white mess that\n\
          ; stays on her (following her, even after the scene) for this many seconds. 0 = off.\n\
@@ -1156,6 +1173,8 @@ fn tuning_ini_text() -> String {
         d.quick_jason_pay.0,
         d.quick_jason_pay.1,
         u8::from(d.quick_female_stays_nude),
+        u8::from(d.strip_keep_accessories),
+        u8::from(d.strip_keep_shoes),
         d.mess_seconds,
         d.mess_burst_scale,
         if d.mess_drip { "drip" } else { "spray" },

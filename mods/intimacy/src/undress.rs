@@ -104,6 +104,42 @@ static BLOCKED_DESTROY_VEHICLE: AtomicU64 = AtomicU64::new(0);
 /// tank top + denim shorts + necklace onto stripped NPC Lucia every ~300 ms) are rejected cleanly
 /// while our own `put_pieces_atomic_locked` requests (`OUR_CLOTH_REQS` -> `hook_req_apply`) pass.
 static OUTFIT_LOCKED_PEDS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+/// Women stripped with the test button (`lib.rs`, LT+Y): scene ends never dress them again; only
+/// pressing the button on them again does.
+static TEST_NUDE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+const TEST_NUDE_MAX: usize = 8;
+
+/// Test button: strips `ped` (a woman) fully, or dresses her again if the button stripped her.
+/// Returns `true` when she is being stripped. Frame or script thread (only queues the change).
+pub fn toggle_test_nude(ped: usize) -> bool {
+    let was = {
+        let mut list = TEST_NUDE.lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|&p| is_ped_live(p));
+        match list.iter().position(|&p| p == ped) {
+            Some(i) => {
+                list.remove(i);
+                true
+            }
+            None => {
+                if list.len() >= TEST_NUDE_MAX {
+                    list.remove(0);
+                }
+                list.push(ped);
+                false
+            }
+        }
+    };
+    if was {
+        request_restore_ped(ped);
+    } else {
+        request_strip(ped, StripLevel::Full, true);
+    }
+    !was
+}
+
+fn is_test_nude(ped: usize) -> bool {
+    TEST_NUDE.lock().is_ok_and(|l| l.contains(&ped))
+}
 static BLOCKED_OUTFIT_APPLIES: AtomicU64 = AtomicU64::new(0);
 static OUR_CLOTH_REQS: Mutex<Vec<(usize, u32, u64)>> = Mutex::new(Vec::new());
 
@@ -926,6 +962,34 @@ fn piece_should_strip_for(p: Piece, level: StripLevel, is_mandy: bool) -> bool {
     }
 }
 
+/// Jewellery and small worn accessories: necklaces, watches, bracelets, glasses, bandanas, rings,
+/// hats, scarves, belts, gloves (all from `TOP_SLOTS` / `FULL_EXTRA_SLOTS`).
+const ACCESSORY_SLOTS: &[u32] = &[
+    0x284F_1925, 0x7FE8_4E9E, 0xE42F_A6F7, 0xD49A_5421, 0xB8F8_D0AE, 0x7939_AA29, 0x9925_C067, 0x2A22_B906,
+    0xA6D1_34C6, 0xEABE_0032,
+];
+/// Shoes / boots / socks.
+const SHOE_SLOTS: &[u32] = &[0xD7C6_BADD, 0x777E_C6EF, 0x7B42_0F92];
+
+/// A woman keeps this on when stripped to `Top` / `Full` (`[strip] keep_accessories` / `keep_shoes`):
+/// only her tops and bottoms (and underwear) come off. Stage and bikini outfits are left as they are.
+fn woman_keeps(slot: u32, level: StripLevel, keep_accessories: bool, keep_shoes: bool) -> bool {
+    matches!(level, StripLevel::Top | StripLevel::Full)
+        && ((keep_accessories && ACCESSORY_SLOTS.contains(&slot)) || (keep_shoes && SHOE_SLOTS.contains(&slot)))
+}
+
+/// [`piece_should_strip_for`], plus [`woman_keeps`] for women.
+fn piece_should_strip_ped(p: Piece, level: StripLevel, is_female: bool, is_mandy: bool) -> bool {
+    if !piece_should_strip_for(p, level, is_female && is_mandy) {
+        return false;
+    }
+    if !is_female {
+        return true;
+    }
+    let t = crate::tuning::get();
+    !woman_keeps(p.slot, level, t.strip_keep_accessories, t.strip_keep_shoes)
+}
+
 fn piece_should_strip(p: Piece, level: StripLevel) -> bool {
     piece_should_strip_for(p, level, true)
 }
@@ -1080,7 +1144,7 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     let mut to_remove: Vec<Piece> = pieces
         .iter()
         .copied()
-        .filter(|&p| piece_should_strip_for(p, level, is_female && profile.is_mandy))
+        .filter(|&p| piece_should_strip_ped(p, level, is_female, profile.is_mandy))
         .collect();
 
     let mut to_add = Vec::new();
@@ -1651,8 +1715,11 @@ pub fn request_restore_all() {
     let Ok(mut st) = STATE.lock() else { return };
     st.atomic_batches.clear();
     st.targets.clear();
-    let added = std::mem::take(&mut st.added_nude);
-    let mut saved = std::mem::take(&mut st.saved);
+    // Test-button women stay as they are (their records stay, so the button can dress them later).
+    let (keep_added, added): (Vec<_>, Vec<_>) = std::mem::take(&mut st.added_nude).into_iter().partition(|(p, _)| is_test_nude(*p));
+    let (keep_saved, mut saved): (Vec<_>, Vec<_>) = std::mem::take(&mut st.saved).into_iter().partition(|(p, _)| is_test_nude(*p));
+    st.added_nude = keep_added;
+    st.saved = keep_saved;
     LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
     if let Some((hp, upper_pieces)) = st.pov_hidden_upper.take() {
         if let Some((_, list)) = saved.iter_mut().find(|(p, _)| *p == hp) {
@@ -1951,7 +2018,7 @@ fn enforce_keep_stripped(now_ms: u64) {
         let mut re_strip: Vec<Piece> = cur
             .iter()
             .copied()
-            .filter(|&p| piece_should_strip_for(p, t.level, t.is_female && t.profile.is_mandy))
+            .filter(|&p| piece_should_strip_ped(p, t.level, t.is_female, t.profile.is_mandy))
             .collect();
         let mut re_add = Vec::new();
         let mut stage_complete = false;
@@ -2704,6 +2771,9 @@ pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
 /// clothing and entity commands), so nothing reads or writes it once it is freed. Runs on the
 /// game's thread inside `CPed::Destroy`: atomics and a `try_lock` only, never blocks.
 fn forget_destroyed_ped(ped: usize) {
+    if let Ok(mut l) = TEST_NUDE.lock() {
+        l.retain(|&p| p != ped);
+    }
     clear_protected_scene_ped(ped);
     clear_locked_pos_ped(ped);
     clear_outfit_locked_ped(ped);
@@ -3017,9 +3087,22 @@ mod tests {
     }
 
     #[test]
+    fn stripped_women_keep_jewellery_and_shoes_but_not_clothes() {
+        let (necklace, watch, shoes, pants, top) = (0x284F_1925, 0x7FE8_4E9E, 0xD7C6_BADD, BOTTOMS_ONLY_SLOTS[0], TOP_SLOTS[0]);
+        assert!(woman_keeps(necklace, StripLevel::Full, true, false) && woman_keeps(watch, StripLevel::Top, true, false));
+        assert!(woman_keeps(shoes, StripLevel::Full, false, true) && !woman_keeps(shoes, StripLevel::Full, true, false));
+        assert!(!woman_keeps(pants, StripLevel::Full, true, true) && !woman_keeps(top, StripLevel::Full, true, true));
+        assert!(!woman_keeps(watch, StripLevel::Full, false, false), "both off = full strip as before");
+        assert!(!woman_keeps(watch, StripLevel::StageLingerie, true, true), "stage outfits unchanged");
+    }
+
+    #[test]
     fn male_nude_profiles_and_42_slot_strip_cover_all_non_jason_males() {
         // 42-slot VICBBE FULL_NAKED_STRIP coverage (25 top/fullbody + 17 bottoms/accessories = 42)
         assert_eq!(TOP_SLOTS.len() + FULL_EXTRA_SLOTS.len(), 42);
+        for s in ACCESSORY_SLOTS.iter().chain(SHOE_SLOTS) {
+            assert!(TOP_SLOTS.contains(s) || FULL_EXTRA_SLOTS.contains(s), "{s:#x} is a strip slot");
+        }
         // Jason uses native genitals -> no synthetic add required
         assert!(required_male_pieces(MaleNudeProfile::jason_native(), &[], StripLevel::Full).is_empty());
         // All 4 non-Jason male genital profiles are whitelisted and required on Full / BottomsOnly

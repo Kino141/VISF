@@ -1477,6 +1477,28 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
     true
 }
 
+static TEST_STRIP_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// LT+Y: strips the nearest woman (or dresses her again), for testing nude NPCs.
+fn test_strip_nearest_woman() {
+    let Some(player) = local_player_ped() else { return };
+    let Some(ppos) = entity_world_pos(player) else { return };
+    let mut best: Option<(usize, f32)> = None;
+    rva::for_each_live_ped(player, |ped, pos, _| {
+        let d = pos.dist(ppos);
+        if ped != player && d <= 10.0 && rva::is_ped_female_human(ped) && !rva::is_ped_dead_or_dying(ped) && best.is_none_or(|b| d < b.1) {
+            best = Some((ped, d));
+        }
+    });
+    let Some((ped, d)) = best else {
+        undress::request_toast("INTIMACY", "No woman within 10 m", 2.5);
+        return;
+    };
+    let stripping = undress::toggle_test_nude(ped);
+    tracing::info!("intimacy[test_strip]: ped={ped:#x} ({d:.1} m) -> {}", if stripping { "stripped" } else { "dressed again" });
+    undress::request_toast("INTIMACY", if stripping { "Test strip: she's nude" } else { "Test strip: dressed again" }, 2.5);
+}
+
 /// Playing Lucia, she accepted a man who asked her (`npc_sex.rs`): a normal VISF scene with full
 /// controls where she stands, and he pays her when it is finished (`[npc_sex] lucia_pay_*`).
 pub(crate) fn start_npc_asked_scene(male: usize) -> bool {
@@ -2375,6 +2397,15 @@ fn tick_frame() {
                 }
             }
         }
+        // Test strip (Controller LT+Y, Mod Settings "Test Strip Button"): the nearest woman within
+        // 10 m (not the player) is stripped, or dressed again if this button stripped her.
+        if TEST_STRIP_ENABLED.load(Ordering::Relaxed)
+            && !game_paused
+            && pad.bind_pressed_ex(gamepad::BTN_LT, gamepad::BTN_Y, freeroam_mods | gamepad::BTN_LB | gamepad::BTN_RB)
+        {
+            test_strip_nearest_woman();
+            return;
+        }
         // Quick Start (KB default F8, Controller default LB+DpadUp): Instant start / replay near Mandy or partner
         if kb_act_ex(keybinds::Action::Arrange, &freeroam_kb_mods)
             || pad_act_ex(keybinds::PadAction::Arrange, freeroam_mods)
@@ -2931,6 +2962,14 @@ fn register_switches() {
         help: "Men walk up to a nude woman and ask her for sex; if she says yes they have sex for a few seconds, then he walks away ([npc_sex] in intimacy-tuning.ini).",
         get: npc_sex::enabled,
         set: npc_sex::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.test_strip",
+        label: "Test Strip Button (LT+Y)",
+        help: "LT+Y strips the nearest woman within 10 m; press it on her again to dress her. For testing nude NPCs.",
+        get: || TEST_STRIP_ENABLED.load(Ordering::Relaxed),
+        set: |on| TEST_STRIP_ENABLED.store(on, Ordering::Relaxed),
     });
     register(Switch {
         group: "Intimacy",
