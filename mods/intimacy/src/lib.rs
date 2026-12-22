@@ -1756,6 +1756,60 @@ pub(crate) fn start_escort_scene(
     ok
 }
 
+/// One frame of an ambient NPC scene. Returns `true` when the scene was stopped this frame.
+fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1: usize, ambient_until: u64) -> bool {
+    if !is_ped_live(actor0) || !is_ped_live(actor1) {
+        stop_scene("actor despawned");
+        return true;
+    }
+    let getup_until = GETUP_UNTIL_MS.load(Ordering::Acquire);
+    if finisher::is_running() {
+        if finisher::tick(now, false) && !try_start_getup(now) {
+            finisher::queue_after_scene_anims(now, actor0, actor1, true);
+            stop_scene("ambient done");
+            return true;
+        }
+    } else if getup_until != 0 {
+        if now >= getup_until {
+            tracing::info!("intimacy[getup]: done (NPC pair)");
+            finisher::queue_after_scene_anims(now, actor0, actor1, false);
+            stop_scene("ambient done");
+            return true;
+        }
+    } else if now >= ambient_until && !finisher::begin_quiet(now, actor0, actor1, speed) {
+        // Finishers switched off: the scene just ends, as the player's does.
+        finisher::queue_after_scene_anims(now, actor0, actor1, false);
+        stop_scene("ambient done");
+        return true;
+    }
+    match finisher::male_tremor(now) {
+        Some((amp, hz)) => skeleton::set_male_tremor(amp, hz),
+        None => skeleton::set_male_tremor(0.0, 1.0),
+    }
+    let speed = match finisher::speed_override(now) {
+        Some(fs) => {
+            audio::update_speed(fs);
+            face::update_speed(fs);
+            fs
+        }
+        None if GETUP_UNTIL_MS.load(Ordering::Acquire) != 0 => f32::from_bits(GETUP_SPEED_BITS.load(Ordering::Relaxed)),
+        None => speed,
+    };
+    skeleton::advance_clock(dt, speed);
+    if skeleton::take_cabin_auto_dirty() {
+        for i in 0..2 {
+            if let Some((ped, pos, yaw)) = skeleton::actor_world_transform(i) {
+                undress::update_locked_target(ped, pos, yaw);
+            }
+        }
+    }
+    if now.saturating_sub(LAST_REFRESH_MS.load(Ordering::Relaxed)) >= 1000 {
+        LAST_REFRESH_MS.store(now, Ordering::Relaxed);
+        skeleton::refresh_attached_bones();
+    }
+    false
+}
+
 /// Runs once per frame from the `PropagateFrame` camera tick.
 fn tick_frame() {
     let now = now_ms();
@@ -1783,20 +1837,11 @@ fn tick_frame() {
         let Ok(s) = SESSION.lock() else { return };
         (s.active, s.speed, s.actor0, s.actor1, s.ambient_until_ms)
     };
-    // Ambient NPC scene: play it and end it on time; the player's camera, controls and prompts
-    // carry on as if no scene were running.
-    if active && ambient_until != 0 {
-        if !is_ped_live(actor0) || !is_ped_live(actor1) {
-            stop_scene("actor despawned");
-        } else if now >= ambient_until {
-            stop_scene("ambient done");
-        } else {
-            skeleton::advance_clock(dt, speed);
-            if now.saturating_sub(LAST_REFRESH_MS.load(Ordering::Relaxed)) >= 1000 {
-                LAST_REFRESH_MS.store(now, Ordering::Relaxed);
-                skeleton::refresh_attached_bones();
-            }
-        }
+    // Ambient NPC scene: when its time is up he finishes and they get up exactly as in the
+    // player's scenes (finisher, get-up clip, `[getup]` / `[hurt_anim]` game animations), then it
+    // ends. The player's camera, controls and prompts carry on as if no scene were running.
+    if active && ambient_until != 0 && tick_ambient(now, dt, speed, actor0, actor1, ambient_until) {
+        return;
     }
     let active = active && ambient_until == 0;
     if active {

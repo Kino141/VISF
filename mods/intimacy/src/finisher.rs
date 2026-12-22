@@ -232,6 +232,8 @@ struct Run {
     female_toned: bool,
     male_breathed: bool,
     female_breathed: bool,
+    /// Ambient NPC scene (`npc_sex.rs`): no toasts, the player isn't in it.
+    quiet: bool,
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
@@ -304,10 +306,16 @@ pub fn male_tremor(now_ms: u64) -> Option<(f32, f32)> {
 
 /// Starts the finisher for the running scene. Returns `false` when disabled or already running.
 pub fn begin(now_ms: u64, male: usize, female: usize, base_speed: f32) -> bool {
-    begin_with(now_ms, male, female, base_speed, crate::tuning::get())
+    begin_with(now_ms, male, female, base_speed, crate::tuning::get(), false)
 }
 
-fn begin_with(now_ms: u64, male: usize, female: usize, base_speed: f32, tune: Tuning) -> bool {
+/// The same finisher for an ambient NPC scene (`npc_sex.rs`): every beat, yell and the mess, but
+/// no toasts.
+pub fn begin_quiet(now_ms: u64, male: usize, female: usize, base_speed: f32) -> bool {
+    begin_with(now_ms, male, female, base_speed, crate::tuning::get(), true)
+}
+
+fn begin_with(now_ms: u64, male: usize, female: usize, base_speed: f32, tune: Tuning, quiet: bool) -> bool {
     if !finishers_enabled() || male == 0 || female == 0 {
         return false;
     }
@@ -329,10 +337,12 @@ fn begin_with(now_ms: u64, male: usize, female: usize, base_speed: f32, tune: Tu
         female_toned: false,
         male_breathed: false,
         female_breathed: false,
+        quiet,
     });
     RUNNING.store(true, Ordering::Release);
     tracing::info!(
-        "intimacy[finisher]: started (base speed {base_speed:.2}x, {} shake(s), {} ms, her tone {tone:?})",
+        "intimacy[finisher]: started{} (base speed {base_speed:.2}x, {} shake(s), {} ms, her tone {tone:?})",
+        if quiet { " for an NPC pair" } else { "" },
         tune.shake_count,
         tune.finisher_total_ms()
     );
@@ -392,7 +402,9 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
             Tone::Happy => "she loved it",
             Tone::Disgusted => "she's disgusted",
         };
-        crate::scene_toast("INTIMACY", &format!("He finished - {how}"), 3.0);
+        if !run.quiet {
+            crate::scene_toast("INTIMACY", &format!("He finished - {how}"), 3.0);
+        }
         start_mess(now_ms, run.male, run.female, &t);
         tracing::info!("intimacy[finisher]: climax (male ped {:#x}, her tone {:?})", run.male, run.tone);
     }
@@ -1102,7 +1114,9 @@ pub fn queue_after_scene_anims(now_ms: u64, male: usize, female: usize, with_get
     list.push((female, "female hurt", t.hurt_female, t.hurt_delay_ms));
     list.push((male, "male hurt", t.hurt_male, t.hurt_delay_ms));
     let Ok(mut q) = AFTER_ANIMS.lock() else { return };
-    q.clear();
+    // Only these two peds' old entries: another pair's animations (an NPC pair right after the
+    // player's scene, or the other way round) keep playing.
+    q.retain(|r| r.ped != male && r.ped != female);
     for (ped, who, anim, delay) in list {
         if ped == 0 || (!anim.is_complete() && !anim.is_partial()) {
             continue;
@@ -1705,18 +1719,18 @@ mod tests {
     fn finisher_runs_once_and_ends_after_total() {
         cancel();
         set_finishers_enabled(true);
-        assert!(begin_with(1_000, 0x10, 0x20, 1.0, D));
-        assert!(!begin_with(1_000, 0x10, 0x20, 1.0, D), "already running");
+        assert!(begin_with(1_000, 0x10, 0x20, 1.0, D, false));
+        assert!(!begin_with(1_000, 0x10, 0x20, 1.0, D, false), "already running");
         assert!(is_running());
         assert!(!tick(1_000 + D.build_ms / 2, false));
         assert!(!tick(1_000 + climax_at(&D), false), "climax is not the end");
         assert!(tick(1_000 + D.finisher_total_ms(), false));
         assert!(!is_running());
         assert_eq!(speed_override(1_000 + D.finisher_total_ms()), None);
-        assert!(begin_with(50_000, 0x10, 0x20, 1.0, D));
+        assert!(begin_with(50_000, 0x10, 0x20, 1.0, D, false));
         assert!(tick(50_001, true), "skip ends at once");
         set_finishers_enabled(false);
-        assert!(!begin_with(60_000, 0x10, 0x20, 1.0, D));
+        assert!(!begin_with(60_000, 0x10, 0x20, 1.0, D, false));
         set_finishers_enabled(true);
     }
 }

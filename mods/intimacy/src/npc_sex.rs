@@ -4,7 +4,9 @@
 //! free man near her. He walks over and asks. An NPC woman says yes with `accept_chance`; then they
 //! have sex where she stands for `min_seconds`..`max_seconds` with a doggy style, missionary,
 //! blowjob or deepthroat stage, as an *ambient* scene (`crate::start_ambient_scene`): no camera,
-//! controls, prompts or rewards, so the player carries on playing. Afterwards (or after a no) he
+//! controls, prompts or rewards, so the player carries on playing. When the time is up they get the
+//! player's finisher (build-up, shakes, yells, mess, recovery) and get-up, plus the `[getup]` /
+//! `[hurt_anim]` game animations (`lib.rs` `tick_ambient`). Afterwards (or after a no) he
 //! walks away and does not ask anyone again for `cooldown_seconds` (at least 2 minutes); she is not
 //! asked again for `female_cooldown_seconds`.
 //!
@@ -42,6 +44,8 @@ const WALK_SPEED: f32 = 1.0;
 const WALK_TIMEOUT_MS: i32 = 30_000;
 /// After a scene he leaves this long after release (the unlock and clothes restore run first).
 const LEAVE_AFTER_SCENE_MS: u64 = 1_500;
+/// Time given to a `[getup]` / `[hurt_anim]` game animation before he is sent walking.
+const AFTER_ANIM_ALLOW_MS: u64 = 5_000;
 /// A man who cannot be tasked yet is retried this long, then let go.
 const LEAVE_GRACE_MS: u64 = 5_000;
 /// A scene the frame thread did not start within this long is given up.
@@ -174,7 +178,8 @@ pub fn on_ambient_scene_ended(male: usize, female: usize, finished: bool) {
     if let Phase::InAmbient { pair } = st.phase {
         if pair.male.ped == male && pair.female.ped == female {
             let t = crate::tuning::get();
-            st.finish(pair, crate::now_ms(), &t, LEAVE_AFTER_SCENE_MS, if finished { "done" } else { "cut short" });
+            let wait = if finished { leave_after_scene_ms(&t) } else { LEAVE_AFTER_SCENE_MS };
+            st.finish(pair, crate::now_ms(), &t, wait, if finished { "done" } else { "cut short" });
         }
     }
 }
@@ -240,6 +245,19 @@ fn candidate_stages(packs: &[AnimPack], usable_pack: impl Fn(&AnimPack) -> bool,
         }
     }
     out
+}
+
+/// How long after a finished scene he waits before walking away: long enough for his `[getup]`
+/// and `[hurt_anim]` game animations (when set) to play, so the walk does not cut them off.
+fn leave_after_scene_ms(t: &Tuning) -> u64 {
+    let mut wait = LEAVE_AFTER_SCENE_MS;
+    if t.getup_male.is_complete() {
+        wait = wait.max(450 + AFTER_ANIM_ALLOW_MS);
+    }
+    if t.hurt_male.is_complete() {
+        wait = wait.max(t.hurt_delay_ms + AFTER_ANIM_ALLOW_MS);
+    }
+    wait
 }
 
 /// Picks one of `n` with a 0..1 `roll`.
@@ -492,7 +510,7 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
         Phase::InAmbient { .. } => {}
         Phase::InPlayer { pair } => {
             if !crate::is_scene_active() {
-                st.finish(pair, now_ms, t, LEAVE_AFTER_SCENE_MS, "Lucia's scene over");
+                st.finish(pair, now_ms, t, leave_after_scene_ms(t), "Lucia's scene over");
             }
         }
     }
@@ -603,6 +621,17 @@ mod tests {
         assert_eq!(scene_ms(&t, 1.0), t.npc_sex_max_secs * 1_000);
         let mid = scene_ms(&t, 0.5);
         assert!(mid > 5_000 && mid < 10_000, "{mid}");
+    }
+
+    #[test]
+    fn he_waits_for_his_after_scene_animations_before_walking_off() {
+        let mut t = Tuning::DEFAULT;
+        t.hurt_male = crate::tuning::GameAnim::NONE;
+        t.getup_male = t.hurt_male;
+        assert_eq!(leave_after_scene_ms(&t), LEAVE_AFTER_SCENE_MS, "nothing to wait for");
+        t.hurt_male = crate::tuning::GameAnim { dict: 1, clip: 2, reverse: false };
+        t.hurt_delay_ms = 2_000;
+        assert_eq!(leave_after_scene_ms(&t), 2_000 + AFTER_ANIM_ALLOW_MS);
     }
 
     #[test]
