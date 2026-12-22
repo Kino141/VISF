@@ -219,6 +219,7 @@ pub enum Style {
     Missionary,
     Blowjob,
     Deepthroat,
+    ProneBone
 }
 
 /// Which style a pack stage is, from its id, label and oral role. `None` for everything else
@@ -239,6 +240,9 @@ pub fn classify(id: &str, label: &str, oral_role: OralRole) -> Option<Style> {
     if has(&["doggy", "from behind", "bent over"]) {
         return Some(Style::Doggy);
     }
+    if has(&["prone bone", "prone", "lying down"]) {
+        return Some(Style::ProneBone);
+    }
     if has(&["missionary", "mating press"]) {
         return Some(Style::Missionary);
     }
@@ -253,6 +257,7 @@ pub fn allowed(t: &Tuning, s: Style) -> bool {
         Style::Missionary => t.npc_sex_missionary,
         Style::Blowjob => t.npc_sex_blowjob,
         Style::Deepthroat => t.npc_sex_deepthroat,
+        Style::ProneBone => t.npc_sex_prone_bone,
     }
 }
 
@@ -306,6 +311,7 @@ fn footprint_radius(style: Style) -> f32 {
     match style {
         Style::Doggy | Style::Missionary => 1.15,
         Style::Blowjob | Style::Deepthroat => 0.75,
+        Style::ProneBone => 1.15,
     }
 }
 
@@ -694,7 +700,7 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 }
                 (None, _) => {
                     if says_yes {
-                        tracing::warn!("intimacy[npc_sex]: no doggy/missionary/blowjob/deepthroat stage in the loaded packs");
+                        tracing::warn!("intimacy[npc_sex]: no doggy/missionary/blowjob/deepthroat/pronebone stage in the loaded packs");
                     }
                     audio::request_ambient_speech(pair.female.ped, &[audio::CTX_GET_LOST, audio::CTX_GENERIC_CURSE_HIGH]);
                     st.finish(pair, now_ms, t, ASK_MS, "she said no");
