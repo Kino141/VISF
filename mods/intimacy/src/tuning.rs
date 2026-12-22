@@ -1072,33 +1072,58 @@ fn tuning_ini_text() -> String {
          keep_shoes = {}\n\
          \n\
          [mess]\n\
-         ; When he finishes, white mess sticks to her (her face on oral stages, else her vagina or\n\
-         ; anus) and moves with her, even after the scene, for this many seconds. 0 = off.\n\
+         ; ----------------------------------------------------------------------------\n\
+         ; MESS: the white mess he leaves on her when he finishes.\n\
+         ; Where: on her face on oral stages, her anus on anal stages, otherwise her\n\
+         ; vagina. It is stuck to her body and moves with her, also after the scene.\n\
+         ; ----------------------------------------------------------------------------\n\
+         \n\
+         ; How long it stays on her, in seconds (0 - 600; 0 = no mess at all).\n\
          seconds = {}\n\
-         ; style = drip: slow drops cling to her, then run down and fall off (drip_* keys).\n\
-         ; style = spray: a patch re-sprayed on her every residue_interval_ms (residue_* keys).\n\
+         \n\
+         ; The look. Pick one:\n\
+         ;   drip  = a small patch stays on her, and drops form there, cling for a\n\
+         ;           moment, then run down and fall off. Uses the DRIP keys below.\n\
+         ;   spray = a patch is sprayed onto her again and again.\n\
+         ;           Uses the SPRAY keys below.\n\
          style = {}\n\
-         ; Drop size, average time between drops, how far each falls, how long it clings first.\n\
+         \n\
+         ; --- DRIP (only used when style = drip) ---\n\
+         ; Size of each drop (0.02 - 1; bigger = easier to see).\n\
          drip_scale = {}\n\
+         ; Time between drops, in ms (200 - 10000; lower = more drops).\n\
          drip_interval_ms = {}\n\
+         ; How far a drop runs down before it falls off, in meters (0.05 - 1.5).\n\
          drip_fall_meters = {}\n\
+         ; How long a drop clings before it starts to run, in ms (0 - 3000).\n\
          drip_hang_ms = {}\n\
-         ; Drip style: a small patch stays stuck on her exactly where he finished (her mouth, or\n\
-         ; between her legs), following her body; the drops form there. stick_scale = its size,\n\
-         ; stick_interval_ms = how often it is redrawn (lower = steadier; 0 = no patch).\n\
+         ; Size of the patch stuck on her (0.01 - 1).\n\
          stick_scale = {}\n\
+         ; How often the patch is redrawn, in ms (60 - 5000; lower = steadier).\n\
+         ; 0 = no patch, only the drops.\n\
          stick_interval_ms = {}\n\
+         \n\
+         ; --- SPRAY (only used when style = spray) ---\n\
+         ; Size of the patch (0.02 - 2).\n\
          residue_scale = {}\n\
-         ; How often the spray residue is refreshed (lower = denser, steadier).\n\
+         ; How often it is sprayed again, in ms (150 - 5000; lower = thicker, steadier).\n\
          residue_interval_ms = {}\n\
-         ; Colour every mess particle is tinted (red, green, blue, each 0 - 1; 1, 1, 1 = white).\n\
-         ; Lower color_blue a little if it still looks blue. color_red = -1 = the effect's own colour.\n\
+         \n\
+         ; --- COLOUR (both styles) ---\n\
+         ; Tint: red, green, blue, each 0 - 1. 1 / 1 / 1 = pure white.\n\
+         ;   Looks blue?      Lower color_blue a little (try 0.85).\n\
+         ;   Hard to see?     Set alpha = 1 and raise drip_scale or stick_scale.\n\
+         ;   color_red = -1   No tint: the effect's own colour.\n\
          color_red = {}\n\
          color_green = {}\n\
          color_blue = {}\n\
-         ; Opacity, 0 - 1 (1 = solid, easier to see). -1 = the effect's own.\n\
+         ; Opacity, 0 - 1 (1 = solid, easiest to see). -1 = the effect's own.\n\
          alpha = {}\n\
-         ; Particle effects to try, in order, until one works (see visf.log: 'intimacy[mess]').\n\
+         \n\
+         ; --- ADVANCED: which particle effect draws it ---\n\
+         ; Leave these with the ';' in front to use the built-in list. To try your own,\n\
+         ; remove the ';'. Effects are tried in order until one works; visf.log says\n\
+         ; which one did (search for 'intimacy[mess]').\n\
          ; fx_asset = core\n\
          ; effects = {}\n\
          \n\
