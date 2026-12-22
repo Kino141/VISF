@@ -20,6 +20,7 @@ mod audio;
 mod bootycall;
 mod camera;
 mod cash_menu;
+mod damage_packs;
 mod dualsense;
 mod escort;
 mod face;
@@ -1396,10 +1397,19 @@ pub(crate) fn is_ambient_pack(p: &AnimPack) -> bool {
 /// leaves the camera, controls, prompts, rumble, toasts, `[sounds]` and rewards alone; the player
 /// keeps playing. Only when no other scene is bound. Frame thread (same as `start_scene`).
 pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, stage_idx: usize, spot: Vec3, until_ms: u64) -> bool {
-    if SCENE_ACTIVE.load(Ordering::Acquire) || is_ambient_scene_active() || !is_ped_live(male) || !is_ped_live(female) {
-        return false;
-    }
-    if SESSION.lock().map(|s| s.active).unwrap_or(true) {
+    let busy = if SCENE_ACTIVE.load(Ordering::Acquire) {
+        Some("a player scene is running")
+    } else if is_ambient_scene_active() {
+        Some("another NPC scene is running")
+    } else if !is_ped_live(male) || !is_ped_live(female) {
+        Some("one of them is gone")
+    } else if SESSION.lock().map(|s| s.active).unwrap_or(true) {
+        Some("a session is active")
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        tracing::info!("intimacy[npc_sex]: scene not started: {why}");
         return false;
     }
     let picked = with_packs(|packs| {
@@ -1424,9 +1434,13 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
     .flatten();
     let Some((pack_name, stage_id, label, fps, fc, looping, speed, bend, mouth, oral_role, contact, depth, clips)) = picked
     else {
+        tracing::info!("intimacy[npc_sex]: scene not started: stage {pack_idx}/{stage_idx} not loaded");
         return false;
     };
-    let Some(fpos) = entity_world_pos(female) else { return false };
+    let Some(fpos) = entity_world_pos(female) else {
+        tracing::info!("intimacy[npc_sex]: scene not started: her position is unreadable");
+        return false;
+    };
     AMBIENT_PEDS[0].store(male, Ordering::Release);
     AMBIENT_PEDS[1].store(female, Ordering::Release);
     let yaw = entity_yaw(female);
@@ -1481,6 +1495,7 @@ static TEST_STRIP_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// LT+Y: strips the nearest woman (or dresses her again), for testing nude NPCs.
 fn test_strip_nearest_woman() {
+    damage_packs::dump_once();
     let Some(player) = local_player_ped() else { return };
     let Some(ppos) = entity_world_pos(player) else { return };
     let mut best: Option<(usize, f32)> = None;

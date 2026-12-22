@@ -89,6 +89,8 @@ enum Phase {
     Prompt { pair: Pair, until_ms: u64 },
     /// `spot`: a clear, flat place near her (standing height, see [`find_clear_spot`]).
     StartAmbient { pair: Pair, pack: usize, stage: usize, spot: Vec3, scene_ms: u64, since_ms: u64 },
+    /// Both walk to `spot` (open ground a few metres from her) before [`Phase::StartAmbient`].
+    ToSpot { pair: Pair, pack: usize, stage: usize, spot: Vec3, scene_ms: u64, since_ms: u64 },
     StartPlayer { pair: Pair, since_ms: u64 },
     InAmbient { pair: Pair },
     InPlayer { pair: Pair },
@@ -115,12 +117,16 @@ struct State {
     leaving: Vec<Leave>,
     /// NPC women to let react to the world again (their event blocking is lifted on the script thread).
     release: Vec<Who>,
+    /// Peds this module made mission entities (so the game's population cleanup leaves them be
+    /// while he walks over and during the scene), and those to hand back on the script thread.
+    claimed: Vec<Who>,
+    unclaim: Vec<Who>,
     next_check_ms: u64,
 }
 
 impl State {
     const fn new() -> Self {
-        Self { phase: Phase::Idle, men: Vec::new(), women: Vec::new(), leaving: Vec::new(), release: Vec::new(), next_check_ms: 0 }
+        Self { phase: Phase::Idle, men: Vec::new(), women: Vec::new(), leaving: Vec::new(), release: Vec::new(), claimed: Vec::new(), unclaim: Vec::new(), next_check_ms: 0 }
     }
 
     /// Ends the encounter: both get their cooldown, he walks away after `leave_in_ms`.
@@ -134,6 +140,9 @@ impl State {
         if !pair.player {
             self.release.push(pair.female);
         }
+        let (mut back, keep): (Vec<Who>, Vec<Who>) = self.claimed.iter().partition(|w| **w == pair.male || **w == pair.female);
+        self.claimed = keep;
+        self.unclaim.append(&mut back);
         self.phase = Phase::Idle;
         for slot in &INVOLVED {
             slot.store(0, Ordering::Release);
@@ -286,13 +295,21 @@ const AREA_RAY_HEIGHTS: [f32; 2] = [0.25, 0.9];
 const AREA_HEADROOM_M: f32 = 1.7;
 /// Most the floor may rise or drop under the pose (curbs, steps, slopes).
 const AREA_MAX_STEP_M: f32 = 0.2;
-/// Other spots tried when hers is not clear: rings this far out, 8 directions each.
-const AREA_RINGS_M: [f32; 2] = [0.8, 1.6];
+/// Other spots tried when hers is not clear: rings this far out, 8 directions each (nearest
+/// first). Out to 6 m, so a pair by a wall or in a doorway walks to open ground instead of giving up.
+const AREA_RINGS_M: [f32; 6] = [0.8, 1.6, 2.5, 3.5, 4.75, 6.0];
+/// A spot farther than this from her: both walk there before the scene starts.
+const WALK_TO_SPOT_M: f32 = 0.6;
+/// Both within this of the spot: start.
+const AT_SPOT_M: f32 = 1.0;
+/// Longest walk to the spot; then the scene starts there anyway (the actors are placed on it).
+const WALK_TO_SPOT_MS: u64 = 10_000;
 /// Standing ped centre above the floor (the scene anchor's height, as in `adjust_anchor_for_boundaries`).
 const STAND_ABOVE_FLOOR_M: f32 = 0.96;
 
 /// The first spot near `origin` (her standing position) with room for a pose of `radius`:
-/// her own spot, else one on the rings around her that she can reach on the same floor level.
+/// her own spot, else one on the rings around her (up to 6 m) that she can see from where she
+/// stands, on the same floor level.
 /// `hit(a, b)` = a wall or prop blocks the segment; `floor(x, y, standing_z)` = floor height.
 /// Returns the spot at standing height.
 fn find_clear_spot(origin: Vec3, radius: f32, hit: impl Fn(Vec3, Vec3) -> bool, floor: impl Fn(f32, f32, f32) -> Option<f32>) -> Option<Vec3> {
@@ -453,6 +470,12 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 /// # Safety
 /// Script thread, under `RVA_NATIVES_LOCK`.
 unsafe fn send_off_locked(st: &mut State, now_ms: u64, t: &Tuning) {
+    for w in std::mem::take(&mut st.unclaim) {
+        if live(w) {
+            // SAFETY: live ped (same handle as when claimed), script thread, natives lock held.
+            unsafe { rva::release_mission_entity_locked(w.ped) };
+        }
+    }
     for w in std::mem::take(&mut st.release) {
         if live(w) {
             // SAFETY: live ped, script thread, natives lock held.
@@ -493,6 +516,23 @@ fn away_from(pos: Vec3, from: Vec3, dist: f32) -> Vec3 {
     Vec3::new(pos.x + dx * dist, pos.y + dy * dist, pos.z)
 }
 
+/// What ended an encounter early, for the log; `None` when [`pair_ok`] holds.
+fn pair_problem(pair: Pair) -> Option<&'static str> {
+    if !live(pair.male) || !live(pair.female) {
+        return Some(if live(pair.male) { "the game removed her" } else { "the game removed him" });
+    }
+    if rva::is_ped_dead_or_dying(pair.male.ped) || rva::is_ped_dead_or_dying(pair.female.ped) {
+        return Some("one of them died");
+    }
+    if rva::ped_current_vehicle(pair.male.ped).is_some() || rva::ped_current_vehicle(pair.female.ped).is_some() {
+        return Some("one of them got in a vehicle");
+    }
+    if pair.player && rva::local_player_ped() != Some(pair.female.ped) {
+        return Some("character switch");
+    }
+    (!crate::undress::is_ped_nude(pair.female.ped)).then_some("she is dressed again")
+}
+
 /// Both still there, she is still nude and alive, he is still free; playing Lucia, she is still
 /// the player.
 fn pair_ok(pair: Pair) -> bool {
@@ -523,8 +563,19 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
             }
         }
         Phase::Approaching { pair, since_ms, tasked_ms, tasked_to } => {
-            if off || crate::is_scene_active() || !pair_ok(pair) || now_ms > since_ms + t.npc_sex_approach_timeout_secs * 1_000 {
-                st.finish(pair, now_ms, t, 0, "gave up walking over");
+            let why = if off {
+                Some("switched off")
+            } else if crate::is_scene_active() {
+                Some("another scene started")
+            } else if let Some(why) = pair_problem(pair) {
+                Some(why)
+            } else if now_ms > since_ms + t.npc_sex_approach_timeout_secs * 1_000 {
+                Some("he never got to her (approach_timeout_secs)")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                st.finish(pair, now_ms, t, 0, &format!("gave up walking over: {why}"));
                 return;
             }
             let (Some(mpos), Some(fpos)) = (rva::entity_world_pos(pair.male.ped), rva::entity_world_pos(pair.female.ped)) else {
@@ -552,7 +603,8 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
         }
         Phase::Asking { pair, until_ms } => {
             if off || crate::is_scene_active() || !pair_ok(pair) {
-                st.finish(pair, now_ms, t, 0, "interrupted while asking");
+                let why = pair_problem(pair).unwrap_or(if off { "switched off" } else { "another scene started" });
+                st.finish(pair, now_ms, t, 0, &format!("interrupted while asking: {why}"));
                 return;
             }
             if now_ms < until_ms {
@@ -589,13 +641,23 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 (Some((pack, stage, style)), Some(spot)) => {
                     audio::request_ambient_speech(pair.female.ped, &[audio::CTX_LAUGH_INTIMATE, audio::CTX_GREET_FRIENDLY]);
                     let ms = scene_ms(t, roll(pair.female.handle ^ pair.male.handle, now_ms));
-                    tracing::info!("intimacy[npc_sex]: clear spot for {style:?} at ({:.2},{:.2},{:.2})", spot.x, spot.y, spot.z);
-                    st.phase = Phase::StartAmbient { pair, pack, stage, spot, scene_ms: ms, since_ms: now_ms };
-                    START_PENDING.store(true, Ordering::Release);
+                    let away = rva::entity_world_pos(pair.female.ped).map_or(0.0, |f| f.dist(spot));
+                    tracing::info!("intimacy[npc_sex]: clear spot for {style:?} at ({:.2},{:.2},{:.2}), {away:.1} m from her", spot.x, spot.y, spot.z);
+                    if away > WALK_TO_SPOT_M {
+                        // SAFETY: both live (checked by `pair_ok` this step), script thread, lock held.
+                        unsafe {
+                            rva::task_follow_nav_mesh_to_coord_locked(pair.female.ped, spot, WALK_SPEED, WALK_TIMEOUT_MS, 0.3, rva::DEFAULT_NAVMESH_FINAL_HEADING);
+                            rva::task_follow_nav_mesh_to_coord_locked(pair.male.ped, spot, WALK_SPEED, WALK_TIMEOUT_MS, 0.6, rva::DEFAULT_NAVMESH_FINAL_HEADING);
+                        }
+                        st.phase = Phase::ToSpot { pair, pack, stage, spot, scene_ms: ms, since_ms: now_ms };
+                    } else {
+                        st.phase = Phase::StartAmbient { pair, pack, stage, spot, scene_ms: ms, since_ms: now_ms };
+                        START_PENDING.store(true, Ordering::Release);
+                    }
                 }
                 (Some((_, _, style)), None) => {
                     // She would, but not here: he shrugs and goes; both get their usual cooldown.
-                    tracing::info!("intimacy[npc_sex]: no room for {style:?} here (walls, props or uneven ground); skipped");
+                    tracing::info!("intimacy[npc_sex]: no room for {style:?} within 6 m of her (walls, props or uneven ground); skipped");
                     audio::request_ambient_speech(pair.male.ped, &[audio::CTX_SIGH_LOW]);
                     st.finish(pair, now_ms, t, ASK_MS, "no room here");
                 }
@@ -624,6 +686,20 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
             if off || now_ms >= until_ms || walked_off || !pair_ok(pair) || busy() {
                 audio::request_ambient_speech(pair.male.ped, &[audio::CTX_SIGH_LOW]);
                 st.finish(pair, now_ms, t, 0, "Lucia said no");
+            }
+        }
+        Phase::ToSpot { pair, pack, stage, spot, scene_ms, since_ms } => {
+            if off || crate::is_scene_active() || !pair_ok(pair) {
+                let why = pair_problem(pair).unwrap_or(if off { "switched off" } else { "another scene started" });
+                st.finish(pair, now_ms, t, 0, &format!("interrupted on the way to the spot: {why}"));
+                return;
+            }
+            let near = |w: Who| rva::entity_world_pos(w.ped).is_some_and(|p| p.dist(spot) <= AT_SPOT_M);
+            let arrived = near(pair.male) && near(pair.female);
+            if arrived || now_ms > since_ms + WALK_TO_SPOT_MS {
+                tracing::info!("intimacy[npc_sex]: {} at the spot; starting", if arrived { "both" } else { "not both (10 s)" });
+                st.phase = Phase::StartAmbient { pair, pack, stage, spot, scene_ms, since_ms: now_ms };
+                START_PENDING.store(true, Ordering::Release);
             }
         }
         Phase::StartAmbient { pair, since_ms, .. } | Phase::StartPlayer { pair, since_ms } => {
@@ -712,15 +788,25 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
         st.men.push(Cooldown { who: male, until_ms: now_ms + 30_000 });
         return;
     }
+    // The game's population cleanup deletes stripped ambient women (and sometimes men) mid-scene,
+    // about 40 ms after the start (`game deletes NPC scene ped` in visf.log): as mission entities
+    // they are kept until `finish` hands them back.
+    for w in [male, female] {
+        // SAFETY: live ped read in this same locked call; the player is never claimed.
+        if !(player_her && w == female) && unsafe { rva::claim_as_mission_entity_locked(w.ped) } {
+            st.claimed.push(w);
+        }
+    }
     INVOLVED[0].store(male.ped, Ordering::Release);
     INVOLVED[1].store(female.ped, Ordering::Release);
     st.phase = Phase::Approaching { pair, since_ms: now_ms, tasked_ms: now_ms, tasked_to: fpos };
     tracing::info!(
-        "intimacy[npc_sex]: man {:#x} walks over to {} {:#x} ({:.1} m)",
+        "intimacy[npc_sex]: man {:#x} walks over to {} {:#x} ({:.1} m, kept from cleanup: {})",
         male.ped,
         if player_her { "Lucia (player)" } else { "woman" },
         female.ped,
         rva::entity_world_pos(male.ped).map_or(0.0, |m| m.dist(fpos)),
+        st.claimed.len(),
     );
 }
 
@@ -808,6 +894,24 @@ mod tests {
         let (hit, floor) = world(100.0, 0.6, 0.4);
         let at = find_clear_spot(Vec3::new(1.0, 0.0, 1.36), 0.75, hit, floor).expect("room on the upper level");
         assert!(at.x - 0.75 >= 0.6 - 1e-4 || at.x + 0.75 <= 0.6, "pose straddles the step at x = {}", at.x);
+    }
+
+    #[test]
+    fn in_a_narrow_alley_they_walk_out_to_the_open_end() {
+        // Walls at x = -1 and x = 1 for y < 3 (2 m wide, too narrow to lie down), open beyond.
+        let hit = |a: Vec3, b: Vec3| {
+            [-1.0f32, 1.0].iter().any(|&wx| {
+                if (a.x - wx) * (b.x - wx) > 0.0 || (a.x - b.x).abs() < 1e-6 {
+                    return false;
+                }
+                let y = a.y + (b.y - a.y) * (wx - a.x) / (b.x - a.x);
+                y < 3.0
+            })
+        };
+        let floor = |_: f32, _: f32, _: f32| Some(0.0);
+        let at = find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 1.15, hit, floor).expect("room at the alley's end");
+        // Beyond the old 1.6 m reach, toward the open end, within the 6 m search.
+        assert!(at.y >= 2.5 && at.y <= 6.0 + 1e-4 && at.x.abs() < 1.0, "got ({}, {})", at.x, at.y);
     }
 
     #[test]
