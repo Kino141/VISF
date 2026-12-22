@@ -1391,11 +1391,11 @@ pub(crate) fn is_ambient_pack(p: &AnimPack) -> bool {
     pack_matches_anchor(p, None) && !p.first_person_pack && !p.id.starts_with("lucia_")
 }
 
-/// Starts an ambient scene between two NPCs where `female` stands: `male` is actor0, `female`
+/// Starts an ambient scene between two NPCs at `spot` (a clear place near `female`, standing height): `male` is actor0, `female`
 /// actor1, playing stage `stage_idx` of pack `pack_idx` until `until_ms`. Unlike `start_scene` it
 /// leaves the camera, controls, prompts, rumble, toasts, `[sounds]` and rewards alone; the player
 /// keeps playing. Only when no other scene is bound. Frame thread (same as `start_scene`).
-pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, stage_idx: usize, until_ms: u64) -> bool {
+pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, stage_idx: usize, spot: Vec3, until_ms: u64) -> bool {
     if SCENE_ACTIVE.load(Ordering::Acquire) || is_ambient_scene_active() || !is_ped_live(male) || !is_ped_live(female) {
         return false;
     }
@@ -1430,7 +1430,9 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
     AMBIENT_PEDS[0].store(male, Ordering::Release);
     AMBIENT_PEDS[1].store(female, Ordering::Release);
     let yaw = entity_yaw(female);
-    let anchor = rva::adjust_anchor_for_boundaries(fpos, yaw);
+    // `spot` passed `npc_sex`'s area check (flat, nothing within the pose's reach); the usual
+    // boundary pass only snaps it to the floor and nudges it from anything it still touches.
+    let anchor = rva::adjust_anchor_for_boundaries(spot, yaw);
     let male_pre = (entity_world_pos(male).unwrap_or(anchor), entity_yaw(male));
     if !skeleton::set_stage(anchor, yaw, [male, female], fps, fc, looping, &clips, bend, mouth, oral_role, contact, depth, None, false) {
         tracing::warn!("intimacy[npc_sex]: could not bind {male:#x} + {female:#x}");

@@ -87,7 +87,8 @@ enum Phase {
     Approaching { pair: Pair, since_ms: u64, tasked_ms: u64, tasked_to: Vec3 },
     Asking { pair: Pair, until_ms: u64 },
     Prompt { pair: Pair, until_ms: u64 },
-    StartAmbient { pair: Pair, pack: usize, stage: usize, scene_ms: u64, since_ms: u64 },
+    /// `spot`: a clear, flat place near her (standing height, see [`find_clear_spot`]).
+    StartAmbient { pair: Pair, pack: usize, stage: usize, spot: Vec3, scene_ms: u64, since_ms: u64 },
     StartPlayer { pair: Pair, since_ms: u64 },
     InAmbient { pair: Pair },
     InPlayer { pair: Pair },
@@ -260,6 +261,99 @@ fn leave_after_scene_ms(t: &Tuning) -> u64 {
     wait
 }
 
+// ---------------------------------------------------------------------------------------------
+// Area check
+
+/// How far the pose reaches from the anchor: lying positions are about two metres long, kneeling
+/// oral about one and a half. Checked in every direction, as the clip's own heading is unknown here.
+fn footprint_radius(style: Style) -> f32 {
+    match style {
+        Style::Doggy | Style::Missionary => 1.15,
+        Style::Blowjob | Style::Deepthroat => 0.75,
+    }
+}
+
+/// Directions checked around a spot.
+const AREA_DIRS: usize = 12;
+/// Wall / prop rays at shin and chest height above the floor.
+const AREA_RAY_HEIGHTS: [f32; 2] = [0.25, 0.9];
+/// Head room above the spot.
+const AREA_HEADROOM_M: f32 = 1.7;
+/// Most the floor may rise or drop under the pose (curbs, steps, slopes).
+const AREA_MAX_STEP_M: f32 = 0.2;
+/// Other spots tried when hers is not clear: rings this far out, 8 directions each.
+const AREA_RINGS_M: [f32; 2] = [0.8, 1.6];
+/// Standing ped centre above the floor (the scene anchor's height, as in `adjust_anchor_for_boundaries`).
+const STAND_ABOVE_FLOOR_M: f32 = 0.96;
+
+/// The first spot near `origin` (her standing position) with room for a pose of `radius`:
+/// her own spot, else one on the rings around her that she can reach on the same floor level.
+/// `hit(a, b)` = a wall or prop blocks the segment; `floor(x, y, standing_z)` = floor height.
+/// Returns the spot at standing height.
+fn find_clear_spot(origin: Vec3, radius: f32, hit: impl Fn(Vec3, Vec3) -> bool, floor: impl Fn(f32, f32, f32) -> Option<f32>) -> Option<Vec3> {
+    let her_floor = floor(origin.x, origin.y, origin.z)?;
+    let up = |p: Vec3, h: f32| Vec3::new(p.x, p.y, p.z + h);
+    let base = Vec3::new(origin.x, origin.y, her_floor);
+    let mut tries = vec![(0.0f32, 0.0f32)];
+    for r in AREA_RINGS_M {
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            tries.push((a.cos() * r, a.sin() * r));
+        }
+    }
+    for (dx, dy) in tries {
+        let (x, y) = (origin.x + dx, origin.y + dy);
+        let Some(f) = floor(x, y, her_floor + STAND_ABOVE_FLOOR_M) else { continue };
+        let at = Vec3::new(x, y, f);
+        if (f - her_floor).abs() > AREA_MAX_STEP_M {
+            continue;
+        }
+        if (dx != 0.0 || dy != 0.0) && hit(up(base, 0.6), up(at, 0.6)) {
+            continue;
+        }
+        if area_clear(at, radius, &hit, &floor) {
+            return Some(up(at, STAND_ABOVE_FLOOR_M));
+        }
+    }
+    None
+}
+
+/// Room around floor point `at`: no wall or prop within `radius` at shin or chest height, nothing
+/// overhead, and flat floor (within [`AREA_MAX_STEP_M`]) under the whole pose.
+fn area_clear(at: Vec3, radius: f32, hit: &impl Fn(Vec3, Vec3) -> bool, floor: &impl Fn(f32, f32, f32) -> Option<f32>) -> bool {
+    let up = |p: Vec3, h: f32| Vec3::new(p.x, p.y, p.z + h);
+    if hit(up(at, 0.3), up(at, AREA_HEADROOM_M)) {
+        return false;
+    }
+    for k in 0..AREA_DIRS {
+        let a = k as f32 * std::f32::consts::TAU / AREA_DIRS as f32;
+        let (c, s) = (a.cos(), a.sin());
+        let edge = Vec3::new(at.x + c * radius, at.y + s * radius, at.z);
+        if AREA_RAY_HEIGHTS.iter().any(|&h| hit(up(at, h), up(edge, h))) {
+            return false;
+        }
+        for frac in [0.5f32, 1.0] {
+            let (x, y) = (at.x + c * radius * frac, at.y + s * radius * frac);
+            match floor(x, y, at.z + STAND_ABOVE_FLOOR_M) {
+                Some(f) if (f - at.z).abs() <= AREA_MAX_STEP_M => {}
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+/// [`find_clear_spot`] against the live world, around her.
+fn live_clear_spot(female: usize, radius: f32) -> Option<Vec3> {
+    let origin = rva::entity_world_pos(female)?;
+    find_clear_spot(
+        origin,
+        radius,
+        |a, b| rva::probe_world_ray(a, b, rva::WORLD_PROBE_FLAGS_MAP_AND_PROPS).is_some(),
+        rva::probe_surface_z,
+    )
+}
+
 /// Picks one of `n` with a 0..1 `roll`.
 fn pick(n: usize, roll: f32) -> Option<usize> {
     (n > 0).then(|| ((roll.clamp(0.0, 0.999_9) * n as f32) as usize).min(n - 1))
@@ -290,8 +384,11 @@ pub fn tick_frame(now_ms: u64) {
     START_PENDING.store(false, Ordering::Release);
     let t = crate::tuning::get();
     match st.phase {
-        Phase::StartAmbient { pair, pack, stage, scene_ms, .. } => {
-            if live(pair.male) && live(pair.female) && crate::start_ambient_scene(pair.male.ped, pair.female.ped, pack, stage, now_ms + scene_ms) {
+        Phase::StartAmbient { pair, pack, stage, spot, scene_ms, .. } => {
+            if live(pair.male)
+                && live(pair.female)
+                && crate::start_ambient_scene(pair.male.ped, pair.female.ped, pack, stage, spot, now_ms + scene_ms)
+            {
                 st.phase = Phase::InAmbient { pair };
             } else {
                 st.finish(pair, now_ms, &t, 0, "scene could not start");
@@ -462,19 +559,30 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 .then(|| {
                     crate::with_packs(|packs| {
                         let c = candidate_stages(packs, crate::is_ambient_pack, t);
-                        pick(c.len(), roll(pair.male.handle, now_ms)).map(|i| c[i])
+                        let (pi, si) = c[pick(c.len(), roll(pair.male.handle, now_ms))?];
+                        let st = &packs[pi].stages[si];
+                        Some((pi, si, classify(&st.id, &st.label, st.oral_role)?))
                     })
                     .flatten()
                 })
                 .flatten();
-            match stage {
-                Some((pack, stage)) => {
+            // Room for them: flat floor, no wall, prop or car within reach of the pose.
+            let spot = stage.and_then(|(_, _, style)| live_clear_spot(pair.female.ped, footprint_radius(style)));
+            match (stage, spot) {
+                (Some((pack, stage, style)), Some(spot)) => {
                     audio::request_ambient_speech(pair.female.ped, &[audio::CTX_LAUGH_INTIMATE, audio::CTX_GREET_FRIENDLY]);
                     let ms = scene_ms(t, roll(pair.female.handle ^ pair.male.handle, now_ms));
-                    st.phase = Phase::StartAmbient { pair, pack, stage, scene_ms: ms, since_ms: now_ms };
+                    tracing::info!("intimacy[npc_sex]: clear spot for {style:?} at ({:.2},{:.2},{:.2})", spot.x, spot.y, spot.z);
+                    st.phase = Phase::StartAmbient { pair, pack, stage, spot, scene_ms: ms, since_ms: now_ms };
                     START_PENDING.store(true, Ordering::Release);
                 }
-                None => {
+                (Some((_, _, style)), None) => {
+                    // She would, but not here: he shrugs and goes; both get their usual cooldown.
+                    tracing::info!("intimacy[npc_sex]: no room for {style:?} here (walls, props or uneven ground); skipped");
+                    audio::request_ambient_speech(pair.male.ped, &[audio::CTX_SIGH_LOW]);
+                    st.finish(pair, now_ms, t, ASK_MS, "no room here");
+                }
+                (None, _) => {
                     if says_yes {
                         tracing::warn!("intimacy[npc_sex]: no doggy/missionary/blowjob/deepthroat stage in the loaded packs");
                     }
@@ -632,6 +740,44 @@ mod tests {
         t.hurt_male = crate::tuning::GameAnim { dict: 1, clip: 2, reverse: false };
         t.hurt_delay_ms = 2_000;
         assert_eq!(leave_after_scene_ms(&t), 2_000 + AFTER_ANIM_ALLOW_MS);
+    }
+
+    /// A test world: flat floor at z = 0 (standing z ~0.96), a wall along x = `wall_x`, and a
+    /// step up to `step_z` for x < `step_x`.
+    fn world(wall_x: f32, step_x: f32, step_z: f32) -> (impl Fn(Vec3, Vec3) -> bool, impl Fn(f32, f32, f32) -> Option<f32>) {
+        let hit = move |a: Vec3, b: Vec3| (a.x - wall_x) * (b.x - wall_x) <= 0.0;
+        let floor = move |x: f32, _y: f32, _z: f32| Some(if x < step_x { step_z } else { 0.0 });
+        (hit, floor)
+    }
+
+    #[test]
+    fn open_ground_uses_her_own_spot() {
+        let (hit, floor) = world(100.0, -100.0, 0.0);
+        let at = find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 1.15, hit, floor).expect("room");
+        assert!(at.x.abs() < 1e-4 && at.y.abs() < 1e-4 && (at.z - 0.96).abs() < 1e-4);
+    }
+
+    #[test]
+    fn next_to_a_wall_they_move_away_from_it() {
+        let (hit, floor) = world(0.5, -100.0, 0.0);
+        let at = find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 1.15, hit, floor).expect("room further out");
+        assert!(at.x <= 0.5 - 1.15, "whole pose clear of the wall, got x = {}", at.x);
+    }
+
+    #[test]
+    fn a_step_under_the_pose_rules_the_spot_out() {
+        let (hit, floor) = world(100.0, 0.6, 0.4);
+        let at = find_clear_spot(Vec3::new(1.0, 0.0, 1.36), 0.75, hit, floor).expect("room on the upper level");
+        assert!(at.x - 0.75 >= 0.6 - 1e-4 || at.x + 0.75 <= 0.6, "pose straddles the step at x = {}", at.x);
+    }
+
+    #[test]
+    fn boxed_in_finds_nothing() {
+        let hit = |_: Vec3, _: Vec3| true;
+        let floor = |_: f32, _: f32, _: f32| Some(0.0);
+        assert_eq!(find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 0.75, hit, floor), None);
+        let (hit, _) = world(100.0, -100.0, 0.0);
+        assert_eq!(find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 0.75, hit, |_, _, _| None), None, "no floor");
     }
 
     #[test]
