@@ -87,6 +87,9 @@ struct Pair {
 enum Phase {
     Idle,
     Approaching { pair: Pair, since_ms: u64, tasked_ms: u64, tasked_to: Vec3 },
+    /// She was knocked out: he reached her and helps her up (`woke_ms` = when she was woken, 0 =
+    /// not yet), then asks as usual.
+    Helping { pair: Pair, since_ms: u64, woke_ms: u64 },
     Asking { pair: Pair, until_ms: u64 },
     Prompt { pair: Pair, until_ms: u64 },
     /// `spot`: a clear, flat place near her (standing height, see [`find_clear_spot`]).
@@ -322,6 +325,12 @@ const AREA_MAX_STEP_M: f32 = 0.2;
 const AREA_RINGS_M: [f32; 6] = [0.8, 1.6, 2.5, 3.5, 4.75, 6.0];
 /// A spot farther than this from her: both walk there before the scene starts.
 const WALK_TO_SPOT_M: f32 = 0.6;
+/// He stands over a knocked-out woman this long before helping her up.
+const HELP_MS: u64 = 1_500;
+/// Her get-up after she is woken, before he asks.
+const GETUP_MS: u64 = 3_500;
+/// He gives up when she is still down after this long.
+const HELP_GIVE_UP_MS: u64 = 12_000;
 /// Both within this of the spot: start.
 const AT_SPOT_M: f32 = 1.0;
 /// Longest walk to the spot; then the scene starts there anyway (the actors are placed on it).
@@ -613,23 +622,55 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 st.finish(pair, now_ms, t, 0, "lost track");
                 return;
             };
-            if mpos.dist(fpos) <= ASK_M {
+            if mpos.dist(fpos) <= ASK_M && !pair.player && rva::is_ped_knocked_out(pair.female.ped) {
+                // She is out cold: he helps her up first, and only asks once she is on her feet.
                 // SAFETY: both live, script thread, lock held.
-                unsafe {
-                    rva::task_turn_ped_to_face_entity_locked(pair.male.ped, pair.female.ped, (ASK_MS + 1_000) as i32);
-                    if !pair.player {
-                        rva::task_turn_ped_to_face_entity_locked(pair.female.ped, pair.male.ped, (ASK_MS + 1_000) as i32);
-                    }
-                }
-                audio::request_ambient_speech(pair.male.ped, &[audio::CTX_GREET_FRIENDLY]);
-                st.phase = Phase::Asking { pair, until_ms: now_ms + ASK_MS };
-                tracing::info!("intimacy[npc_sex]: man {:#x} asks woman {:#x}", pair.male.ped, pair.female.ped);
+                unsafe { rva::task_turn_ped_to_face_entity_locked(pair.male.ped, pair.female.ped, (HELP_MS + GETUP_MS + 1_000) as i32) };
+                st.phase = Phase::Helping { pair, since_ms: now_ms, woke_ms: 0 };
+                tracing::info!("intimacy[npc_sex]: woman {:#x} is knocked out; man {:#x} helps her up", pair.female.ped, pair.male.ped);
+            } else if mpos.dist(fpos) <= ASK_M {
+                // SAFETY: both live, script thread, lock held.
+                unsafe { start_asking_locked(st, pair, now_ms) };
             } else if now_ms >= tasked_ms + RETASK_MS || fpos.dist(tasked_to) > RETASK_MOVED_M {
                 // SAFETY: live ped, script thread, lock held.
                 unsafe {
                     rva::task_follow_nav_mesh_to_coord_locked(pair.male.ped, fpos, t.npc_sex_approach_speed, WALK_TIMEOUT_MS, ASK_M * 0.6, rva::DEFAULT_NAVMESH_FINAL_HEADING);
                 }
                 st.phase = Phase::Approaching { pair, since_ms, tasked_ms: now_ms, tasked_to: fpos };
+            }
+        }
+        Phase::Helping { pair, since_ms, woke_ms } => {
+            if off || crate::is_scene_active() || !pair_ok(pair) {
+                let why = pair_problem(pair).unwrap_or(if off { "switched off" } else { "another scene started" });
+                st.finish(pair, now_ms, t, 0, &format!("interrupted while helping her up: {why}"));
+                return;
+            }
+            let down = rva::is_ped_knocked_out(pair.female.ped);
+            if now_ms > since_ms + HELP_GIVE_UP_MS && down {
+                st.finish(pair, now_ms, t, 0, "she would not come to");
+                return;
+            }
+            if woke_ms == 0 {
+                if now_ms >= since_ms + HELP_MS {
+                    // SAFETY: live ped, script thread, lock held.
+                    let woke = !down || unsafe { rva::wake_knocked_out_ped_locked(pair.female.ped) };
+                    if woke {
+                        tracing::info!("intimacy[npc_sex]: woman {:#x} gets back up", pair.female.ped);
+                        st.phase = Phase::Helping { pair, since_ms, woke_ms: now_ms };
+                    }
+                }
+            } else if now_ms >= woke_ms + GETUP_MS {
+                if down {
+                    // Still down: try once more (the give-up check above ends it in time).
+                    st.phase = Phase::Helping { pair, since_ms, woke_ms: 0 };
+                    return;
+                }
+                // On her feet: she waits for him, then he asks as usual (she may still say no).
+                // SAFETY: live peds, script thread, lock held.
+                unsafe {
+                    rva::set_ped_blocking_non_temp_events_locked(pair.female.ped, true);
+                    start_asking_locked(st, pair, now_ms);
+                }
             }
         }
         Phase::Asking { pair, until_ms } => {
@@ -748,6 +789,22 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
     }
 }
 
+/// He reached her (standing): both turn to each other and he asks.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`; both peds live.
+unsafe fn start_asking_locked(st: &mut State, pair: Pair, now_ms: u64) {
+    unsafe {
+        rva::task_turn_ped_to_face_entity_locked(pair.male.ped, pair.female.ped, (ASK_MS + 1_000) as i32);
+        if !pair.player {
+            rva::task_turn_ped_to_face_entity_locked(pair.female.ped, pair.male.ped, (ASK_MS + 1_000) as i32);
+        }
+    }
+    audio::request_ambient_speech(pair.male.ped, &[audio::CTX_GREET_FRIENDLY]);
+    st.phase = Phase::Asking { pair, until_ms: now_ms + ASK_MS };
+    tracing::info!("intimacy[npc_sex]: man {:#x} asks woman {:#x}", pair.male.ped, pair.female.ped);
+}
+
 /// Picks a nude woman near the player and the nearest free man near her, and sends him over.
 ///
 /// # Safety
@@ -768,7 +825,7 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
         let is_player = ped == player;
         if rva::is_ped_female_human(ped) {
             // Her clothes may be on VISF's record (she was stripped): that does not make her busy.
-            let free = if is_player { ask_player } else { crate::witness::can_be_tasked_any_outfit(ped) };
+            let free = if is_player { ask_player && !rva::is_ped_knocked_out(ped) } else { crate::witness::can_be_tasked_any_outfit(ped) };
             if free && pos.dist(ppos) <= t.npc_sex_radius_m && !on_cooldown(&st.women, ped, handle) && crate::undress::is_ped_nude(ped) {
                 women.push((who, pos, is_player));
             }
@@ -776,6 +833,7 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
             && rva::is_ped_male_human(ped)
             && !on_cooldown(&st.men, ped, handle)
             && crate::witness::can_be_tasked(ped)
+            && !rva::is_ped_knocked_out(ped)
             // SAFETY: live ped, script thread, natives lock held (this whole scan is locked).
             && (t.npc_sex_police_join || !unsafe { rva::is_cop_engaged_locked(ped) })
         {
@@ -803,8 +861,9 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
     let tasked = unsafe {
         rva::clear_ped_tasks_immediately_real_locked(male.ped, false);
         rva::set_ped_blocking_non_temp_events_locked(male.ped, true);
-        if !player_her {
-            // She stops where she is and waits for him instead of fleeing or walking off.
+        if !player_her && !rva::is_ped_knocked_out(female.ped) {
+            // She stops where she is and waits for him instead of fleeing or walking off. (A
+            // knocked-out woman is left as she lies; he helps her up when he gets there.)
             rva::clear_ped_tasks_immediately_real_locked(female.ped, false);
             rva::set_ped_blocking_non_temp_events_locked(female.ped, true);
         }
@@ -943,6 +1002,13 @@ mod tests {
         let at = find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 1.15, hit, floor).expect("room at the alley's end");
         // Beyond the old 1.6 m reach, toward the open end, within the 6 m search.
         assert!(at.y >= 2.5 && at.y <= 6.0 + 1e-4 && at.x.abs() < 1.0, "got ({}, {})", at.x, at.y);
+    }
+
+    #[test]
+    fn helping_her_up_fits_before_he_gives_up() {
+        // He waits, wakes her, lets her get up, and may retry once before giving up.
+        assert!(HELP_MS + GETUP_MS + HELP_MS + GETUP_MS <= HELP_GIVE_UP_MS + GETUP_MS);
+        assert!(HELP_MS + GETUP_MS < HELP_GIVE_UP_MS);
     }
 
     #[test]

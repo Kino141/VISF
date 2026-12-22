@@ -836,6 +836,15 @@ pub const ENTRY_SET_ENTITY_AS_MISSION_ENTITY: &[u8] = &[0x56, 0x57, 0x53, 0x48, 
 /// handler `0x143C13010`): `fn(&mut EntityRef16)`; zeroes the reference when it releases.
 pub const RVA_SET_ENTITY_AS_NO_LONGER_NEEDED: usize = 0x0155_6AB0;
 pub const ENTRY_SET_ENTITY_AS_NO_LONGER_NEEDED: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49, 0x08];
+/// `WAS_PED_KNOCKED_OUT` body (`0x144E71090`, via `0x140437440` from handler `0x144BDCE60`):
+/// `fn(entity_handle: u32) -> bool`, the ped's life-state byte `== 4` (knocked out; 5 / 6 are
+/// dying / dead, see `RVA_IS_PED_DEAD_OR_DYING`).
+pub const RVA_IS_PED_KNOCKED_OUT: usize = 0x04E7_1090;
+pub const ENTRY_IS_PED_KNOCKED_OUT: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0xA7, 0x28, 0xFB, 0xFF, 0x83, 0xF8, 0x04, 0x0F, 0x94, 0xC0];
+/// `_REMOVE_KNOCKED_OUT_STATE` body (`0x144BE5A30`, from handler `0x144BD3F60`):
+/// `fn(&EntityRef16)`; does nothing unless the ped is knocked out, then ends it so she gets up.
+pub const RVA_REMOVE_KNOCKED_OUT_STATE: usize = 0x04BE_5A30;
+pub const ENTRY_REMOVE_KNOCKED_OUT_STATE: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49, 0x08, 0x48, 0x89, 0x44, 0x24, 0x20];
 /// `IS_ENTITY_A_MISSION_ENTITY` body (`0x1420843F0`, from handler `0x143C0D820`):
 /// `fn(&EntityRef16) -> bool` (`(flags@0xE8 & 0x380000) == 0x180000`).
 pub const RVA_IS_ENTITY_A_MISSION_ENTITY: usize = 0x0208_43F0;
@@ -1709,6 +1718,8 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", RVA_SET_ENTITY_AS_MISSION_ENTITY, ENTRY_SET_ENTITY_AS_MISSION_ENTITY),
         ("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", RVA_SET_ENTITY_AS_NO_LONGER_NEEDED, ENTRY_SET_ENTITY_AS_NO_LONGER_NEEDED),
         ("ENTITY::IS_ENTITY_A_MISSION_ENTITY", RVA_IS_ENTITY_A_MISSION_ENTITY, ENTRY_IS_ENTITY_A_MISSION_ENTITY),
+        ("PED::WAS_PED_KNOCKED_OUT", RVA_IS_PED_KNOCKED_OUT, ENTRY_IS_PED_KNOCKED_OUT),
+        ("PED::_REMOVE_KNOCKED_OUT_STATE", RVA_REMOVE_KNOCKED_OUT_STATE, ENTRY_REMOVE_KNOCKED_OUT_STATE),
         ("GetPedVehicle", RVA_GET_PED_VEHICLE, ENTRY_GET_PED_VEHICLE),
         ("CVehicle::GetNumSeats", RVA_VEH_GET_NUM_SEATS, ENTRY_VEH_GET_NUM_SEATS),
         ("CVehicle::GetSeatManager", RVA_GET_SEAT_MANAGER, ENTRY_GET_SEAT_MANAGER),
@@ -3975,6 +3986,38 @@ pub fn is_ped_dead_or_dying(ped: usize) -> bool {
     let f: unsafe extern "win64" fn(u32) -> u8 =
         unsafe { std::mem::transmute(b + RVA_IS_PED_DEAD_OR_DYING) };
     unsafe { f(ped_ref) != 0 }
+}
+
+/// `ped` is knocked out (alive, down): life state 4. Read-only table lookup, any thread.
+pub fn is_ped_knocked_out(ped: usize) -> bool {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) {
+        return false;
+    }
+    let Some(handle) = (unsafe { rd::<u32>(ped + ENT_HANDLE_OFF) }) else { return false };
+    // SAFETY: body verified in `verify_all_entries`; it only indexes the life-state table.
+    unsafe {
+        let f: unsafe extern "win64" fn(u32) -> u8 = std::mem::transmute(b + RVA_IS_PED_KNOCKED_OUT);
+        f(handle) != 0
+    }
+}
+
+/// Ends `ped`'s knocked-out state so the game stands her up. No-op when she isn't knocked out.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+pub unsafe fn wake_knocked_out_ped_locked(ped: usize) -> bool {
+    let b = base();
+    if b == 0 || !is_ped_knocked_out(ped) {
+        return false;
+    }
+    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
+    // SAFETY: body verified in `verify_all_entries`; `r` is a live reference made this call.
+    unsafe {
+        let f: unsafe extern "win64" fn(*const EntityRef16) = std::mem::transmute(b + RVA_REMOVE_KNOCKED_OUT_STATE);
+        f(&r);
+    }
+    true
 }
 
 /// Read-only, 100% TLS-free lookup of the `CVehicle*` `ped` is currently seated inside (`0x144DD7510`), or `None` if on foot.
