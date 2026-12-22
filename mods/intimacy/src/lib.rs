@@ -1483,6 +1483,7 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
         };
     }
     AMBIENT_ACTIVE.store(true, Ordering::Release);
+    AMBIENT_SENT_SPEED_BITS.store(0, Ordering::Relaxed);
     audio::start_scene_audio(male, female, &stage_id, &label, mouth, oral_role, speed, now);
     face::start_scene(&stage_id, &label, mouth, oral_role, speed, now);
     tracing::info!(
@@ -1817,6 +1818,18 @@ pub(crate) fn start_escort_scene(
     ok
 }
 
+/// NPC pair speed `elapsed_ms` into the scene: `start_speed`, eased (smoothstep) up to
+/// `high_speed` over `ramp_seconds`, then held.
+fn npc_sex_speed(elapsed_ms: u64, t: &tuning::Tuning) -> f32 {
+    let ramp_ms = (t.npc_sex_ramp_secs * 1_000.0).max(1.0);
+    let x = (elapsed_ms as f32 / ramp_ms).clamp(0.0, 1.0);
+    let e = x * x * (3.0 - 2.0 * x);
+    t.npc_sex_start_speed + (t.npc_sex_high_speed - t.npc_sex_start_speed) * e
+}
+
+/// Last speed sent to the voices and face for an NPC pair (bits of an `f32`; 0 = none yet).
+static AMBIENT_SENT_SPEED_BITS: AtomicU32 = AtomicU32::new(0);
+
 /// One frame of an ambient NPC scene. Returns `true` when the scene was stopped this frame.
 fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1: usize, ambient_until: u64) -> bool {
     // A deleted actor's slot can be reused within a frame, so `is_ped_live` alone is not enough.
@@ -1856,7 +1869,16 @@ fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1: usize, amb
             fs
         }
         None if GETUP_UNTIL_MS.load(Ordering::Acquire) != 0 => f32::from_bits(GETUP_SPEED_BITS.load(Ordering::Relaxed)),
-        None => speed,
+        None => {
+            // The ramp: voices and face follow in 0.05 steps, not every frame.
+            let sent = f32::from_bits(AMBIENT_SENT_SPEED_BITS.load(Ordering::Relaxed));
+            if (speed - sent).abs() >= 0.05 {
+                AMBIENT_SENT_SPEED_BITS.store(speed.to_bits(), Ordering::Relaxed);
+                audio::update_speed(speed);
+                face::update_speed(speed);
+            }
+            speed
+        }
     };
     skeleton::advance_clock(dt, speed);
     if skeleton::take_cabin_auto_dirty() {
@@ -1896,13 +1918,16 @@ fn tick_frame() {
     npc_sex::tick_frame(now);
 
     // Validate live actors while scene is running.
-    let (active, speed, actor0, actor1, ambient_until) = {
+    let (active, speed, actor0, actor1, ambient_until, started_ms) = {
         let Ok(s) = SESSION.lock() else { return };
-        (s.active, s.speed, s.actor0, s.actor1, s.ambient_until_ms)
+        (s.active, s.speed, s.actor0, s.actor1, s.ambient_until_ms, s.started_ms)
     };
     // Ambient NPC scene: when its time is up he finishes and they get up exactly as in the
     // player's scenes (finisher, get-up clip, `[getup]` / `[hurt_anim]` game animations), then it
     // ends. The player's camera, controls and prompts carry on as if no scene were running.
+    // NPC pairs start slow and quickly build to a high pace (`[npc_sex] start_speed / high_speed /
+    // ramp_seconds`) instead of playing the stage's own speed.
+    let speed = if ambient_until != 0 { npc_sex_speed(now.saturating_sub(started_ms), &tuning::get()) } else { speed };
     if active && ambient_until != 0 && tick_ambient(now, dt, speed, actor0, actor1, ambient_until) {
         return;
     }
@@ -4134,6 +4159,29 @@ mod getup_tests {
             // Starts low (kneeling / lying), ends standing (ped origin ~1 m above the feet).
             assert!(trans[0].z < -0.4, "start {:?}", trans[0]);
             assert!(trans.last().unwrap().z > -0.25, "end {:?}", trans.last());
+        }
+    }
+}
+
+#[cfg(test)]
+mod npc_speed_tests {
+    use super::*;
+
+    #[test]
+    fn npc_pace_starts_slow_builds_to_high_and_holds() {
+        let t = tuning::Tuning::DEFAULT;
+        assert!((npc_sex_speed(0, &t) - t.npc_sex_start_speed).abs() < 1e-4);
+        let ramp = (t.npc_sex_ramp_secs * 1_000.0) as u64;
+        let mid = npc_sex_speed(ramp / 2, &t);
+        assert!(mid > t.npc_sex_start_speed && mid < t.npc_sex_high_speed);
+        assert!((npc_sex_speed(ramp, &t) - t.npc_sex_high_speed).abs() < 1e-4);
+        assert!((npc_sex_speed(ramp * 10, &t) - t.npc_sex_high_speed).abs() < 1e-4, "held, never top speed");
+        assert!(t.npc_sex_high_speed < t.max_speed, "high, not the top");
+        let mut prev = 0.0;
+        for ms in (0..=ramp).step_by(100) {
+            let s = npc_sex_speed(ms, &t);
+            assert!(s >= prev - 1e-5, "never slows while building");
+            prev = s;
         }
     }
 }

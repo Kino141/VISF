@@ -1,6 +1,7 @@
 # VISF Changelog
 
 ## Unreleased
+- **NPC Pairs Build Up Their Pace:** NPC scenes no longer play at the stage's own speed. They start slow (0.6x) and ease up to a high pace (1.8x, below the 2.5x top) over 3 seconds, then keep it until he finishes. Their voices and faces follow the pace. New `[npc_sex]` keys: `start_speed`, `high_speed` and `ramp_seconds` (0 = straight to high_speed). Speeds stay within `[scene] min_speed` / `max_speed`. **Not verified in-game yet** (watch an NPC pair: slow for the first second, fast by about 3 s).
 - **Crowd Cheers at Sex (new `[sex_crowd]` section):** while a scene plays, yours or an NPC pair's, people on foot who can see it come over. They stand in a ring about 3.5 m from the pair, face her and cheer until it ends, then go back to what they were doing. The cheer is the Jack of Hearts club patrons' "Make It Rain" stand-and-cheer clips (the ones without the cash), cycled every 7 s. They use the same "can they see it" test as Bystanders Notice Nudity (in range, facing it or right next to it, no wall in between), and ignore everything else while they watch.
   - Up to 6 people (`max_people`, 0 = off), 2 more each second (`join_per_second`), from up to 25 m away (`radius_meters`). They stand `watch_meters` (3.5) away and jog over (`approach_speed`: 1 = walk, 2 = jog, 3 = sprint). `player_scenes` and `npc_scenes` (1 = yes) choose which scenes draw a crowd.
   - Venue staff, companions, protagonists, nude people and anyone already in the NPC pair never join. Nothing happens during dances and club shifts.

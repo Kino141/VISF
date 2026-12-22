@@ -194,6 +194,10 @@ pub struct Tuning {
     /// After a finished NPC scene she runs this far from him, as women run from Jason after a
     /// Quick Start (0 = she stays).
     pub npc_sex_run_away_m: f32,
+    /// Pace of an NPC pair: starts at `start_speed`, builds to `high_speed` over `ramp_secs`.
+    pub npc_sex_start_speed: f32,
+    pub npc_sex_high_speed: f32,
+    pub npc_sex_ramp_secs: f32,
     /// He gives up walking over after this long.
     pub npc_sex_approach_timeout_secs: u64,
     /// Move speed walking over (1 = walk, 2 = jog, 3 = sprint).
@@ -340,6 +344,9 @@ impl Tuning {
         npc_sex_female_cooldown_secs: 60,
         npc_sex_walk_away_m: 30.0,
         npc_sex_run_away_m: 45.0,
+        npc_sex_start_speed: 0.6,
+        npc_sex_high_speed: 1.8,
+        npc_sex_ramp_secs: 3.0,
         npc_sex_approach_timeout_secs: 25,
         npc_sex_approach_speed: 2.0,
         npc_sex_police_join: true,
@@ -577,6 +584,9 @@ impl Tuning {
             "npc_sex.female_cooldown_seconds" => self.npc_sex_female_cooldown_secs = u(v)?,
             "npc_sex.walk_away_meters" => self.npc_sex_walk_away_m = f(v)?,
             "npc_sex.run_away_meters" => self.npc_sex_run_away_m = f(v)?,
+            "npc_sex.start_speed" => self.npc_sex_start_speed = f(v)?,
+            "npc_sex.high_speed" => self.npc_sex_high_speed = f(v)?,
+            "npc_sex.ramp_seconds" => self.npc_sex_ramp_secs = f(v)?,
             "npc_sex.approach_timeout_seconds" => self.npc_sex_approach_timeout_secs = u(v)?,
             "sex_crowd.radius_meters" => self.crowd_radius_m = f(v)?,
             "sex_crowd.watch_meters" => self.crowd_watch_m = f(v)?,
@@ -699,6 +709,10 @@ impl Tuning {
         self.npc_sex_female_cooldown_secs = self.npc_sex_female_cooldown_secs.clamp(10, 3_600);
         self.npc_sex_walk_away_m = self.npc_sex_walk_away_m.clamp(5.0, 100.0);
         self.npc_sex_run_away_m = self.npc_sex_run_away_m.clamp(0.0, 150.0);
+        // Within the scene speed range; the pace never drops as it builds.
+        self.npc_sex_start_speed = self.npc_sex_start_speed.clamp(self.min_speed, self.max_speed);
+        self.npc_sex_high_speed = self.npc_sex_high_speed.clamp(self.npc_sex_start_speed, self.max_speed);
+        self.npc_sex_ramp_secs = self.npc_sex_ramp_secs.clamp(0.0, 30.0);
         self.npc_sex_approach_timeout_secs = self.npc_sex_approach_timeout_secs.clamp(5, 120);
         self.crowd_radius_m = self.crowd_radius_m.clamp(5.0, 60.0);
         self.crowd_watch_m = self.crowd_watch_m.clamp(2.0, 10.0);
@@ -1140,6 +1154,11 @@ fn tuning_ini_text() -> String {
          ; After a finished scene she sprints this far away from him, like women run from Jason\n\
          ; after a Quick Start (0 = she stays).\n\
          run_away_meters = {}\n\
+         ; Their pace: they start at start_speed and build to high_speed over ramp_seconds, then\n\
+         ; keep it (1 = normal speed; within [scene] min_speed - max_speed, 0.4 - 2.5 by default).\n\
+         start_speed = {}\n\
+         high_speed = {}\n\
+         ramp_seconds = {}\n\
          ; How he comes over: 1 = walk, 2 = jog, 3 = sprint. He drops whatever he was doing (even\n\
          ; fleeing or fighting) and ignores everything else until he leaves again.\n\
          approach_speed = {}\n\
@@ -1282,6 +1301,9 @@ fn tuning_ini_text() -> String {
         d.npc_sex_walk_away_m,
         d.npc_sex_approach_timeout_secs,
         d.npc_sex_run_away_m,
+        d.npc_sex_start_speed,
+        d.npc_sex_high_speed,
+        d.npc_sex_ramp_secs,
         d.npc_sex_approach_speed,
         u8::from(d.npc_sex_police_join),
         u8::from(d.npc_sex_ask_player),
