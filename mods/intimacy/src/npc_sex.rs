@@ -665,7 +665,13 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
             if free && pos.dist(ppos) <= t.npc_sex_radius_m && !on_cooldown(&st.women, ped, handle) && crate::undress::is_ped_nude(ped) {
                 women.push((who, pos, is_player));
             }
-        } else if !is_player && rva::is_ped_male_human(ped) && !on_cooldown(&st.men, ped, handle) && crate::witness::can_be_tasked(ped) {
+        } else if !is_player
+            && rva::is_ped_male_human(ped)
+            && !on_cooldown(&st.men, ped, handle)
+            && crate::witness::can_be_tasked(ped)
+            // SAFETY: live ped, script thread, natives lock held (this whole scan is locked).
+            && (t.npc_sex_police_join || !unsafe { rva::is_cop_engaged_locked(ped) })
+        {
             men.push((who, pos));
         }
     };
