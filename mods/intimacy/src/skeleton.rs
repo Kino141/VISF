@@ -530,6 +530,20 @@ impl ButtSpringSide {
     }
 }
 
+/// Plays the slap sound each time his hips meet hers on a vaginal/anal stage (every thrust).
+fn detect_slap(st: &mut DriverState) {
+    if !st.contact_mode.is_pelvic_penetration() {
+        return;
+    }
+    let (Some(p0), Some(p1)) = (actor_pelvis_world(0), actor_pelvis_world(1)) else { return };
+    let tune = crate::tuning::get();
+    let d = p0.sub(p1).len_sq().sqrt();
+    let dt = st.last_dt_secs.clamp(0.004, 0.05);
+    if let Some(s) = st.butt_phys.slap.step_with(d, dt, st.sim_frame, crate::now_ms(), 0.05, tune.slap_min_gap_ms) {
+        crate::slap::trigger(s);
+    }
+}
+
 /// Tracks inter-pelvis separation to detect crisp thrust bottom-out local minima for
 /// elastic glute slap shockwaves even when the female torso is braced still on a bed/table.
 struct ThrustImpactTracker {
@@ -554,6 +568,19 @@ impl ThrustImpactTracker {
     }
 
     fn step(&mut self, dist: f32, dt: f32, sim_frame: u64, now_ms: u64) -> Option<f32> {
+        self.step_with(dist, dt, sim_frame, now_ms, 0.09, 260)
+    }
+
+    /// [`Self::step`] with an explicit approach-speed threshold (m/s) and minimum gap between hits.
+    fn step_with(
+        &mut self,
+        dist: f32,
+        dt: f32,
+        sim_frame: u64,
+        now_ms: u64,
+        min_peak: f32,
+        min_gap_ms: u64,
+    ) -> Option<f32> {
         if !dist.is_finite() || !(0.05..=0.85).contains(&dist) {
             return None;
         }
@@ -581,8 +608,8 @@ impl ThrustImpactTracker {
         let mut fired = None;
         if smooth_v < -0.04 {
             self.peak_approach = self.peak_approach.max(-smooth_v);
-        } else if self.prev_vel < -0.025 && smooth_v >= -0.015 && self.peak_approach > 0.09 {
-            if now_ms.saturating_sub(self.last_impact_ms) >= 260 {
+        } else if self.prev_vel < -0.025 && smooth_v >= -0.015 && self.peak_approach > min_peak {
+            if now_ms.saturating_sub(self.last_impact_ms) >= min_gap_ms {
                 self.last_impact_ms = now_ms;
                 let strength = ((self.peak_approach - 0.07) / 0.45).clamp(0.45, 1.0);
                 fired = Some(strength);
@@ -597,6 +624,8 @@ impl ThrustImpactTracker {
 struct ButtPhysicsState {
     sides: [ButtSpringSide; 2],
     thrust: ThrustImpactTracker,
+    /// Separate hip-contact detector for the slap sound (runs with butt physics off too).
+    slap: ThrustImpactTracker,
 }
 
 impl ButtPhysicsState {
@@ -604,12 +633,14 @@ impl ButtPhysicsState {
         Self {
             sides: [ButtSpringSide::new(), ButtSpringSide::new()],
             thrust: ThrustImpactTracker::new(),
+            slap: ThrustImpactTracker::new(),
         }
     }
 
     fn reset(&mut self) {
         self.sides = [ButtSpringSide::new(), ButtSpringSide::new()];
         self.thrust = ThrustImpactTracker::new();
+        self.slap = ThrustImpactTracker::new();
     }
 }
 
@@ -2233,6 +2264,37 @@ static ACTOR_PELVIS_WORLD: [[AtomicU32; 3]; 2] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
 
+/// Returns the timestamp (`now_ms`) and normalized strength (`0.0..1.0`) of the latest
+/// thrust-impact peak (used by `camera.rs` for subtle SFM POV handheld lunge on hip-to-glute slam).
+pub fn last_thrust_impact() -> (u64, f32) {
+    let ms = LAST_THRUST_IMPACT_MS.load(Ordering::Acquire);
+    let strength = f32::from_bits(LAST_THRUST_IMPACT_STRENGTH_BITS.load(Ordering::Relaxed));
+    (ms, if strength.is_finite() { strength } else { 0.0 })
+}
+
+/// Where the penis is on her right now: her open mouth on a female-oral stage, else her vaginal /
+/// anal entrance on a penetration stage (`true` = mouth). `None` on other stages.
+pub fn contact_point_world() -> Option<(Vec3, bool)> {
+    let read = |w: &[AtomicU32; 3]| {
+        let v = Vec3::new(
+            f32::from_bits(w[0].load(Ordering::Relaxed)),
+            f32::from_bits(w[1].load(Ordering::Relaxed)),
+            f32::from_bits(w[2].load(Ordering::Relaxed)),
+        );
+        (v.x.is_finite() && v.y.is_finite() && v.z.is_finite() && (v.x != 0.0 || v.y != 0.0)).then_some(v)
+    };
+    let mouth_open = f32::from_bits(ORAL_MOUTH_OPEN_BITS.load(Ordering::Relaxed)) > 0.005;
+    if mouth_open && ORAL_MOUTH_TARGET_VALID.load(Ordering::Acquire) {
+        if let Some(v) = read(&ORAL_MOUTH_TARGET_W) {
+            return Some((v, true));
+        }
+    }
+    if VAGINAL_TARGET_VALID.load(Ordering::Acquire) {
+        return read(&VAGINAL_ENTRY_W).map(|v| (v, false));
+    }
+    None
+}
+
 /// Returns jitter-free sampled `.panim` pelvis world position for actor `0` or `1`.
 pub fn actor_pelvis_world(idx: usize) -> Option<Vec3> {
     if idx >= 2 || !ACTOR_PELVIS_VALID[idx].load(Ordering::Acquire) {
@@ -2267,6 +2329,28 @@ pub fn scene_look_center() -> Option<Vec3> {
         (Some(p), None) | (None, Some(p)) => Some(p.add(Vec3::new(0.0, 0.0, 0.12))),
         (None, None) => None,
     }
+}
+
+/// Returns the live 3D world distance (in meters) between both active actors' sampled `.panim`
+/// pelvis positions, used to fire animation-synced thrust/contact haptics on actual body impact.
+pub fn actor_pelvis_distance() -> Option<f32> {
+    if !ACTOR_PELVIS_VALID[0].load(Ordering::Acquire)
+        || !ACTOR_PELVIS_VALID[1].load(Ordering::Acquire)
+    {
+        return None;
+    }
+    let p0 = Vec3::new(
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][2].load(Ordering::Relaxed)),
+    );
+    let p1 = Vec3::new(
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][2].load(Ordering::Relaxed)),
+    );
+    let d = p0.dist(p1);
+    d.is_finite().then_some(d)
 }
 
 /// Stops overriding poses immediately and releases both actor skeletons back to vanilla animation.
@@ -2899,6 +2983,7 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
         // `BakedPlayback` 1:1 with zero runtime pose distortion or shoulder spaghetti!
         let _ = (apply_arm_torso_clearance as unsafe fn(usize, usize, &DriverState, i32), split);
         if idx == 1 {
+            detect_slap(&mut st);
             unsafe { publish_vaginal_target(skel, &st) };
             if st.oral_role.female_gives_oral() {
                 unsafe { publish_oral_mouth_target(skel, &st) };

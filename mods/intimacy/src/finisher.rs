@@ -6,16 +6,33 @@
 //!    (usually happy, sometimes disgusted), and the pair recover, the motion easing down to a
 //!    crawl with slow breathing sighs, before the scene ends normally. Pressing *End Scene* again
 //!    skips straight to the end. Toggle: `intimacy.finishers`.
-//! 2. **Jason's cut:** when the player is Jason and the encounter was free (not a bootycall,
-//!    escort job, strip-club VIP or Mandy mission scene, which have their own money flows), a
-//!    finished scene credits real Wallet cash through the same `AddItemAutoResolve` path the
-//!    escort and club payouts use. Amount grows with scene length. Choice: `intimacy.jason_pay`.
+//! 2. **Money after a finished scene** ([`scene_money`], all ranges in `intimacy-tuning.ini`, each
+//!    growing with scene length, through the same Wallet calls the escort and club payouts use):
+//!    - **Jason pays** (`[jason_pays]`): Pester dates, flirt pickups and Mandy. Fappages escorts
+//!      already charge their ad rate; scenes with Lucia are free.
+//!    - **Quick Start** (`[quick_start]`, [`mark_quick_start`]): an encounter started with the Quick
+//!      Start hotkey with anyone else pays the player a small amount, Jason or Lucia.
+//!      With `[jason_pays] enabled = 0`, free encounters pay *him* instead (**Jason's Cut**,
+//!      `intimacy.jason_pay` tiers), as before.
+//!    - **Lucia earns** (`[lucia_earns]`) from every Pester date and Fappages man.
+//!    - **Arranged scenes** (`[arrange]`, [`mark_arranged`]): Jason is paid for giving Lucia to a
+//!      client; Lucia is paid for offering a woman to Jason.
+//!    - Escort jobs, strip-club VIP and Mandy mission scenes keep their own money flows.
 //! 3. **Afterglow:** a finished scene makes the player invincible for a short time
 //!    (`CHealthData::SetInvincible`, the writer behind `SET_ENTITY_INVINCIBLE`). It is only cleared
 //!    if we set it, so mission or other mods' invincibility is left alone. Choice:
 //!    `intimacy.afterglow`.
 //! 4. **Relationship:** a finished scene between Jason and Lucia raises the game's Jason/Lucia
 //!    relationship score (`relationship_boost` points, through the game's own score setter).
+//! 6. **Aftermath (Jason, random encounters):** after a finished Quick Start scene with a random
+//!    stranger, everyone nearby panics and runs from him, as if he had fired a gun. See
+//!    [`queue_panic`].
+//! 5. **Mess:** as he finishes, a short white burst from his hips toward her, then for `[mess]
+//!    seconds` (default 60) slow white drops that cling to her pelvis, run down and fall off
+//!    (`style = drip`), following her even after the scene ends; `style = spray` keeps the old
+//!    re-sprayed patch. Only one-shot particle spawns at a point are available (the blood / bruise
+//!    decal system only paints red), so a drop is one tiny liquid particle re-emitted lower and
+//!    lower. See [`start_mess`] and [`drop_offset`].
 //!
 //! All numbers (timeline, payouts, Afterglow lengths, relationship points) come from
 //! `intimacy-tuning.ini` ([`crate::tuning`]). Rewards need at least `min_scene_seconds` of scene
@@ -23,7 +40,7 @@
 //! Cash and invincibility run on the script thread under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::audio::{CTX_MOAN_INTIMATE, CTX_PAIN_LOW, CTX_PAIN_MEDIUM, CTX_SIGH_HIGH, CTX_SIGH_LOW};
 
@@ -161,6 +178,7 @@ use crate::audio::{
     CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST, CTX_LAUGH_INTIMATE, CTX_SCREAM_PANIC_SHORT,
     CTX_WHIMPER,
 };
+use crate::math::Vec3;
 use crate::tuning::Tuning;
 
 /// Her second sound (the tone: a laugh or a curse) follows her yell by this much.
@@ -367,21 +385,36 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
     if !run.male_yelled && elapsed >= climax {
         run.male_yelled = true;
         crate::audio::request_ambient_speech(run.male, &[CTX_PAIN_MEDIUM, CTX_SCREAM_PANIC_SHORT, CTX_PAIN_LOW]);
+        if crate::audio::ped_is_jason(run.male) {
+            crate::sounds::fire(crate::sounds::Event::ClimaxMale);
+        }
         let how = match run.tone {
             Tone::Happy => "she loved it",
             Tone::Disgusted => "she's disgusted",
         };
         crate::scene_toast("INTIMACY", &format!("He finished - {how}"), 3.0);
+        start_mess(now_ms, run.male, run.female, &t);
         tracing::info!("intimacy[finisher]: climax (male ped {:#x}, her tone {:?})", run.male, run.tone);
     }
     let (yell, follow) = run.tone.female_lines();
+    // Her mouth on him (oral stage): her answer, its follow-up and her breath stay silent.
+    let her_mouth_busy = crate::audio::ped_mouth_busy(run.female);
     if !run.female_yelled && elapsed >= climax + t.partner_yell_delay_ms {
         run.female_yelled = true;
-        crate::audio::request_ambient_speech(run.female, &yell);
+        if her_mouth_busy {
+            tracing::info!("intimacy[finisher]: her answer skipped (mouth busy on an oral stage)");
+        } else {
+            crate::audio::request_ambient_speech(run.female, &yell);
+            if crate::audio::ped_is_lucia(run.female) {
+                crate::sounds::fire(crate::sounds::Event::ClimaxFemale);
+            }
+        }
     }
     if !skip && !run.female_toned && elapsed >= climax + t.partner_yell_delay_ms + FEMALE_TONE_FOLLOW_MS {
         run.female_toned = true;
-        crate::audio::request_ambient_speech(run.female, &follow);
+        if !her_mouth_busy {
+            crate::audio::request_ambient_speech(run.female, &follow);
+        }
     }
     if !skip && !run.male_breathed && elapsed >= climax + t.male_breath_ms {
         run.male_breathed = true;
@@ -389,7 +422,9 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
     }
     if !skip && !run.female_breathed && elapsed >= climax + t.female_breath_ms {
         run.female_breathed = true;
-        crate::audio::request_ambient_speech(run.female, &[CTX_SIGH_LOW, CTX_SIGH_HIGH]);
+        if !her_mouth_busy {
+            crate::audio::request_ambient_speech(run.female, &[CTX_SIGH_LOW, CTX_SIGH_HIGH]);
+        }
     }
     if elapsed >= total {
         *guard = None;
@@ -408,12 +443,118 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
 pub struct Completion {
     /// Scene time (including the finisher), in milliseconds.
     pub scene_ms: u64,
-    /// The player is Jason (the male `actor0`), not Lucia.
+    /// The player is Jason (not Lucia).
     pub player_is_jason: bool,
     /// Bootycall, escort job, strip-club VIP or Mandy mission scene (they have their own payouts).
     pub paid_or_mission: bool,
     /// The pair was Jason (`actor0`) and Lucia (`actor1`): the relationship gets a boost.
     pub jason_and_lucia: bool,
+    /// The bootycall companion's source, when it was a bootycall scene.
+    pub companion: Option<crate::bootycall::CompanionSource>,
+    /// The player arranged the scene and only watched.
+    pub arranged: Option<ArrangeKind>,
+    /// Started with the Quick Start hotkey.
+    pub quick_start: bool,
+}
+
+/// A scene the player set up between the other protagonist and a third ped (Arrange hotkey).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrangeKind {
+    /// Playing Jason: Lucia with a male client.
+    JasonGivesLucia,
+    /// Playing Lucia: Jason with a woman she found.
+    LuciaOffersGirl,
+}
+
+/// The arranged scene running now: `(kind, actor0, actor1)`.
+static ARRANGED: Mutex<Option<(ArrangeKind, usize, usize)>> = Mutex::new(None);
+
+/// The scene just started between `a0` and `a1` was arranged by the player.
+pub fn mark_arranged(kind: ArrangeKind, a0: usize, a1: usize) {
+    if let Ok(mut g) = ARRANGED.lock() {
+        *g = Some((kind, a0, a1));
+    }
+}
+
+/// Takes (and clears) the arranged kind if the scene between `a0` and `a1` was arranged.
+pub fn take_arranged(a0: usize, a1: usize) -> Option<ArrangeKind> {
+    let taken = ARRANGED.lock().ok().and_then(|mut g| g.take())?;
+    (taken.1 == a0 && taken.2 == a1).then_some(taken.0)
+}
+
+/// The Quick Start scene running now: `(actor0, actor1)`.
+static QUICK_START: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+
+/// The scene just started between `a0` and `a1` came from the Quick Start hotkey.
+pub fn mark_quick_start(a0: usize, a1: usize) {
+    if let Ok(mut g) = QUICK_START.lock() {
+        *g = Some((a0, a1));
+    }
+}
+
+/// Takes (and clears) the Quick Start mark; `true` if it was for the scene between `a0` and `a1`.
+pub fn take_quick_start(a0: usize, a1: usize) -> bool {
+    QUICK_START.lock().ok().and_then(|mut g| g.take()) == Some((a0, a1))
+}
+
+/// Who pays whom after a finished scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Money {
+    None,
+    /// The player receives this, with this toast title.
+    Earn(u32, &'static str),
+    /// The player pays this.
+    Pay(u32),
+}
+
+/// Decides the money for a finished scene (pure; `jitter` is any `u64`).
+pub fn scene_money(t: &Tuning, cut_tier: PayTier, c: &Completion, jitter: u64) -> Money {
+    use crate::bootycall::CompanionSource as Src;
+    let amount = |range: (u32, u32)| scaled_usd(t, range, c.scene_ms, jitter);
+    let earn = |range, title| match amount(range) {
+        0 => Money::None,
+        usd => Money::Earn(usd, title),
+    };
+    if let Some(kind) = c.arranged {
+        return match kind {
+            ArrangeKind::JasonGivesLucia => earn(t.arrange_lucia_pay, "LUCIA'S CLIENT PAID"),
+            ArrangeKind::LuciaOffersGirl => earn(t.arrange_girl_pay, "JASON'S GIRL PAID"),
+        };
+    }
+    if c.jason_and_lucia {
+        return Money::None;
+    }
+    // Quick Start with anyone who has no money flow of their own: a small take for the player.
+    if c.quick_start && c.companion.is_none() && !c.paid_or_mission {
+        return if c.player_is_jason {
+            earn(t.quick_jason_pay, "JASON'S TIP")
+        } else {
+            earn(t.quick_lucia_pay, "LUCIA'S TIP")
+        };
+    }
+    if !c.player_is_jason {
+        return match c.companion {
+            Some(Src::Pester) => earn(t.lucia_pester_pay, "PESTER DATE PAID"),
+            Some(Src::Fappages) => earn(t.lucia_fappages_pay, "FAPPAGES CLIENT PAID"),
+            _ => Money::None,
+        };
+    }
+    if t.jason_pays {
+        let pays = match c.companion {
+            Some(Src::Pester | Src::Flirt) => true,
+            Some(Src::Mandy) => t.jason_pays_mandy,
+            Some(Src::Fappages | Src::Story) => false,
+            None => !c.paid_or_mission,
+        };
+        return match (pays, amount(t.jason_pay)) {
+            (true, usd) if usd > 0 => Money::Pay(usd),
+            _ => Money::None,
+        };
+    }
+    if c.companion.is_none() && !c.paid_or_mission && cut_tier != PayTier::Off {
+        return earn(cut_tier.range(t), "JASON'S CUT");
+    }
+    Money::None
 }
 
 /// Scene time from its start stamp (`0` = unknown start, which earns nothing).
@@ -422,6 +563,9 @@ pub fn scene_time_ms(started_ms: u64, now_ms: u64) -> u64 {
 }
 
 static PENDING_PAY_USD: AtomicU32 = AtomicU32::new(0);
+static PENDING_PAY_TITLE: Mutex<&'static str> = Mutex::new("JASON'S CUT");
+/// Cash the player owes for a finished scene (Jason paying her).
+static PENDING_CHARGE_USD: AtomicU32 = AtomicU32::new(0);
 static PENDING_AFTERGLOW_MS: AtomicU64 = AtomicU64::new(0);
 static PENDING_RELATIONSHIP: AtomicI32 = AtomicI32::new(0);
 /// `now_ms` at which the running Afterglow expires (`0` = none).
@@ -439,8 +583,14 @@ static BUFF: Mutex<Option<Buff>> = Mutex::new(None);
 
 /// Payout for `scene_ms` of scene time: the tier's minimum at `min_scene_seconds`, rising
 /// linearly to its maximum at `full_pay_scene_seconds`, ±10% from `jitter` (any `u64`), rounded to $5.
+#[cfg(test)]
 fn payout_usd(tune: &Tuning, tier: PayTier, scene_ms: u64, jitter: u64) -> u32 {
-    let (lo, hi) = tier.range(tune);
+    scaled_usd(tune, tier.range(tune), scene_ms, jitter)
+}
+
+/// An amount in `(lo, hi)` dollars for `scene_ms` of scene time: `lo` at `min_scene_seconds`, rising
+/// linearly to `hi` at `full_pay_scene_seconds`, ±10% from `jitter` (any `u64`), rounded to $5.
+fn scaled_usd(tune: &Tuning, (lo, hi): (u32, u32), scene_ms: u64, jitter: u64) -> u32 {
     let min_ms = tune.min_scene_secs * 1000;
     let full_ms = (tune.full_pay_scene_secs * 1000).max(min_ms + 1);
     if hi == 0 || scene_ms < min_ms {
@@ -466,18 +616,19 @@ pub fn on_scene_completed(c: Completion, now_ms: u64) {
         return;
     }
     let tier = PayTier::from_idx(pay_tier_idx());
-    if c.player_is_jason && !c.paid_or_mission && tier != PayTier::Off {
-        let usd = payout_usd(&tune, tier, c.scene_ms, now_ms ^ c.scene_ms.rotate_left(17));
-        if usd > 0 {
+    match scene_money(&tune, tier, &c, now_ms ^ c.scene_ms.rotate_left(17)) {
+        Money::Earn(usd, title) => {
+            if let Ok(mut t) = PENDING_PAY_TITLE.lock() {
+                *t = title;
+            }
             PENDING_PAY_USD.fetch_add(usd, Ordering::AcqRel);
-            tracing::info!("intimacy[finisher]: queued Jason's cut +${usd} ({:?}, {} s scene)", tier, c.scene_ms / 1000);
+            tracing::info!("intimacy[finisher]: queued +${usd} ({title}, {} s scene)", c.scene_ms / 1000);
         }
-    } else {
-        tracing::info!(
-            "intimacy[finisher]: no payout (player_is_jason={}, paid_or_mission={}, tier={tier:?})",
-            c.player_is_jason,
-            c.paid_or_mission
-        );
+        Money::Pay(usd) => {
+            PENDING_CHARGE_USD.fetch_add(usd, Ordering::AcqRel);
+            tracing::info!("intimacy[finisher]: queued -${usd} (Jason pays her, {} s scene)", c.scene_ms / 1000);
+        }
+        Money::None => tracing::info!("intimacy[finisher]: no money for this scene ({c:?})"),
     }
     let glow = Afterglow::from_idx(afterglow_idx()).duration_ms(&tune);
     if glow > 0 {
@@ -489,13 +640,645 @@ pub fn on_scene_completed(c: Completion, now_ms: u64) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Mess (white burst + residue that sticks to her)
+
+/// Bursts as he finishes, this far apart.
+const MESS_BURST_GAP_MS: u64 = 260;
+const MESS_BURSTS: u8 = 3;
+/// Give up when the asset has not streamed in by then.
+const MESS_ASSET_TIMEOUT_MS: u64 = 6_000;
+/// An effect that reports failure this many times in a row is skipped for the next candidate.
+const MESS_FX_MAX_FAILS: u8 = 3;
+
+#[derive(Clone, Debug)]
+struct Mess {
+    male: usize,
+    female: usize,
+    asset: u32,
+    effects: Vec<u32>,
+    fx_idx: usize,
+    fx_fails: u8,
+    /// Every candidate failed: keep using the first one without trusting the result.
+    fx_blind: bool,
+    fx_logged: bool,
+    started_ms: u64,
+    asset_requested_ms: u64,
+    asset_ready: bool,
+    bursts_left: u8,
+    next_burst_ms: u64,
+    next_residue_ms: u64,
+    until_ms: u64,
+    burst_scale: f32,
+    residue_scale: f32,
+    residue_interval_ms: u64,
+    jitter: u32,
+    drip: bool,
+    drip_scale: f32,
+    drip_interval_ms: u64,
+    drip_fall_m: f32,
+    drip_hang_ms: u64,
+    next_drip_ms: u64,
+    drops: Vec<Drop>,
+    /// Where he finished on her, in world space at the climax (`true` = her mouth).
+    spot_at_climax: Option<(Vec3, bool)>,
+    /// That spot in her body frame, worked out on the first pump.
+    spot_local: Option<(Vec3, bool)>,
+    spot_resolved: bool,
+    stick_scale: f32,
+    stick_interval_ms: u64,
+    next_stick_ms: u64,
+}
+
+/// An orthonormal frame on her body built from three bone positions, so a point fixed on her skin
+/// can be followed with nothing but `GetEntityBonePosition` (which works during the scene and after
+/// it). Pelvic: pelvis, spine (up), thighs (side). Oral: head, neck (up), collarbones (side).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BodyFrame {
+    origin: Vec3,
+    x: Vec3,
+    y: Vec3,
+    z: Vec3,
+}
+
+impl BodyFrame {
+    /// From an origin, a rough up vector and a rough side vector (`None` if degenerate).
+    fn from_axes(origin: Vec3, up: Vec3, side: Vec3) -> Option<Self> {
+        if side.len_sq() < 1e-6 || up.len_sq() < 1e-6 {
+            return None;
+        }
+        let x = side.normalize();
+        let z = up.sub(x.scale(up.dot(x)));
+        if z.len_sq() < 1e-6 {
+            return None;
+        }
+        let z = z.normalize();
+        let y = z.cross(x);
+        Some(Self { origin, x, y, z })
+    }
+
+    fn of(ped: usize, oral: bool) -> Option<Self> {
+        let b = |n: &str| crate::rva::entity_bone_world_pos(ped, crate::math::joaat32(n));
+        if oral {
+            let head = b("SKEL_Head")?;
+            Self::from_axes(head, head.sub(b("SKEL_Neck0")?), b("SKEL_R_Clavicle")?.sub(b("SKEL_L_Clavicle")?))
+        } else {
+            let pelvis = b("SKEL_Pelvis")?;
+            Self::from_axes(pelvis, b("SKEL_Spine2")?.sub(pelvis), b("SKEL_R_Thigh")?.sub(b("SKEL_L_Thigh")?))
+        }
+    }
+
+    fn to_local(&self, w: Vec3) -> Vec3 {
+        let d = w.sub(self.origin);
+        Vec3::new(d.dot(self.x), d.dot(self.y), d.dot(self.z))
+    }
+
+    fn to_world(&self, l: Vec3) -> Vec3 {
+        self.origin.add(self.x.scale(l.x)).add(self.y.scale(l.y)).add(self.z.scale(l.z))
+    }
+}
+
+/// Farthest a captured spot may sit from its frame origin (else it was not on her; use her pelvis).
+const SPOT_MAX_DIST_M: f32 = 0.45;
+
+/// One falling drop: where it formed (world) and when.
+#[derive(Clone, Copy, Debug)]
+struct Drop {
+    at: Vec3,
+    born_ms: u64,
+    next_emit_ms: u64,
+}
+
+/// Most drops in the air at once.
+const MAX_DROPS: usize = 3;
+/// A drop is re-drawn this often while it clings and falls.
+const DROP_EMIT_EVERY_MS: u64 = 45;
+/// Fall acceleration of a drop (m/s^2): well below gravity, so it slides off thick and slow.
+const DROP_ACCEL: f32 = 2.6;
+
+/// How far below where it formed a drop is `age_ms` after forming: it clings for `hang_ms`
+/// (sagging 1 cm), then accelerates down. `None` once it has fallen `fall_m` (gone).
+fn drop_offset(age_ms: u64, hang_ms: u64, fall_m: f32) -> Option<f32> {
+    if age_ms < hang_ms {
+        return Some(0.01 * age_ms as f32 / hang_ms.max(1) as f32);
+    }
+    let t = (age_ms - hang_ms) as f32 / 1000.0;
+    let d = 0.01 + 0.5 * DROP_ACCEL * t * t;
+    (d < fall_m).then_some(d)
+}
+
+static MESS: Mutex<Option<Mess>> = Mutex::new(None);
+static MESS_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Starts the mess as he finishes (a new one replaces any still running).
+fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
+    if t.mess_seconds == 0 || female == 0 {
+        return;
+    }
+    let effects = t.mess_effects();
+    if effects.is_empty() {
+        return;
+    }
+    let mess = Mess {
+        male,
+        female,
+        asset: t.mess_asset(),
+        effects,
+        fx_idx: 0,
+        fx_fails: 0,
+        fx_blind: false,
+        fx_logged: false,
+        started_ms: now_ms,
+        asset_requested_ms: 0,
+        asset_ready: false,
+        bursts_left: if t.mess_burst_scale > 0.0 { MESS_BURSTS } else { 0 },
+        next_burst_ms: now_ms,
+        next_residue_ms: now_ms + u64::from(MESS_BURSTS) * MESS_BURST_GAP_MS,
+        until_ms: now_ms + t.mess_seconds * 1000,
+        burst_scale: t.mess_burst_scale,
+        residue_scale: t.mess_residue_scale,
+        residue_interval_ms: t.mess_residue_interval_ms,
+        jitter: (now_ms as u32) | 1,
+        drip: t.mess_drip,
+        drip_scale: t.drip_scale,
+        drip_interval_ms: t.drip_interval_ms,
+        drip_fall_m: t.drip_fall_m,
+        drip_hang_ms: t.drip_hang_ms,
+        // First drop as the burst ends.
+        next_drip_ms: now_ms + u64::from(MESS_BURSTS) * MESS_BURST_GAP_MS,
+        drops: Vec::new(),
+        spot_at_climax: crate::skeleton::contact_point_world(),
+        spot_local: None,
+        spot_resolved: false,
+        stick_scale: t.stick_scale,
+        stick_interval_ms: t.stick_interval_ms,
+        next_stick_ms: now_ms,
+    };
+    if let Ok(mut m) = MESS.lock() {
+        *m = Some(mess);
+        MESS_PENDING.store(true, Ordering::Release);
+        tracing::info!("intimacy[mess]: started ({} s on her)", t.mess_seconds);
+    }
+}
+
+/// Euler degrees `(pitch, roll, yaw)` that point an effect's +Y along `dir`.
+fn aim_rot_deg(dir: Vec3) -> Vec3 {
+    let horiz = (dir.x * dir.x + dir.y * dir.y).sqrt();
+    if horiz < 1e-4 && dir.z.abs() < 1e-4 {
+        return Vec3::ZERO;
+    }
+    let yaw = (-dir.x).atan2(dir.y).to_degrees();
+    let pitch = dir.z.atan2(horiz).to_degrees();
+    Vec3::new(pitch, 0.0, yaw)
+}
+
+/// Spawns the current candidate effect; on repeated failure moves to the next one.
+unsafe fn mess_emit(m: &mut Mess, pos: Vec3, rot: Vec3, scale: f32) {
+    let fx = m.effects[m.fx_idx];
+    let Some(ok) = (unsafe { crate::rva::spawn_ptfx_at_coord_checked_locked(m.asset, fx, pos, rot, scale) }) else {
+        return;
+    };
+    if ok || m.fx_blind {
+        m.fx_fails = 0;
+        if !m.fx_logged {
+            m.fx_logged = true;
+            tracing::info!(
+                "intimacy[mess]: effect #{} ({fx:#010x}) {}",
+                m.fx_idx + 1,
+                if ok { "spawned" } else { "in use (unconfirmed)" }
+            );
+        }
+        return;
+    }
+    m.fx_fails += 1;
+    if m.fx_fails < MESS_FX_MAX_FAILS {
+        return;
+    }
+    tracing::warn!("intimacy[mess]: effect #{} ({fx:#010x}) did not spawn; trying the next one", m.fx_idx + 1);
+    m.fx_fails = 0;
+    m.fx_idx += 1;
+    if m.fx_idx >= m.effects.len() {
+        tracing::warn!(
+            "intimacy[mess]: none of the {} effects confirmed; using the first anyway (set [mess] effects in intimacy-tuning.ini)",
+            m.effects.len()
+        );
+        m.fx_idx = 0;
+        m.fx_blind = true;
+    }
+}
+
+/// Runs the mess: streams the asset, fires the bursts, keeps the residue on her.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn pump_mess_locked(now_ms: u64) {
+    let Ok(mut guard) = MESS.lock() else { return };
+    let Some(m) = guard.as_mut() else {
+        MESS_PENDING.store(false, Ordering::Release);
+        return;
+    };
+    if now_ms >= m.until_ms || !crate::rva::is_ped_live(m.female) {
+        tracing::info!("intimacy[mess]: ended");
+        *guard = None;
+        MESS_PENDING.store(false, Ordering::Release);
+        return;
+    }
+    if !m.asset_ready {
+        if unsafe { crate::rva::has_named_ptfx_asset_loaded_locked(m.asset) } {
+            m.asset_ready = true;
+        } else {
+            if now_ms.saturating_sub(m.started_ms) >= MESS_ASSET_TIMEOUT_MS {
+                tracing::warn!("intimacy[mess]: PTFX asset {:#010x} never loaded; no mess", m.asset);
+                *guard = None;
+                MESS_PENDING.store(false, Ordering::Release);
+                return;
+            }
+            if m.asset_requested_ms == 0 || now_ms.saturating_sub(m.asset_requested_ms) >= 1_000 {
+                m.asset_requested_ms = now_ms;
+                unsafe { crate::rva::request_named_ptfx_asset_locked(m.asset) };
+            }
+            return;
+        }
+    }
+    if !m.spot_resolved {
+        m.spot_resolved = true;
+        m.spot_local = m.spot_at_climax.and_then(|(w, oral)| {
+            let f = BodyFrame::of(m.female, oral)?;
+            let l = f.to_local(w);
+            (l.len_sq() <= SPOT_MAX_DIST_M * SPOT_MAX_DIST_M).then_some((l, oral))
+        });
+        tracing::info!(
+            "intimacy[mess]: on her {}",
+            match m.spot_local {
+                Some((l, true)) => format!("mouth (head frame {:.3},{:.3},{:.3})", l.x, l.y, l.z),
+                Some((l, false)) => format!("where he was (pelvis frame {:.3},{:.3},{:.3})", l.x, l.y, l.z),
+                None => "pelvis (no contact point on this stage)".to_owned(),
+            }
+        );
+    }
+    let pelvis = crate::math::joaat32("SKEL_Pelvis");
+    // The spot on her body where he finished, followed through her bones; else her pelvis.
+    let spot = m.spot_local.and_then(|(l, oral)| BodyFrame::of(m.female, oral).map(|f| f.to_world(l)));
+    let Some(her) = spot.or_else(|| crate::rva::entity_bone_world_pos(m.female, pelvis)) else { return };
+    if m.bursts_left > 0 && now_ms >= m.next_burst_ms {
+        m.bursts_left -= 1;
+        m.next_burst_ms = now_ms + MESS_BURST_GAP_MS;
+        let his = crate::rva::entity_bone_world_pos(m.male, pelvis).unwrap_or(her);
+        let dir = her.sub(his);
+        let from = his.add(dir.scale(0.35));
+        unsafe { mess_emit(m, from, aim_rot_deg(dir), m.burst_scale) };
+    }
+    if m.drip {
+        if m.stick_interval_ms != 0 && now_ms >= m.next_stick_ms {
+            m.next_stick_ms = now_ms + m.stick_interval_ms;
+            let j = next_jitter(m);
+            let jx = ((j & 0xFF) as f32 / 255.0 - 0.5) * 0.02;
+            let jy = (((j >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 0.02;
+            let scale = m.stick_scale;
+            unsafe { mess_emit(m, Vec3::new(her.x + jx, her.y + jy, her.z), Vec3::new(-90.0, 0.0, 0.0), scale) };
+        }
+        unsafe { pump_drips(m, now_ms, her) };
+        return;
+    }
+    if now_ms >= m.next_residue_ms {
+        m.next_residue_ms = now_ms + m.residue_interval_ms;
+        // Small wander around her pelvis so it reads as a patch, not a point.
+        m.jitter ^= m.jitter << 13;
+        m.jitter ^= m.jitter >> 17;
+        m.jitter ^= m.jitter << 5;
+        let jx = ((m.jitter & 0xFF) as f32 / 255.0 - 0.5) * 0.08;
+        let jy = (((m.jitter >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 0.08;
+        let at = Vec3::new(her.x + jx, her.y + jy, her.z + 0.02);
+        unsafe { mess_emit(m, at, Vec3::new(-90.0, 0.0, 0.0), m.residue_scale) };
+    }
+}
+
+/// Next value of the mess's xorshift jitter.
+fn next_jitter(m: &mut Mess) -> u32 {
+    m.jitter ^= m.jitter << 13;
+    m.jitter ^= m.jitter >> 17;
+    m.jitter ^= m.jitter << 5;
+    m.jitter
+}
+
+/// Forms new drops on her and draws the falling ones.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn pump_drips(m: &mut Mess, now_ms: u64, her: Vec3) {
+    if now_ms >= m.next_drip_ms && m.drops.len() < MAX_DROPS {
+        let j = next_jitter(m);
+        // On the stuck patch (a few cm around the spot); the next one 70-130% of the interval later.
+        let jx = ((j & 0xFF) as f32 / 255.0 - 0.5) * 0.04;
+        let jy = (((j >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 0.04;
+        let at = Vec3::new(her.x + jx, her.y + jy, her.z - 0.01);
+        m.drops.push(Drop { at, born_ms: now_ms, next_emit_ms: now_ms });
+        let spread = 0.7 + 0.6 * ((j >> 16) & 0xFF) as f32 / 255.0;
+        m.next_drip_ms = now_ms + (m.drip_interval_ms as f32 * spread) as u64;
+    }
+    let (hang, fall, scale) = (m.drip_hang_ms, m.drip_fall_m, m.drip_scale);
+    let mut emits = Vec::new();
+    m.drops.retain_mut(|d| {
+        let Some(dz) = drop_offset(now_ms.saturating_sub(d.born_ms), hang, fall) else { return false };
+        if now_ms >= d.next_emit_ms {
+            d.next_emit_ms = now_ms + DROP_EMIT_EVERY_MS;
+            emits.push(Vec3::new(d.at.x, d.at.y, d.at.z - dz));
+        }
+        true
+    });
+    for at in emits {
+        // Aimed straight down so the particle trails under the drop.
+        unsafe { mess_emit(m, at, Vec3::new(-90.0, 0.0, 0.0), scale) };
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// After-scene game animations (`[getup]` female_* / male_*, `[hurt_anim]`)
+
+/// One queued after-scene animation.
+#[derive(Clone, Copy, Debug)]
+struct AfterAnimReq {
+    ped: usize,
+    /// For the log, e.g. "female getup".
+    who: &'static str,
+    anim: crate::tuning::GameAnim,
+    not_before_ms: u64,
+    requested: bool,
+    /// Gives up after this (dictionary never streamed in).
+    deadline_ms: u64,
+}
+
+static AFTER_ANIMS: Mutex<Vec<AfterAnimReq>> = Mutex::new(Vec::new());
+static AFTER_ANIMS_PENDING: AtomicBool = AtomicBool::new(false);
+const AFTER_ANIM_STREAM_TIMEOUT_MS: u64 = 5_000;
+/// Game get-ups start this long after the scene ends: after the actors are unlocked (their tasks
+/// cleared ~220 ms after the clothing restore), so nothing cancels them.
+const GAME_GETUP_DELAY_MS: u64 = 450;
+
+/// Per actor (female, male): the `[getup]` dictionary last looked up on the script thread
+/// (low 32 bits), bit 32 = it exists. `u64::MAX` = not looked up yet.
+static GETUP_DICT_SEEN: [AtomicU64; 2] = [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)];
+static GETUP_DICT_CHECKED_MS: AtomicU64 = AtomicU64::new(0);
+/// Missing dictionaries are looked up again this often (one may only be known once the game has
+/// loaded far enough).
+const GETUP_DICT_RECHECK_MS: u64 = 5_000;
+
+fn getup_dict_exists(i: usize, dict: u32) -> bool {
+    let v = GETUP_DICT_SEEN[i].load(Ordering::Acquire);
+    v != u64::MAX && v as u32 == dict && v & (1 << 32) != 0
+}
+
+/// `true` when a `[getup]` game animation is complete for either actor AND its dictionary exists in
+/// the game: the built-in get-up clip is then skipped and the game's plays after the scene
+/// instead. A dictionary that is missing (or not looked up yet) leaves the built-in clip on.
+pub fn game_getup_configured() -> bool {
+    let t = crate::tuning::get();
+    (t.getup_female.is_complete() && getup_dict_exists(0, t.getup_female.dict))
+        || (t.getup_male.is_complete() && getup_dict_exists(1, t.getup_male.dict))
+}
+
+/// Looks up the `[getup]` dictionaries (when they change, and missing ones every few seconds).
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn check_getup_dicts_locked(now_ms: u64) {
+    let t = crate::tuning::get();
+    let due = now_ms.saturating_sub(GETUP_DICT_CHECKED_MS.load(Ordering::Relaxed)) >= GETUP_DICT_RECHECK_MS;
+    for (i, who, a) in [(0, "female", t.getup_female), (1, "male", t.getup_male)] {
+        if !a.is_complete() {
+            continue;
+        }
+        let v = GETUP_DICT_SEEN[i].load(Ordering::Acquire);
+        let same = v != u64::MAX && v as u32 == a.dict;
+        if same && (v & (1 << 32) != 0 || !due) {
+            continue;
+        }
+        let exists = unsafe { crate::rva::does_anim_dict_exist_locked(a.dict) };
+        GETUP_DICT_SEEN[i].store(u64::from(a.dict) | (u64::from(exists) << 32), Ordering::Release);
+        if !same {
+            tracing::info!(
+                "intimacy[getup]: {who} [getup] dictionary {:#010x} {}",
+                a.dict,
+                if exists { "found: the game get-up replaces the built-in clip" } else { "not found: the built-in clip plays" }
+            );
+        }
+    }
+    if due {
+        GETUP_DICT_CHECKED_MS.store(now_ms, Ordering::Relaxed);
+    }
+}
+
+/// Queues the game animations for a scene that just ended (`male` = actor0, `female` = actor1):
+/// the `[getup]` ones when `with_getup`, then the `[hurt_anim]` ones. Complete entries play;
+/// half-filled ones are only looked up (the log says what each hash is); empty ones are ignored.
+pub fn queue_after_scene_anims(now_ms: u64, male: usize, female: usize, with_getup: bool) {
+    let t = crate::tuning::get();
+    let mut list = Vec::new();
+    if with_getup {
+        list.push((female, "female getup", t.getup_female, GAME_GETUP_DELAY_MS));
+        list.push((male, "male getup", t.getup_male, GAME_GETUP_DELAY_MS));
+    }
+    list.push((female, "female hurt", t.hurt_female, t.hurt_delay_ms));
+    list.push((male, "male hurt", t.hurt_male, t.hurt_delay_ms));
+    let Ok(mut q) = AFTER_ANIMS.lock() else { return };
+    q.clear();
+    for (ped, who, anim, delay) in list {
+        if ped == 0 || (!anim.is_complete() && !anim.is_partial()) {
+            continue;
+        }
+        let at = now_ms + delay;
+        q.push(AfterAnimReq { ped, who, anim, not_before_ms: at, requested: false, deadline_ms: at + AFTER_ANIM_STREAM_TIMEOUT_MS });
+    }
+    if !q.is_empty() {
+        AFTER_ANIMS_PENDING.store(true, Ordering::Release);
+        tracing::info!("intimacy[anim]: {} after-scene animation entr(ies) queued", q.len());
+    }
+}
+
+/// Streams and plays the queued after-scene animations, logging what each hash turned out to be.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn pump_after_anims_locked(now_ms: u64) {
+    let Ok(mut q) = AFTER_ANIMS.lock() else { return };
+    q.retain_mut(|r| {
+        if now_ms < r.not_before_ms {
+            return true;
+        }
+        let a = r.anim;
+        if !crate::rva::is_ped_live(r.ped) {
+            return false;
+        }
+        if !r.requested {
+            r.requested = true;
+            // Say what each hash is, so a hash of unknown kind can be put in the right slot.
+            let is_dict = |h: u32| h != 0 && unsafe { crate::rva::does_anim_dict_exist_locked(h) };
+            let kind = |h: u32| {
+                if h == 0 {
+                    "empty"
+                } else if is_dict(h) {
+                    "is a dictionary"
+                } else {
+                    "is not a dictionary (a clip?)"
+                }
+            };
+            tracing::info!(
+                "intimacy[anim]: {}: dict {:#010x} {} | clip {:#010x} {}",
+                r.who,
+                a.dict,
+                kind(a.dict),
+                a.clip,
+                kind(a.clip)
+            );
+            if !a.is_complete() {
+                tracing::info!(
+                    "intimacy[anim]: {}: needs both a dictionary and a clip; not used (playing as normal)",
+                    r.who
+                );
+                return false;
+            }
+            if !is_dict(a.dict) {
+                tracing::warn!("intimacy[anim]: {}: dictionary {:#010x} not found; skipped", r.who, a.dict);
+                return false;
+            }
+            unsafe { crate::rva::request_anim_dict_locked(a.dict) };
+        }
+        if !unsafe { crate::rva::has_anim_dict_loaded_locked(a.dict) } {
+            if now_ms >= r.deadline_ms {
+                tracing::warn!("intimacy[anim]: {}: dictionary {:#010x} never loaded; skipped", r.who, a.dict);
+                return false;
+            }
+            return true;
+        }
+        if unsafe { crate::rva::get_anim_clip_locked(a.dict, a.clip) } == 0 {
+            tracing::warn!(
+                "intimacy[anim]: {}: clip {:#010x} is not in dictionary {:#010x}; skipped",
+                r.who,
+                a.clip,
+                a.dict
+            );
+            return false;
+        }
+        let (phase, rate) = if a.reverse { (1.0, -1.0) } else { (0.0, 1.0) };
+        let ok = unsafe {
+            crate::rva::task_scripted_anim_phase_locked(r.ped, a.dict, a.clip, -1, 0, 0, 0.2, 0.5, phase, rate)
+        }
+        .is_some();
+        tracing::info!(
+            "intimacy[anim]: {}: playing {:#010x}/{:#010x}{} on ped {:#x} (ok={ok})",
+            r.who,
+            a.dict,
+            a.clip,
+            if a.reverse { " in reverse" } else { "" },
+            r.ped
+        );
+        false
+    });
+    if q.is_empty() {
+        AFTER_ANIMS_PENDING.store(false, Ordering::Release);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Aftermath of a random encounter
+
+/// The stranger picked by Quick Start for the current scene (`0` = not a random encounter).
+static RANDOM_PARTNER: AtomicUsize = AtomicUsize::new(0);
+/// `now_ms` at which the bystanders panic (`0` = nothing queued).
+static PANIC_AT_MS: AtomicU64 = AtomicU64::new(0);
+/// Most peds sent running in one panic.
+const PANIC_MAX_PEDS: usize = 5;
+/// Panic starts this long after the scene ends, once outfits and controls are restored.
+const PANIC_DELAY_MS: u64 = 900;
+
+/// Quick Start chose `ped`, a random stranger, as the partner.
+pub fn mark_random_partner(ped: usize) {
+    RANDOM_PARTNER.store(ped, Ordering::Release);
+}
+
+/// Takes (and clears) the random partner of the scene that just ended.
+pub fn take_random_partner() -> usize {
+    RANDOM_PARTNER.swap(0, Ordering::AcqRel)
+}
+
+/// Queues the bystander panic after Jason finishes with a random stranger.
+pub fn queue_panic(now_ms: u64) {
+    if crate::tuning::get().panic_radius_m <= 0.0 {
+        return;
+    }
+    PANIC_AT_MS.store(now_ms + PANIC_DELAY_MS, Ordering::Release);
+    tracing::info!("intimacy[aftermath]: bystander panic queued");
+}
+
+/// Where a ped at `pos` runs to: `dist` metres straight away from `from` (a fixed spread when
+/// standing on top of it).
+fn flee_target(pos: Vec3, from: Vec3, dist: f32, spread: u32) -> Vec3 {
+    let mut dx = pos.x - from.x;
+    let mut dy = pos.y - from.y;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 0.5 {
+        let a = (spread % 360) as f32 * std::f32::consts::PI / 180.0;
+        (dx, dy) = (a.cos(), a.sin());
+    } else {
+        (dx, dy) = (dx / len, dy / len);
+    }
+    Vec3::new(pos.x + dx * dist, pos.y + dy * dist, pos.z)
+}
+
+/// Sends everyone near the player running away from him.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn run_panic_locked() {
+    let tune = crate::tuning::get();
+    let Some(player) = crate::rva::local_player_ped() else { return };
+    let Some(ppos) = crate::rva::entity_world_pos(player) else { return };
+    let mut peds = Vec::new();
+    crate::rva::for_each_live_ped(player, |ped, pos, _| {
+        if pos.dist(ppos) <= tune.panic_radius_m
+            && !crate::rva::is_ped_dead_or_dying(ped)
+            && crate::rva::ped_current_vehicle(ped).is_none()
+            && !crate::rva::is_jason_ped(ped)
+            && !crate::rva::is_lucia_ped(ped)
+        {
+            peds.push((ped, pos));
+        }
+    });
+    peds.sort_by(|a, b| a.1.dist(ppos).total_cmp(&b.1.dist(ppos)));
+    peds.truncate(PANIC_MAX_PEDS);
+    let mut sent = 0;
+    for (i, &(ped, pos)) in peds.iter().enumerate() {
+        let to = flee_target(pos, ppos, tune.panic_flee_m, (i as u32).wrapping_mul(137));
+        unsafe {
+            let _ = crate::rva::set_ped_blocking_non_temp_events_locked(ped, false);
+            let _ = crate::rva::clear_ped_tasks_real_locked(ped);
+            if crate::rva::task_follow_nav_mesh_to_coord_locked(ped, to, 3.0, 20_000, 2.0, crate::rva::DEFAULT_NAVMESH_FINAL_HEADING) {
+                sent += 1;
+            }
+        }
+    }
+    if sent > 0 {
+        crate::scene_toast("PANIC", &format!("{sent} bystander(s) ran"), 3.0);
+    }
+    tracing::info!("intimacy[aftermath]: {sent} of {} ped(s) within {} m sent running", peds.len(), tune.panic_radius_m);
+}
+
 /// Script-thread work is pending: a payout, a relationship boost, a new Afterglow, or an Afterglow
 /// to expire.
 pub fn has_script_work() -> bool {
+    let panic_at = PANIC_AT_MS.load(Ordering::Acquire);
+    if panic_at != 0 && crate::now_ms() >= panic_at {
+        return true;
+    }
     if PENDING_PAY_USD.load(Ordering::Acquire) != 0
+        || PENDING_CHARGE_USD.load(Ordering::Acquire) != 0
         || PENDING_AFTERGLOW_MS.load(Ordering::Acquire) != 0
         || PENDING_RELATIONSHIP.load(Ordering::Acquire) != 0
+        || MESS_PENDING.load(Ordering::Acquire)
     {
+        return true;
+    }
+    if AFTER_ANIMS_PENDING.load(Ordering::Acquire) {
         return true;
     }
     let until = AFTERGLOW_UNTIL_MS.load(Ordering::Acquire);
@@ -511,7 +1294,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     if usd != 0 {
         match unsafe { crate::rva::add_player_cash_locked(usd) } {
             Some(r) => {
-                crate::scene_toast("JASON'S CUT", &format!("+${usd}"), 3.5);
+                let title = PENDING_PAY_TITLE.lock().map_or("PAID", |t| *t);
+                crate::scene_toast(title, &format!("+${usd}"), 3.5);
+                crate::sounds::fire(crate::sounds::Event::Paid);
                 tracing::info!(
                     "intimacy[finisher]: credited +${usd} (Wallet {} -> {})",
                     r.before.sp_96f2,
@@ -520,6 +1305,36 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             None => tracing::warn!("intimacy[finisher]: add_player_cash_locked(+${usd}) failed; payout dropped"),
         }
+    }
+
+    let owed = PENDING_CHARGE_USD.swap(0, Ordering::AcqRel);
+    if owed != 0 {
+        match unsafe { crate::rva::remove_player_cash_locked(owed) } {
+            Some(r) if r.deducted_usd > 0 => {
+                crate::scene_toast("PAID HER", &format!("-${}", r.deducted_usd), 3.5);
+                tracing::info!("intimacy[finisher]: Jason paid ${} of ${owed} (Wallet {} -> {})", r.deducted_usd, r.before.sp_96f2, r.after_immediate.sp_96f2);
+            }
+            Some(_) => {
+                crate::scene_toast("PAID HER", "Wallet empty - she left unpaid", 3.5);
+                tracing::info!("intimacy[finisher]: Jason owed ${owed} but the Wallet is empty");
+            }
+            None => tracing::warn!("intimacy[finisher]: remove_player_cash_locked(-${owed}) failed; charge dropped"),
+        }
+    }
+
+    if MESS_PENDING.load(Ordering::Acquire) {
+        unsafe { pump_mess_locked(now_ms) };
+    }
+
+    if AFTER_ANIMS_PENDING.load(Ordering::Acquire) {
+        unsafe { pump_after_anims_locked(now_ms) };
+    }
+
+    unsafe { check_getup_dicts_locked(now_ms) };
+
+    let panic_at = PANIC_AT_MS.load(Ordering::Acquire);
+    if panic_at != 0 && now_ms >= panic_at && PANIC_AT_MS.compare_exchange(panic_at, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        unsafe { run_panic_locked() };
     }
 
     let points = PENDING_RELATIONSHIP.swap(0, Ordering::AcqRel);
@@ -593,6 +1408,119 @@ unsafe fn end_afterglow_locked() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn completion(player_is_jason: bool) -> Completion {
+        Completion {
+            scene_ms: 120_000,
+            player_is_jason,
+            paid_or_mission: false,
+            jason_and_lucia: false,
+            companion: None,
+            arranged: None,
+            quick_start: false,
+        }
+    }
+
+    #[test]
+    fn quick_start_pays_the_player_a_small_amount() {
+        use crate::bootycall::CompanionSource as Src;
+        let t = D;
+        let q = |jason| Completion { quick_start: true, ..completion(jason) };
+        let Money::Earn(usd, "JASON'S TIP") = scene_money(&t, PayTier::Off, &q(true), 7) else { panic!() };
+        assert!(usd >= t.quick_jason_pay.0.saturating_sub(5) && usd <= t.quick_jason_pay.1 + 30);
+        assert!(matches!(scene_money(&t, PayTier::Off, &q(false), 7), Money::Earn(_, "LUCIA'S TIP")));
+        // Jason no longer pays a Quick Start stranger; without the mark he still does.
+        assert!(matches!(scene_money(&t, PayTier::Off, &completion(true), 7), Money::Pay(_)));
+        // Companions keep their own flows, Jason & Lucia stay free.
+        let pester = Completion { companion: Some(Src::Pester), paid_or_mission: true, ..q(true) };
+        assert!(matches!(scene_money(&t, PayTier::Off, &pester, 7), Money::Pay(_)));
+        let lucia_pester = Completion { companion: Some(Src::Pester), paid_or_mission: true, ..q(false) };
+        assert!(matches!(scene_money(&t, PayTier::Off, &lucia_pester, 7), Money::Earn(_, "PESTER DATE PAID")));
+        assert_eq!(scene_money(&t, PayTier::Off, &Completion { jason_and_lucia: true, ..q(true) }, 7), Money::None);
+        // Zero amounts in the INI turn it off.
+        let off = Tuning { quick_jason_pay: (0, 0), ..D };
+        assert_eq!(scene_money(&off, PayTier::Off, &q(true), 7), Money::None);
+    }
+
+    #[test]
+    fn take_quick_start_only_matches_the_same_pair() {
+        mark_quick_start(1, 2);
+        assert!(!take_quick_start(1, 3));
+        assert!(!take_quick_start(1, 2), "cleared by the previous take");
+        mark_quick_start(5, 6);
+        assert!(take_quick_start(5, 6));
+    }
+
+    #[test]
+    fn jason_pays_for_free_encounters_but_not_lucia_or_fappages() {
+        use crate::bootycall::CompanionSource as Src;
+        let t = D;
+        let tier = PayTier::Normal;
+        let pays = |c: &Completion| matches!(scene_money(&t, tier, c, 7), Money::Pay(_));
+        // A free encounter (not Quick Start), Pester date, flirt pickup, Mandy.
+        assert!(pays(&completion(true)));
+        for src in [Src::Pester, Src::Flirt, Src::Mandy] {
+            assert!(pays(&Completion { companion: Some(src), paid_or_mission: true, ..completion(true) }), "{src:?}");
+        }
+        // Fappages already charged the ad rate; Lucia is free; escort/club/mission scenes have their own flow.
+        assert_eq!(scene_money(&t, tier, &Completion { companion: Some(Src::Fappages), ..completion(true) }, 7), Money::None);
+        assert_eq!(scene_money(&t, tier, &Completion { jason_and_lucia: true, ..completion(true) }, 7), Money::None);
+        assert_eq!(scene_money(&t, tier, &Completion { paid_or_mission: true, ..completion(true) }, 7), Money::None);
+        // pay_mandy = 0 lets Mandy off.
+        let free_mandy = Tuning { jason_pays_mandy: false, ..D };
+        assert_eq!(
+            scene_money(&free_mandy, tier, &Completion { companion: Some(Src::Mandy), ..completion(true) }, 7),
+            Money::None
+        );
+        // Amount stays inside the range.
+        let Money::Pay(usd) = scene_money(&t, tier, &completion(true), 7) else { panic!() };
+        assert!(usd >= t.jason_pay.0 - 5 && usd <= t.jason_pay.1 + 30);
+    }
+
+    #[test]
+    fn jasons_cut_returns_when_jason_pays_is_off() {
+        let t = Tuning { jason_pays: false, ..D };
+        assert!(matches!(scene_money(&t, PayTier::Normal, &completion(true), 7), Money::Earn(_, "JASON'S CUT")));
+        assert_eq!(scene_money(&t, PayTier::Off, &completion(true), 7), Money::None);
+    }
+
+    #[test]
+    fn lucia_earns_from_pester_and_fappages_only() {
+        use crate::bootycall::CompanionSource as Src;
+        let t = D;
+        let m = |src| scene_money(&t, PayTier::Normal, &Completion { companion: Some(src), paid_or_mission: true, ..completion(false) }, 7);
+        assert!(matches!(m(Src::Pester), Money::Earn(_, "PESTER DATE PAID")));
+        assert!(matches!(m(Src::Fappages), Money::Earn(_, "FAPPAGES CLIENT PAID")));
+        assert_eq!(m(Src::Story), Money::None);
+        assert_eq!(scene_money(&t, PayTier::Normal, &completion(false), 7), Money::None);
+    }
+
+    #[test]
+    fn arranged_scenes_pay_the_player() {
+        let t = D;
+        let j = Completion { arranged: Some(ArrangeKind::JasonGivesLucia), ..completion(true) };
+        let l = Completion { arranged: Some(ArrangeKind::LuciaOffersGirl), ..completion(false) };
+        assert!(matches!(scene_money(&t, PayTier::Off, &j, 7), Money::Earn(_, "LUCIA'S CLIENT PAID")));
+        assert!(matches!(scene_money(&t, PayTier::Off, &l, 7), Money::Earn(_, "JASON'S GIRL PAID")));
+    }
+
+    #[test]
+    fn take_arranged_only_matches_the_same_pair() {
+        mark_arranged(ArrangeKind::JasonGivesLucia, 1, 2);
+        assert_eq!(take_arranged(1, 3), None);
+        assert_eq!(take_arranged(1, 2), None, "cleared by the previous take");
+        mark_arranged(ArrangeKind::LuciaOffersGirl, 5, 6);
+        assert_eq!(take_arranged(5, 6), Some(ArrangeKind::LuciaOffersGirl));
+    }
+
+    #[test]
+    fn flee_target_points_away_from_the_player() {
+        let t = flee_target(Vec3::new(3.0, 4.0, 1.0), Vec3::ZERO, 40.0, 0);
+        assert!((t.x - 27.0).abs() < 1e-3 && (t.y - 36.0).abs() < 1e-3 && t.z == 1.0);
+        // On top of the player: still runs somewhere, the full distance.
+        let t = flee_target(Vec3::ZERO, Vec3::ZERO, 40.0, 90);
+        assert!((t.x.hypot(t.y) - 40.0).abs() < 1e-3);
+    }
 
     const D: Tuning = Tuning::DEFAULT;
 
@@ -669,6 +1597,54 @@ mod tests {
         }
         let custom = Tuning { pay_normal: (500, 1_000), ..D };
         assert_eq!(payout_usd(&custom, PayTier::Normal, full_ms, 500), 1_000);
+    }
+
+    #[test]
+    fn body_frame_round_trips_and_follows_the_body() {
+        let f = BodyFrame::from_axes(Vec3::new(1.0, 2.0, 1.0), Vec3::new(0.0, 0.1, 1.0), Vec3::new(1.0, 0.0, 0.05)).unwrap();
+        for v in [f.x, f.y, f.z] {
+            assert!((v.len_sq() - 1.0).abs() < 1e-5);
+        }
+        assert!(f.x.dot(f.y).abs() < 1e-5 && f.x.dot(f.z).abs() < 1e-5 && f.y.dot(f.z).abs() < 1e-5);
+        let p = Vec3::new(1.1, 2.15, 0.9);
+        let back = f.to_world(f.to_local(p));
+        assert!(back.dist(p) < 1e-5);
+        // She turns 90 degrees and moves: the spot turns and moves with her.
+        let turned = BodyFrame::from_axes(
+            Vec3::new(5.0, 5.0, 1.0),
+            Vec3::new(0.0, 0.1, 1.0).rotate_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(1.0, 0.0, 0.05).rotate_z(std::f32::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let moved = turned.to_world(f.to_local(p));
+        let expect = Vec3::new(5.0, 5.0, 1.0).add(p.sub(f.origin).rotate_z(std::f32::consts::FRAC_PI_2));
+        assert!(moved.dist(expect) < 1e-4, "{moved:?} vs {expect:?}");
+        assert!(BodyFrame::from_axes(Vec3::ZERO, Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn drops_cling_then_fall_faster_and_end() {
+        assert_eq!(drop_offset(0, 350, 0.35), Some(0.0));
+        let hang_end = drop_offset(349, 350, 0.35).unwrap();
+        assert!(hang_end <= 0.01, "barely sags while it clings");
+        let a = drop_offset(450, 350, 0.35).unwrap();
+        let b = drop_offset(550, 350, 0.35).unwrap();
+        let c = drop_offset(650, 350, 0.35).unwrap();
+        assert!(b - a < c - b, "accelerates");
+        // 0.35 m at 2.6 m/s^2 takes ~0.5 s after the hang.
+        assert!(drop_offset(350 + 450, 350, 0.35).is_some());
+        assert_eq!(drop_offset(350 + 600, 350, 0.35), None);
+    }
+
+    #[test]
+    fn mess_aims_along_the_direction() {
+        let r = aim_rot_deg(Vec3::new(0.0, 1.0, 0.0));
+        assert!(r.x.abs() < 1e-4 && r.z.abs() < 1e-4);
+        let r = aim_rot_deg(Vec3::new(1.0, 0.0, 0.0));
+        assert!((r.z + 90.0).abs() < 1e-3, "east is heading -90");
+        let r = aim_rot_deg(Vec3::new(0.0, 1.0, 1.0));
+        assert!((r.x - 45.0).abs() < 1e-3);
+        assert_eq!(aim_rot_deg(Vec3::ZERO), Vec3::ZERO);
     }
 
     #[test]

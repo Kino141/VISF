@@ -1307,6 +1307,33 @@ pub const MI_GENDER_FLAGS_OFF: usize = 0x294;
 pub const REQ_INFO_GENDER_FLAGS_OFF: usize = 0x2B;
 pub const PED_SPECIES_HUMAN: u32 = 0xF6A7_0676;
 
+/// Verified `ioPad` & `ioEffect` RVAs/offsets (`game_scarlett_master.exe` 1.0.2.1).
+/// NOTE: Chain the `.rdata` vtable slots (`RVA_PAD_UPDATE_SLOT` & `RVA_PAD_APPLY_SLOT`) rather
+/// than inline-detouring `RVA_PAD_APPLY` so plugins like `chainsaw.dll` still see pristine entry bytes.
+pub const RVA_PAD_UPDATE: usize = 0x007A_4150;
+pub const RVA_PAD_UPDATE_SLOT: usize = 0x065F_1CD0;
+pub const RVA_PAD_APPLY: usize = 0x00C1_6250;
+pub const RVA_PAD_APPLY_SLOT: usize = 0x065F_1CF0;
+/// `ioPad::m_isConnected` (`u8`), written every frame by `ioPad::SetConnected` (`0x141BCF170`)
+/// and checked at `0x1407A464C` (`cmp byte ptr [rsi + 0x45C], 1`); `+0x28` is skipped if
+/// `[0x149AB1CD8]` callback is NULL.
+pub const PAD_CONNECTED_OFF: usize = 0x045C;
+pub const PAD_LEFT_TRIGGER_OFF: usize = 0x48;
+pub const PAD_RIGHT_TRIGGER_OFF: usize = 0x4C;
+pub const PAD_LEFT_STICK_X_OFF: usize = 0x498;
+pub const PAD_LEFT_STICK_Y_OFF: usize = 0x49C;
+pub const PAD_RIGHT_STICK_X_OFF: usize = 0x4A0;
+pub const PAD_RIGHT_STICK_Y_OFF: usize = 0x4A4;
+pub const PAD_BUTTONS_OFF: usize = 0x4A8;
+/// `ioPad::m_curButtons` (`u32`), copied from `[pad + 0x4A8]` at `0x1407A4655` and read by `ioPadGameInput::GetBtn` (`0x1451A4683`).
+pub const PAD_CUR_BUTTONS_OFF: usize = 0x30;
+
+/// Verified in-image `.rdata` `ioEffect` vtables whose `vtable[1]` returns the effect kind (`2`, `3`, `5`, `8`).
+pub const RVA_EFFECT_VTBL_OFF: usize = 0x065F_0AD0;
+pub const RVA_EFFECT_VTBL_FEEDBACK: usize = 0x065F_0AF0;
+pub const RVA_EFFECT_VTBL_VIBRATION: usize = 0x065F_0B30;
+pub const RVA_EFFECT_VTBL_SLOPE: usize = 0x065F_0B90;
+
 #[inline]
 pub fn base() -> usize {
     BASE.load(Ordering::Acquire)
@@ -4858,6 +4885,12 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
         (crate::gamepad::BTN_RTHUMB, "INPUT_LOOK_BEHIND"),
         (crate::gamepad::BTN_DPAD_UP, "INPUT_PHONE"),
         (crate::gamepad::BTN_BACK, "INPUT_NEXT_CAMERA"),
+        // Relationship menu (`cash_menu.rs`): A = give all, B = close, D-pad Right = open/close.
+        (crate::gamepad::BTN_A, "INPUT_SPRINT"),
+        (crate::gamepad::BTN_A, "INPUT_JUMP"),
+        (crate::gamepad::BTN_B, "INPUT_RELOAD"),
+        (crate::gamepad::BTN_B, "INPUT_MELEE_ATTACK_ALTERNATE"),
+        (crate::gamepad::BTN_DPAD_RIGHT, "INPUT_SELECT_QUICKSELECT_SIDEARMS_RIGHT"),
     ];
     const KB_MOD_SUPPRESSIONS: &[(i32, &str)] = &[
         (0x09, "INPUT_OPEN_WHEEL_MENU"), // Tab
@@ -4875,7 +4908,7 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
         (b'F' as i32, "INPUT_ENTER"),
         (0x20, "INPUT_JUMP"), // Space
     ];
-    let mut resolved = [(0u16, 0u8); 24];
+    let mut resolved = [(0u16, 0u8); 32];
     let mut resolved_len = 0usize;
     let mut push_target = |target_name: &str| {
         if resolved_len >= resolved.len() {
@@ -4997,6 +5030,112 @@ pub unsafe fn add_player_cash_locked(amount_usd: u32) -> Option<CashAddResult> {
         requested_usd: amount_usd,
         op_id: out_op_id,
     })
+}
+
+// ============================================================================
+// Another ped's own cash (`cash_menu.rs`: Jason and Lucia give each other money)
+// ============================================================================
+
+/// `ped`'s own spendable-cash inventory: only when the game gives that ped an inventory of its own
+/// (not the player's, not the local fallback) that holds single-player currency. `None` = the ped
+/// has no wallet the game keeps for it. Script thread, under `RVA_NATIVES_LOCK`.
+pub unsafe fn own_cash_inventory_locked(ped: usize) -> Option<usize> {
+    let b = base();
+    if b == 0 || !is_valid_ptr(ped) {
+        return None;
+    }
+    let handle = unsafe { rd::<u32>(ped + ENT_HANDLE_OFF)? };
+    let get_ped_inv: unsafe extern "win64" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_PED_INVENTORY) };
+    let inv = unsafe { get_ped_inv(handle) };
+    if !is_valid_ptr(inv) {
+        return None;
+    }
+    let get_local_inv: unsafe extern "win64" fn() -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_LOCAL_INVENTORY) };
+    let local = unsafe { get_local_inv() };
+    let player_inv = local_player_ped().and_then(|p| unsafe { get_ped_or_local_inventory_locked(p) });
+    if inv == local || Some(inv) == player_inv {
+        return None;
+    }
+    let is_sp_fn: unsafe extern "win64" fn(usize) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_IS_SP_CURRENCY_INV) };
+    (unsafe { is_sp_fn(inv) } != 0).then_some(inv)
+}
+
+/// Spendable cash (`0x96F2_DE61`) in `inv`. Script thread, under `RVA_NATIVES_LOCK`.
+pub unsafe fn inventory_cash_locked(inv: usize) -> i64 {
+    let b = base();
+    if b == 0 || !is_valid_ptr(inv) {
+        return 0;
+    }
+    let get_bal: unsafe extern "win64" fn(usize, u32, u32) -> i64 =
+        unsafe { std::mem::transmute(b + RVA_GET_CURRENCY_BALANCE) };
+    unsafe { get_bal(inv, HASH_CURRENCY_CAT, HASH_SP_CASH_96F2) }
+}
+
+/// Adds `amount_usd` cash to `inv` (`AddItemAutoResolve`) and returns `(before, after)` as read back.
+/// Script thread, under `RVA_NATIVES_LOCK`.
+pub unsafe fn inventory_add_cash_locked(inv: usize, amount_usd: u32) -> Option<(i64, i64)> {
+    let b = base();
+    if b == 0 || amount_usd == 0 || !is_valid_ptr(inv) {
+        return None;
+    }
+    unsafe { item_def_mgr_find_locked(HASH_CURRENCY_CAT)? };
+    let before = unsafe { inventory_cash_locked(inv) };
+    let mut out_op_id: u32 = 0;
+    let flag: u8 = 0;
+    let add_auto: unsafe extern "win64" fn(usize, *mut u32, u32, i64, u32, *const u8) =
+        unsafe { std::mem::transmute(b + RVA_INV_ADD_ITEM_AUTO) };
+    unsafe { add_auto(inv, &mut out_op_id, HASH_CURRENCY_CAT, amount_usd as i64, INV_GRANT_REASON_DEFAULT, &flag) };
+    let after = unsafe { inventory_cash_locked(inv) };
+    tracing::info!("intimacy[cash]: AddItemAutoResolve inv={inv:#x} +${amount_usd} op_id=0x{out_op_id:08X} {before} -> {after}");
+    Some((before, after))
+}
+
+/// Removes up to `amount_usd` cash from `inv` (`RemoveItemAutoResolve`, clamped to its balance) and
+/// returns `(before, after)` as read back. Script thread, under `RVA_NATIVES_LOCK`.
+pub unsafe fn inventory_remove_cash_locked(inv: usize, amount_usd: u32) -> Option<(i64, i64)> {
+    let b = base();
+    if b == 0 || amount_usd == 0 || !is_valid_ptr(inv) {
+        return None;
+    }
+    unsafe { item_def_mgr_find_locked(HASH_CURRENCY_CAT)? };
+    let before = unsafe { inventory_cash_locked(inv) };
+    let take = compute_cash_deduction(amount_usd, before);
+    if take <= 0 {
+        return Some((before, before));
+    }
+    let mut out_op_id: u32 = 0;
+    let flag: u8 = 0;
+    let remove_auto: unsafe extern "win64" fn(usize, *mut u32, u32, i64, u32, u32, *const u8, u32) =
+        unsafe { std::mem::transmute(b + RVA_INV_REMOVE_ITEM_AUTO) };
+    unsafe {
+        remove_auto(
+            inv,
+            &mut out_op_id,
+            HASH_CURRENCY_CAT,
+            take,
+            INV_REMOVE_CONTAINER_FILTER,
+            INV_REMOVE_REASON_SPEND,
+            &flag,
+            0,
+        )
+    };
+    let after = unsafe { inventory_cash_locked(inv) };
+    tracing::info!("intimacy[cash]: RemoveItemAutoResolve inv={inv:#x} -${take} op_id=0x{out_op_id:08X} {before} -> {after}");
+    Some((before, after))
+}
+
+/// Jason and Lucia's relationship score (`None` when the manager is not up yet).
+/// Script thread, under `RVA_NATIVES_LOCK`.
+pub unsafe fn relationship_score_locked() -> Option<i32> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    let mgr = unsafe { rd::<usize>(b + RVA_TEMPERAMENT_MGR_PTR) }.filter(|&p| is_valid_ptr(p))?;
+    unsafe { rd::<i32>(mgr + MGR_REL_SCORE_OFF) }
 }
 
 // ============================================================================
@@ -5241,6 +5380,27 @@ pub unsafe fn task_scripted_anim_locked(
     blend_in_sec: f32,
     blend_out_sec: f32,
 ) -> Option<usize> {
+    unsafe {
+        task_scripted_anim_phase_locked(ped, dict_hash, clip_hash, duration_ms, flags1, flags2, blend_in_sec, blend_out_sec, 0.0, 1.0)
+    }
+}
+
+/// [`task_scripted_anim_locked`] with the clip's start `phase` (0..=1, `params.raw[0x10]`) and
+/// playback `rate` (`params.raw[0x14]`, 1.0 = normal). `phase = 1.0, rate = -1.0` asks for the clip
+/// played backwards; that the engine honours a negative rate here is not verified yet.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn task_scripted_anim_phase_locked(
+    ped: usize,
+    dict_hash: u32,
+    clip_hash: u32,
+    duration_ms: i32,
+    flags1: u64,
+    flags2: u64,
+    blend_in_sec: f32,
+    blend_out_sec: f32,
+    phase: f32,
+    rate: f32,
+) -> Option<usize> {
     let b = base();
     if b == 0 || !is_valid_ptr(ped) || dict_hash == 0 || clip_hash == 0 {
         return None;
@@ -5255,8 +5415,8 @@ pub unsafe fn task_scripted_anim_locked(
         let p = params.raw.as_mut_ptr();
         std::ptr::write_unaligned(p.add(0x08) as *mut u32, dict_hash);
         std::ptr::write_unaligned(p.add(0x0C) as *mut u32, clip_hash);
-        std::ptr::write_unaligned(p.add(0x10) as *mut f32, 0.0f32);
-        std::ptr::write_unaligned(p.add(0x14) as *mut f32, 1.0f32);
+        std::ptr::write_unaligned(p.add(0x10) as *mut f32, phase.clamp(0.0, 1.0));
+        std::ptr::write_unaligned(p.add(0x14) as *mut f32, rate);
         std::ptr::write_unaligned(p.add(0x18) as *mut f32, 1.0f32);
         std::ptr::write_unaligned(p.add(0x1C) as *mut u32, 0u32);
         std::ptr::write_unaligned(p.add(0x20) as *mut f32, blend_in_sec);
@@ -5810,6 +5970,41 @@ pub unsafe fn spawn_ptfx_at_coord_locked(
     true
 }
 
+/// Like [`spawn_ptfx_at_coord_locked`], but returns what the game reported:
+/// `START_PARTICLE_FX_NON_LOOPED_AT_COORD` returns a BOOL (`false` for an unknown effect name or an
+/// asset that is not loaded). `None` = not called (no script handler / bad input).
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`.
+pub unsafe fn spawn_ptfx_at_coord_checked_locked(
+    asset_hash: u32,
+    effect_hash: u32,
+    pos: Vec3,
+    rot_deg: Vec3,
+    scale: f32,
+) -> Option<bool> {
+    let b = base();
+    if b == 0
+        || asset_hash == 0
+        || effect_hash == 0
+        || !(pos.x.is_finite() && pos.y.is_finite() && pos.z.is_finite())
+        || !unsafe { has_current_script_handler_locked() }
+    {
+        return None;
+    }
+    #[repr(C, align(16))]
+    struct Vec4A([f32; 4]);
+    let p4 = Vec4A([pos.x, pos.y, pos.z, 0.0]);
+    let r4 = Vec4A([rot_deg.x, rot_deg.y, rot_deg.z, 0.0]);
+    let use_asset: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(b + RVA_USE_PTFX_ASSET) };
+    let start_fx: unsafe extern "win64" fn(u32, *const [f32; 4], *const [f32; 4], f32, u8, u8, u8, u32) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_START_PTFX_NL_COORD) };
+    unsafe {
+        use_asset(asset_hash);
+        Some(start_fx(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0) != 0)
+    }
+}
+
 // ============================================================================
 // Native Club Shift Staff Clearing, Scenario Blocking & Trespass Authorization
 // ============================================================================
@@ -6127,6 +6322,38 @@ pub fn remove_scenario_blocking_area_native(handle: i32) {
             std::mem::transmute(b + RVA_REMOVE_SCENARIO_BLOCKING_AREA);
         remove_area(handle);
     }
+}
+
+/// Verified build 1.0.2.1 `PAD::SET_CONTROL_SHAKE` (`0x04BD_F010`) — routes standard controller
+/// vibration through the engine's `ioPad` / Vodka rumble bridge for Xbox, Bluetooth DualSense,
+/// DualShock 4, and any non-USB-HD controller.
+const RVA_SET_PAD_SHAKE: usize = 0x04BD_F010;
+const ENTRY_SET_PAD_SHAKE: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x81, 0xF8, 0x00];
+static PAD_SHAKE_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_pad_shake(pad_idx: i32, duration_ms: i32, intensity: i32) {
+    let b = base();
+    if b == 0 || intensity <= 0 {
+        return;
+    }
+    let state = PAD_SHAKE_VERIFIED.load(Ordering::Acquire);
+    let ok = if state != 0 {
+        state == 2
+    } else {
+        let matched = unsafe {
+            let ptr = (b + RVA_SET_PAD_SHAKE) as *const u8;
+            is_valid_ptr(ptr as usize)
+                && std::slice::from_raw_parts(ptr, ENTRY_SET_PAD_SHAKE.len()) == ENTRY_SET_PAD_SHAKE
+        };
+        PAD_SHAKE_VERIFIED.store(if matched { 2 } else { 1 }, Ordering::Release);
+        matched
+    };
+    if !ok {
+        return;
+    }
+    let f: unsafe extern "win64" fn(i32, i32, i32) =
+        unsafe { std::mem::transmute(b + RVA_SET_PAD_SHAKE) };
+    unsafe { f(pad_idx, duration_ms.clamp(10, 500), intensity.clamp(0, 255)) };
 }
 
 #[cfg(test)]

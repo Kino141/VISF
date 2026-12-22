@@ -39,6 +39,23 @@ pub struct Tuning {
     pub female_breath_ms: u64,
     pub female_disgusted_chance: f32,
 
+    // [getup]
+    /// After the finisher, he gets up from a kneel and she from lying on her back before the scene ends.
+    pub getup: bool,
+    /// Get-up playback speed (1.0 = the clip's 7.0 s).
+    pub getup_speed: f32,
+
+    /// Game get-up animations (`[getup] female_* / male_*`); a complete one replaces the built-in clip.
+    pub getup_female: GameAnim,
+    pub getup_male: GameAnim,
+
+    // [hurt_anim]
+    /// Game animation each actor plays after getting up (female = actor1, male = actor0).
+    pub hurt_female: GameAnim,
+    pub hurt_male: GameAnim,
+    /// Wait after the scene ends before the hurt animations start.
+    pub hurt_delay_ms: u64,
+
     // [rewards]
     pub min_scene_secs: u64,
     pub full_pay_scene_secs: u64,
@@ -49,6 +66,88 @@ pub struct Tuning {
     pub afterglow_medium_secs: u64,
     pub afterglow_long_secs: u64,
     pub relationship_boost: i32,
+
+    // [jason_pays]
+    /// Jason pays the women he sleeps with (replaces Jason's Cut when on).
+    pub jason_pays: bool,
+    pub jason_pay: (u32, u32),
+    /// Mandy is paid too.
+    pub jason_pays_mandy: bool,
+
+    // [lucia_earns]
+    pub lucia_pester_pay: (u32, u32),
+    pub lucia_fappages_pay: (u32, u32),
+
+    // [arrange]
+    /// How close the other protagonist and the client must be.
+    pub arrange_radius_m: f32,
+    /// Jason's take when he gives Lucia to a client.
+    pub arrange_lucia_pay: (u32, u32),
+    /// Lucia's take when she offers a woman to Jason.
+    pub arrange_girl_pay: (u32, u32),
+
+    // [cash_menu]
+    /// Relationship menu (D-pad Right): Jason and Lucia give each other cash.
+    pub cash_menu: bool,
+    /// Dollars one RT / LT press moves.
+    pub cash_step_usd: u32,
+    /// Hold RT / LT this long before it repeats.
+    pub cash_hold_delay_ms: u64,
+    /// Then one step every this many ms.
+    pub cash_repeat_ms: u64,
+    /// How close the other protagonist must be.
+    pub cash_radius_m: f32,
+    /// The menu closes after this long without input.
+    pub cash_close_secs: u64,
+    /// `true` = the other protagonist's own game wallet when the game gives them one (else their
+    /// VISF purse); `false` = always the purse.
+    pub cash_partner_wallet_auto: bool,
+
+    // [quick_start]
+    /// Lucia's small take from a Quick Start (LB+D-pad Up / F8) encounter.
+    pub quick_lucia_pay: (u32, u32),
+    /// Jason's small take from a Quick Start encounter (instead of paying her).
+    pub quick_jason_pay: (u32, u32),
+    /// After Jason finishes a Quick Start scene, the woman keeps her clothes off.
+    pub quick_female_stays_nude: bool,
+
+    // [mess]
+    /// How long the white residue stays on her after he finishes (0 = no mess at all).
+    pub mess_seconds: u64,
+    pub mess_burst_scale: f32,
+    pub mess_residue_scale: f32,
+    pub mess_residue_interval_ms: u64,
+    /// `true` = slow drops that run down and fall off her (default); `false` = the old spray.
+    pub mess_drip: bool,
+    /// Size of one drop.
+    pub drip_scale: f32,
+    /// Average time between new drops.
+    pub drip_interval_ms: u64,
+    /// How far a drop falls before it is gone.
+    pub drip_fall_m: f32,
+    /// How long a drop clings before it falls.
+    pub drip_hang_ms: u64,
+    /// Size of the patch kept stuck on her where he finished (drip style).
+    pub stick_scale: f32,
+    /// How often that patch is redrawn (0 = no patch, drops only).
+    pub stick_interval_ms: u64,
+    /// PTFX asset hash (`0` = `core`).
+    pub mess_fx_asset: u32,
+    /// Effect hashes to try in order (`mess_fx_count == 0` = the built-in list, [`MESS_FX_DEFAULT`]).
+    pub mess_fx: [u32; MESS_FX_MAX],
+    pub mess_fx_count: u8,
+
+    // [sound]
+    /// Slap loudness (0 = off, 1 = full scale, above 1 = louder with soft clipping).
+    pub slap_volume: f32,
+    /// Shortest time between two slaps.
+    pub slap_min_gap_ms: u64,
+
+    // [aftermath]
+    /// After a random Quick Start encounter as Jason, peds this close run (0 = off).
+    pub panic_radius_m: f32,
+    /// How far they run.
+    pub panic_flee_m: f32,
 
     // [camera]
     pub pov_look_limit_deg: f32,
@@ -78,7 +177,18 @@ impl Tuning {
         female_breath_ms: 3_600,
         female_disgusted_chance: 0.3,
 
-        min_scene_secs: 30,
+        getup: true,
+        getup_speed: 1.0,
+
+        // The game's own get-up clips (hashes from the user; kind unconfirmed, see visf.log).
+        getup_female: GameAnim { dict: 0, clip: 0xCCB8_0502, reverse: true },
+        getup_male: GameAnim { dict: 0, clip: 0x173F_7AA1, reverse: true },
+
+        hurt_female: GameAnim::NONE,
+        hurt_male: GameAnim::NONE,
+        hurt_delay_ms: 600,
+
+        min_scene_secs: 10,
         full_pay_scene_secs: 300,
         pay_small: (20, 60),
         pay_normal: (50, 150),
@@ -87,6 +197,50 @@ impl Tuning {
         afterglow_medium_secs: 60,
         afterglow_long_secs: 120,
         relationship_boost: 3,
+
+        jason_pays: true,
+        jason_pay: (60, 250),
+        jason_pays_mandy: true,
+
+        lucia_pester_pay: (150, 400),
+        lucia_fappages_pay: (250, 700),
+
+        arrange_radius_m: 12.0,
+        arrange_lucia_pay: (300, 900),
+        arrange_girl_pay: (200, 600),
+
+        cash_menu: true,
+        cash_step_usd: 100,
+        cash_hold_delay_ms: 400,
+        cash_repeat_ms: 110,
+        cash_radius_m: 6.0,
+        cash_close_secs: 20,
+        cash_partner_wallet_auto: true,
+
+        quick_lucia_pay: (20, 80),
+        quick_jason_pay: (10, 50),
+        quick_female_stays_nude: true,
+
+        mess_seconds: 60,
+        mess_burst_scale: 0.6,
+        mess_residue_scale: 0.25,
+        mess_residue_interval_ms: 600,
+        mess_drip: true,
+        drip_scale: 0.12,
+        drip_interval_ms: 1_100,
+        drip_fall_m: 0.35,
+        drip_hang_ms: 350,
+        stick_scale: 0.06,
+        stick_interval_ms: 200,
+        mess_fx_asset: 0,
+        mess_fx: [0; MESS_FX_MAX],
+        mess_fx_count: 0,
+
+        slap_volume: 1.6,
+        slap_min_gap_ms: 150,
+
+        panic_radius_m: 25.0,
+        panic_flee_m: 45.0,
 
         pov_look_limit_deg: 70.0,
         pov_mouse_sensitivity: 1.0,
@@ -112,6 +266,10 @@ impl Tuning {
             }
             if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
                 section = name.trim().to_ascii_lowercase();
+                continue;
+            }
+            if section == "sounds" {
+                // Read by `sounds::load_config`.
                 continue;
             }
             let Some((k, v)) = line.split_once('=') else {
@@ -169,6 +327,25 @@ impl Tuning {
             "finisher.female_breath_ms" => self.female_breath_ms = u(v)?,
             "finisher.female_disgusted_chance" => self.female_disgusted_chance = f(v)?,
 
+            "getup.enabled" => self.getup = u(v)? != 0,
+            "getup.speed" => self.getup_speed = f(v)?,
+
+            "getup.female_dict" => self.getup_female.dict = anim_hash(v)?,
+            "getup.female_clip" => self.getup_female.clip = anim_hash(v)?,
+            "getup.female_reverse" => self.getup_female.reverse = u(v)? != 0,
+            "getup.male_dict" => self.getup_male.dict = anim_hash(v)?,
+            "getup.male_clip" => self.getup_male.clip = anim_hash(v)?,
+            "getup.male_reverse" => self.getup_male.reverse = u(v)? != 0,
+
+            // `[after_anim]` was this section's name in one earlier build.
+            "hurt_anim.female_dict" | "after_anim.female_dict" => self.hurt_female.dict = anim_hash(v)?,
+            "hurt_anim.female_clip" | "after_anim.female_clip" => self.hurt_female.clip = anim_hash(v)?,
+            "hurt_anim.female_reverse" | "after_anim.female_reverse" => self.hurt_female.reverse = u(v)? != 0,
+            "hurt_anim.male_dict" | "after_anim.male_dict" => self.hurt_male.dict = anim_hash(v)?,
+            "hurt_anim.male_clip" | "after_anim.male_clip" => self.hurt_male.clip = anim_hash(v)?,
+            "hurt_anim.male_reverse" | "after_anim.male_reverse" => self.hurt_male.reverse = u(v)? != 0,
+            "hurt_anim.delay_ms" | "after_anim.delay_ms" => self.hurt_delay_ms = u(v)?,
+
             "rewards.min_scene_seconds" => self.min_scene_secs = u(v)?,
             "rewards.full_pay_scene_seconds" => self.full_pay_scene_secs = u(v)?,
             "rewards.pay_small_min" => self.pay_small.0 = u(v)? as u32,
@@ -181,6 +358,84 @@ impl Tuning {
             "rewards.afterglow_medium_seconds" => self.afterglow_medium_secs = u(v)?,
             "rewards.afterglow_long_seconds" => self.afterglow_long_secs = u(v)?,
             "rewards.relationship_boost" => self.relationship_boost = i(v)?,
+
+            "jason_pays.enabled" => self.jason_pays = u(v)? != 0,
+            "jason_pays.min" => self.jason_pay.0 = u(v)? as u32,
+            "jason_pays.max" => self.jason_pay.1 = u(v)? as u32,
+            "jason_pays.pay_mandy" => self.jason_pays_mandy = u(v)? != 0,
+
+            "lucia_earns.pester_min" => self.lucia_pester_pay.0 = u(v)? as u32,
+            "lucia_earns.pester_max" => self.lucia_pester_pay.1 = u(v)? as u32,
+            "lucia_earns.fappages_min" => self.lucia_fappages_pay.0 = u(v)? as u32,
+            "lucia_earns.fappages_max" => self.lucia_fappages_pay.1 = u(v)? as u32,
+
+            "arrange.radius_meters" => self.arrange_radius_m = f(v)?,
+            "arrange.jason_gives_lucia_min" => self.arrange_lucia_pay.0 = u(v)? as u32,
+            "arrange.jason_gives_lucia_max" => self.arrange_lucia_pay.1 = u(v)? as u32,
+            "arrange.lucia_offers_girl_min" => self.arrange_girl_pay.0 = u(v)? as u32,
+            "arrange.lucia_offers_girl_max" => self.arrange_girl_pay.1 = u(v)? as u32,
+
+            "cash_menu.enabled" => self.cash_menu = u(v)? != 0,
+            "cash_menu.step_usd" => self.cash_step_usd = u(v)?.min(u64::from(u32::MAX)) as u32,
+            "cash_menu.hold_delay_ms" => self.cash_hold_delay_ms = u(v)?,
+            "cash_menu.repeat_ms" => self.cash_repeat_ms = u(v)?,
+            "cash_menu.radius_meters" => self.cash_radius_m = f(v)?,
+            "cash_menu.close_seconds" => self.cash_close_secs = u(v)?,
+            "cash_menu.partner_wallet" => {
+                self.cash_partner_wallet_auto = match v.trim().to_ascii_lowercase().as_str() {
+                    "auto" => true,
+                    "purse" => false,
+                    _ => return Err(format!("'{v}' is not auto or purse")),
+                }
+            }
+
+            "quick_start.lucia_min" => self.quick_lucia_pay.0 = u(v)? as u32,
+            "quick_start.lucia_max" => self.quick_lucia_pay.1 = u(v)? as u32,
+            "quick_start.jason_min" => self.quick_jason_pay.0 = u(v)? as u32,
+            "quick_start.jason_max" => self.quick_jason_pay.1 = u(v)? as u32,
+            "quick_start.female_stays_nude" => self.quick_female_stays_nude = u(v)? != 0,
+
+            "mess.seconds" => self.mess_seconds = u(v)?,
+            "mess.burst_scale" => self.mess_burst_scale = f(v)?,
+            "mess.residue_scale" => self.mess_residue_scale = f(v)?,
+            "mess.residue_interval_ms" => self.mess_residue_interval_ms = u(v)?,
+            "mess.style" => {
+                self.mess_drip = match v.trim().to_ascii_lowercase().as_str() {
+                    "drip" => true,
+                    "spray" => false,
+                    _ => return Err(format!("'{v}' is not drip or spray")),
+                }
+            }
+            "mess.drip_scale" => self.drip_scale = f(v)?,
+            "mess.drip_interval_ms" => self.drip_interval_ms = u(v)?,
+            "mess.drip_fall_meters" => self.drip_fall_m = f(v)?,
+            "mess.drip_hang_ms" => self.drip_hang_ms = u(v)?,
+            "mess.stick_scale" => self.stick_scale = f(v)?,
+            "mess.stick_interval_ms" => self.stick_interval_ms = u(v)?,
+            "mess.fx_asset" => {
+                let name = v.trim();
+                if name.is_empty() {
+                    return Err("empty asset name".to_owned());
+                }
+                self.mess_fx_asset = crate::math::joaat32(name);
+            }
+            "mess.effects" => {
+                let names: Vec<&str> = v.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+                if names.is_empty() {
+                    return Err("no effect names".to_owned());
+                }
+                self.mess_fx = [0; MESS_FX_MAX];
+                for (i, n) in names.iter().take(MESS_FX_MAX).enumerate() {
+                    self.mess_fx[i] = crate::math::joaat32(n);
+                }
+                self.mess_fx_count = names.len().min(MESS_FX_MAX) as u8;
+            }
+
+            "sound.slap_volume" => self.slap_volume = f(v)?,
+            "sound.slap_min_gap_ms" => self.slap_min_gap_ms = u(v)?,
+
+            "aftermath.panic_radius_meters" => self.panic_radius_m = f(v)?,
+            "aftermath.panic_flee_meters" => self.panic_flee_m = f(v)?,
 
             "camera.pov_look_limit_degrees" => self.pov_look_limit_deg = f(v)?,
             "camera.pov_mouse_sensitivity" => self.pov_mouse_sensitivity = f(v)?,
@@ -215,6 +470,8 @@ impl Tuning {
         self.male_breath_ms = self.male_breath_ms.min(60_000);
         self.female_breath_ms = self.female_breath_ms.min(60_000);
         self.female_disgusted_chance = self.female_disgusted_chance.clamp(0.0, 1.0);
+        self.getup_speed = self.getup_speed.clamp(0.25, 3.0);
+        self.hurt_delay_ms = self.hurt_delay_ms.clamp(250, 20_000);
 
         self.min_scene_secs = self.min_scene_secs.min(3_600);
         self.full_pay_scene_secs = self.full_pay_scene_secs.clamp(self.min_scene_secs + 1, 7_200);
@@ -226,10 +483,57 @@ impl Tuning {
         self.afterglow_long_secs = self.afterglow_long_secs.min(3_600);
         self.relationship_boost = self.relationship_boost.clamp(0, 100);
 
+        self.jason_pay = pay(self.jason_pay);
+        self.lucia_pester_pay = pay(self.lucia_pester_pay);
+        self.lucia_fappages_pay = pay(self.lucia_fappages_pay);
+        self.arrange_radius_m = self.arrange_radius_m.clamp(3.0, 40.0);
+        self.arrange_lucia_pay = pay(self.arrange_lucia_pay);
+        self.arrange_girl_pay = pay(self.arrange_girl_pay);
+        self.cash_step_usd = self.cash_step_usd.clamp(1, 100_000);
+        self.cash_hold_delay_ms = self.cash_hold_delay_ms.clamp(100, 3_000);
+        self.cash_repeat_ms = self.cash_repeat_ms.clamp(30, 2_000);
+        self.cash_radius_m = self.cash_radius_m.clamp(1.5, 25.0);
+        self.cash_close_secs = self.cash_close_secs.clamp(3, 600);
+        self.quick_lucia_pay = pay(self.quick_lucia_pay);
+        self.quick_jason_pay = pay(self.quick_jason_pay);
+
+        self.mess_seconds = self.mess_seconds.min(600);
+        self.mess_burst_scale = self.mess_burst_scale.clamp(0.0, 3.0);
+        self.mess_residue_scale = self.mess_residue_scale.clamp(0.02, 2.0);
+        self.mess_residue_interval_ms = self.mess_residue_interval_ms.clamp(150, 5_000);
+        self.drip_scale = self.drip_scale.clamp(0.02, 1.0);
+        self.drip_interval_ms = self.drip_interval_ms.clamp(200, 10_000);
+        self.drip_fall_m = self.drip_fall_m.clamp(0.05, 1.5);
+        self.drip_hang_ms = self.drip_hang_ms.min(3_000);
+        self.stick_scale = self.stick_scale.clamp(0.01, 1.0);
+        if self.stick_interval_ms != 0 {
+            self.stick_interval_ms = self.stick_interval_ms.clamp(60, 5_000);
+        }
+
+        self.slap_volume = self.slap_volume.clamp(0.0, 4.0);
+        self.slap_min_gap_ms = self.slap_min_gap_ms.clamp(60, 2_000);
+
+        self.panic_radius_m = self.panic_radius_m.clamp(0.0, 80.0);
+        self.panic_flee_m = self.panic_flee_m.clamp(10.0, 150.0);
+
         self.pov_look_limit_deg = self.pov_look_limit_deg.clamp(5.0, 85.0);
         self.pov_mouse_sensitivity = self.pov_mouse_sensitivity.clamp(0.05, 10.0);
         self.pov_stick_sensitivity = self.pov_stick_sensitivity.clamp(0.05, 10.0);
         self
+    }
+
+    /// PTFX asset for the mess (`core` unless set).
+    pub fn mess_asset(&self) -> u32 {
+        if self.mess_fx_asset != 0 { self.mess_fx_asset } else { crate::math::joaat32("core") }
+    }
+
+    /// Effects to try for the mess, in order.
+    pub fn mess_effects(&self) -> Vec<u32> {
+        if self.mess_fx_count == 0 {
+            MESS_FX_DEFAULT.iter().map(|n| crate::math::joaat32(n)).collect()
+        } else {
+            self.mess_fx[..usize::from(self.mess_fx_count)].to_vec()
+        }
     }
 
     /// Total finisher length: build-up, shakes, recovery.
@@ -242,6 +546,53 @@ impl Tuning {
         u64::from(self.shake_count) * (self.shake_ms + self.shake_pause_ms)
     }
 }
+
+/// A game animation from the INI: dictionary + clip (joaat hashes), played once. Empty (or only
+/// half filled in) = not used: that part plays as normal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameAnim {
+    pub dict: u32,
+    pub clip: u32,
+    /// Play from the last frame back to the first.
+    pub reverse: bool,
+}
+
+impl GameAnim {
+    pub const NONE: Self = Self { dict: 0, clip: 0, reverse: false };
+
+    /// Both the dictionary and the clip are filled in: the animation is used.
+    pub fn is_complete(&self) -> bool {
+        self.dict != 0 && self.clip != 0
+    }
+
+    /// Only one of them is filled in: not used, but worth a line in the log.
+    pub fn is_partial(&self) -> bool {
+        (self.dict != 0) != (self.clip != 0)
+    }
+}
+
+/// An animation hash: `0x1234ABCD` (hex), a plain number, or a name (hashed with joaat; empty = none).
+pub fn anim_hash(v: &str) -> Result<u32, String> {
+    let v = v.trim().trim_matches('"').trim();
+    if v.is_empty() {
+        return Ok(0);
+    }
+    if let Some(hex) = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+        return u32::from_str_radix(hex, 16).map_err(|_| format!("'{v}' is not a 32-bit hex hash"));
+    }
+    if v.bytes().all(|b| b.is_ascii_digit()) {
+        return v.parse::<u32>().map_err(|_| format!("'{v}' is not a 32-bit hash"));
+    }
+    Ok(crate::math::joaat32(v))
+}
+
+/// Most effect names `[mess] effects` takes.
+pub const MESS_FX_MAX: usize = 6;
+/// Built-in mess effects, tried in order until one spawns: pale foam / liquid / spray effects from
+/// the `core` asset. Particle names can't be listed offline (hashed in the exe, archives
+/// unreadable), so the log says which one worked; override with `[mess] effects`.
+pub const MESS_FX_DEFAULT: [&str; 5] =
+    ["ent_sht_extinguisher", "ent_sht_water", "water_splash_ped", "ent_sht_steam", "ent_amb_foam"];
 
 /// What the protagonists are called in notifications (`[names]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,8 +678,20 @@ pub fn parse_all(text: &str) -> (Tuning, Names, Vec<String>) {
     (t, names, problems)
 }
 
+/// A hash as the INI writes it: `0x1234ABCD`, or nothing for none.
+fn hash_text(h: u32) -> String {
+    if h == 0 { String::new() } else { format!("{h:#010X}").replacen("0X", "0x", 1) }
+}
+
 /// The file written on first run (the defaults, documented).
 pub fn default_ini_text() -> String {
+    let mut s = tuning_ini_text();
+    s.push('\n');
+    s.push_str(&crate::sounds::default_ini_section());
+    s
+}
+
+fn tuning_ini_text() -> String {
     let d = Tuning::DEFAULT;
     format!(
         "; VISF intimacy tuning. Edit and save: changes apply in-game within ~2 seconds, no rebuild.\n\
@@ -374,12 +737,49 @@ pub fn default_ini_text() -> String {
          ; Chance (0.0 - 1.0) her yell is disgusted instead of happy.\n\
          female_disgusted_chance = {}\n\
          \n\
+         [getup]\n\
+         ; After he finishes, the pair get up before the scene ends (mocap get-up clip): he rises\n\
+         ; from a kneel, she gets up from lying on her back. packs\\after-finisher\\getup.panim\n\
+         ; replaces the clip built into the DLL when present. Skipped in car seats and on the hood\n\
+         ; or trunk. End Scene again skips it.\n\
+         enabled = {}\n\
+         ; Playback speed (1.0 = 7.0 seconds; 2.0 = twice as fast).\n\
+         speed = {}\n\
+         ; ---- Game animations. Every animation entry in this file works the same way:\n\
+         ; dict = the animation dictionary, clip = the clip inside it, each a hash (0xCCB80502) or a\n\
+         ; name (e.g. get_up@standard). An entry is used only when BOTH are filled in; empty or half\n\
+         ; filled = not used, that part plays as normal. reverse = 1 plays the clip backwards.\n\
+         ; visf.log ('intimacy[anim]') says whether each hash exists as a dictionary, so a hash of\n\
+         ; unknown kind can be tried in either slot.\n\
+         ; The game's own get-up, played once the scene has ended, for each one filled in. It\n\
+         ; replaces the built-in get-up above only if its dictionary exists in the game (visf.log:\n\
+         ; 'intimacy[getup]: ... dictionary ... found'); otherwise the built-in get-up plays.\n\
+         female_dict = {}\n\
+         female_clip = {}\n\
+         female_reverse = {}\n\
+         male_dict = {}\n\
+         male_clip = {}\n\
+         male_reverse = {}\n\
+         \n\
+         [hurt_anim]\n\
+         ; A game animation each one plays after getting up (same rules as the [getup] entries:\n\
+         ; empty = not used).\n\
+         female_dict =\n\
+         female_clip =\n\
+         female_reverse = 0\n\
+         male_dict =\n\
+         male_clip =\n\
+         male_reverse = 0\n\
+         ; Wait after the scene ends before they start (raise it so a game get-up finishes first).\n\
+         delay_ms = {}\n\
+         \n\
          [rewards]\n\
          ; Scenes shorter than this earn nothing (no cash, Afterglow or relationship boost).\n\
          min_scene_seconds = {}\n\
          ; Jason's cut reaches the tier maximum at this scene length.\n\
          full_pay_scene_seconds = {}\n\
-         ; Jason's cut tiers, in dollars (Mod Settings > Intimacy > Jason's Cut picks the tier).\n\
+         ; Jason's Cut (cash for Jason after a free encounter) is only used when [jason_pays] is off.\n\
+         ; Jason's Cut tiers, in dollars (Mod Settings > Intimacy > Jason's Cut picks the tier).\n\
          pay_small_min = {}\n\
          pay_small_max = {}\n\
          pay_normal_min = {}\n\
@@ -393,6 +793,110 @@ pub fn default_ini_text() -> String {
          ; Relationship points Jason and Lucia gain per finished scene together (0 = off; the game's\n\
          ; relationship score runs up to 100).\n\
          relationship_boost = {}\n\
+         \n\
+         ; ---- Money: every amount below is a dollar range (min - max). The amount grows with scene\n\
+         ; length: the minimum at min_scene_seconds, the maximum at full_pay_scene_seconds.\n\
+         \n\
+         [jason_pays]\n\
+         ; Jason pays the women he sleeps with after a finished scene: Pester dates, flirt pickups\n\
+         ; and (pay_mandy = 1) Mandy. Quick Start strangers pay him instead (see [quick_start]).\n\
+         ; Fappages escorts already charge their ad rate, and scenes with Lucia are free.\n\
+         ; enabled = 0 brings back Jason's Cut instead.\n\
+         enabled = {}\n\
+         min = {}\n\
+         max = {}\n\
+         pay_mandy = {}\n\
+         \n\
+         [lucia_earns]\n\
+         ; Lucia is paid after every finished scene with a Pester date or a Fappages man (she no\n\
+         ; longer pays the Fappages ad rate).\n\
+         pester_min = {}\n\
+         pester_max = {}\n\
+         fappages_min = {}\n\
+         fappages_max = {}\n\
+         \n\
+         [arrange]\n\
+         ; Arrange hotkey (Ctrl+F8 / LB+D-pad Right by default, see intimacy-keys.ini): with the other\n\
+         ; protagonist within radius_meters, Jason gives Lucia to the nearest man, or Lucia offers the\n\
+         ; nearest woman to Jason. You watch; the player is paid after the finished scene.\n\
+         radius_meters = {}\n\
+         jason_gives_lucia_min = {}\n\
+         jason_gives_lucia_max = {}\n\
+         lucia_offers_girl_min = {}\n\
+         lucia_offers_girl_max = {}\n\
+         \n\
+         [cash_menu]\n\
+         ; Relationship menu: Jason and Lucia give each other cash. With the other one within\n\
+         ; radius_meters and you on foot, press D-pad Right with no other button held (KB: Ctrl+F6;\n\
+         ; rebind pad_cash_menu / cash_menu in intimacy-keys.ini).\n\
+         ; RT (KB PageUp) gives step_usd, LT (PageDown) takes step_usd back, A (Home) gives your whole\n\
+         ; wallet, B (Backspace) or D-pad Right again closes. Hold RT / LT to keep going.\n\
+         enabled = {}\n\
+         step_usd = {}\n\
+         ; Hold RT / LT this long (ms) before it repeats, then one step every repeat_ms.\n\
+         hold_delay_ms = {}\n\
+         repeat_ms = {}\n\
+         radius_meters = {}\n\
+         ; The menu closes by itself after this many seconds without input.\n\
+         close_seconds = {}\n\
+         ; Where the other protagonist's cash goes. auto = their own game wallet when the game keeps\n\
+         ; one for them, otherwise a purse VISF keeps (intimacy-purses.ini, next to this file).\n\
+         ; purse = always the purse. A purse is paid into that character's wallet the next time you\n\
+         ; play as them.\n\
+         partner_wallet = {}\n\
+         \n\
+         [quick_start]\n\
+         ; Quick Start scenes (Controller LB+D-pad Up, KB F8; rebind in intimacy-keys.ini) with someone\n\
+         ; who is not a Pester date, Fappages contact, flirt pickup or Mandy.\n\
+         ; Lucia earns a small amount from every one.\n\
+         lucia_min = {}\n\
+         lucia_max = {}\n\
+         ; Jason earns a small amount too (he no longer pays these women; [jason_pays] still covers\n\
+         ; Pester dates, flirt pickups and Mandy).\n\
+         jason_min = {}\n\
+         jason_max = {}\n\
+         ; 1 = after Jason finishes, she stays nude (her clothes do not come back; Lucia always gets\n\
+         ; hers back). 0 = dress her again.\n\
+         female_stays_nude = {}\n\
+         \n\
+         [mess]\n\
+         ; When he finishes: a white burst from him (burst_scale, 0 = no burst), then white mess that\n\
+         ; stays on her (following her, even after the scene) for this many seconds. 0 = off.\n\
+         seconds = {}\n\
+         burst_scale = {}\n\
+         ; style = drip: slow drops cling to her, then run down and fall off (drip_* keys).\n\
+         ; style = spray: a patch re-sprayed on her every residue_interval_ms (residue_* keys).\n\
+         style = {}\n\
+         ; Drop size, average time between drops, how far each falls, how long it clings first.\n\
+         drip_scale = {}\n\
+         drip_interval_ms = {}\n\
+         drip_fall_meters = {}\n\
+         drip_hang_ms = {}\n\
+         ; Drip style: a small patch stays stuck on her exactly where he finished (her mouth, or\n\
+         ; between her legs), following her body; the drops form there. stick_scale = its size,\n\
+         ; stick_interval_ms = how often it is redrawn (lower = steadier; 0 = no patch).\n\
+         stick_scale = {}\n\
+         stick_interval_ms = {}\n\
+         residue_scale = {}\n\
+         ; How often the spray residue is refreshed (lower = denser, steadier).\n\
+         residue_interval_ms = {}\n\
+         ; Particle effects to try, in order, until one works (see visf.log: 'intimacy[mess]').\n\
+         ; fx_asset = core\n\
+         ; effects = {}\n\
+         \n\
+         [sound]\n\
+         ; Skin slap on every thrust (vaginal / anal positions). 0 = off, 1.0 = full volume, higher =\n\
+         ; louder still (soft-clipped, up to 4.0). Your own sounds: put slap*.wav files in\n\
+         ; mods\\intimacy\\sounds\\ (picked at random; restart the game after adding them).\n\
+         slap_volume = {}\n\
+         ; Shortest time between two slaps (ms).\n\
+         slap_min_gap_ms = {}\n\
+         \n\
+         [aftermath]\n\
+         ; After Jason finishes a Quick Start scene with a random stranger, everyone within this many\n\
+         ; meters panics and runs from him (0 = off), this far.\n\
+         panic_radius_meters = {}\n\
+         panic_flee_meters = {}\n\
          \n\
          [camera]\n\
          ; First-person (POV) free look limit, each way, in degrees (5 - 85).\n\
@@ -417,6 +921,15 @@ pub fn default_ini_text() -> String {
         d.male_breath_ms,
         d.female_breath_ms,
         d.female_disgusted_chance,
+        u8::from(d.getup),
+        d.getup_speed,
+        hash_text(d.getup_female.dict),
+        hash_text(d.getup_female.clip),
+        u8::from(d.getup_female.reverse),
+        hash_text(d.getup_male.dict),
+        hash_text(d.getup_male.clip),
+        u8::from(d.getup_male.reverse),
+        d.hurt_delay_ms,
         d.min_scene_secs,
         d.full_pay_scene_secs,
         d.pay_small.0,
@@ -429,6 +942,47 @@ pub fn default_ini_text() -> String {
         d.afterglow_medium_secs,
         d.afterglow_long_secs,
         d.relationship_boost,
+        u8::from(d.jason_pays),
+        d.jason_pay.0,
+        d.jason_pay.1,
+        u8::from(d.jason_pays_mandy),
+        d.lucia_pester_pay.0,
+        d.lucia_pester_pay.1,
+        d.lucia_fappages_pay.0,
+        d.lucia_fappages_pay.1,
+        d.arrange_radius_m,
+        d.arrange_lucia_pay.0,
+        d.arrange_lucia_pay.1,
+        d.arrange_girl_pay.0,
+        d.arrange_girl_pay.1,
+        u8::from(d.cash_menu),
+        d.cash_step_usd,
+        d.cash_hold_delay_ms,
+        d.cash_repeat_ms,
+        d.cash_radius_m,
+        d.cash_close_secs,
+        if d.cash_partner_wallet_auto { "auto" } else { "purse" },
+        d.quick_lucia_pay.0,
+        d.quick_lucia_pay.1,
+        d.quick_jason_pay.0,
+        d.quick_jason_pay.1,
+        u8::from(d.quick_female_stays_nude),
+        d.mess_seconds,
+        d.mess_burst_scale,
+        if d.mess_drip { "drip" } else { "spray" },
+        d.drip_scale,
+        d.drip_interval_ms,
+        d.drip_fall_m,
+        d.drip_hang_ms,
+        d.stick_scale,
+        d.stick_interval_ms,
+        d.mess_residue_scale,
+        d.mess_residue_interval_ms,
+        MESS_FX_DEFAULT.join(", "),
+        d.slap_volume,
+        d.slap_min_gap_ms,
+        d.panic_radius_m,
+        d.panic_flee_m,
         d.pov_look_limit_deg,
         d.pov_mouse_sensitivity,
         d.pov_stick_sensitivity,
@@ -463,7 +1017,8 @@ pub fn names() -> Names {
     STORE.lock().ok().and_then(|s| s.names.clone()).unwrap_or_default()
 }
 
-/// Loads the file at startup, writing the documented defaults if it does not exist.
+/// Loads the file at startup, writing the documented defaults if it does not exist, and adding
+/// any section or key a newer build introduced to an existing file (its values are left alone).
 pub fn init() {
     let Some(path) = ini_path() else { return };
     if !path.exists() {
@@ -471,8 +1026,89 @@ pub fn init() {
             Ok(()) => tracing::info!("intimacy[tuning]: wrote defaults to {}", path.display()),
             Err(e) => tracing::warn!("intimacy[tuning]: could not write {}: {e}", path.display()),
         }
+    } else if let Ok(existing) = fs::read_to_string(&path) {
+        if let Some((text, added)) = merge_defaults(&existing, &default_ini_text()) {
+            // Keep the file's line endings.
+            let text = if existing.contains("\r\n") { text.replace("\r\n", "\n").replace('\n', "\r\n") } else { text };
+            match fs::write(&path, text) {
+                Ok(()) => tracing::info!("intimacy[tuning]: added {} to {}", added.join(", "), path.display()),
+                Err(e) => tracing::warn!("intimacy[tuning]: could not update {}: {e}", path.display()),
+            }
+        }
     }
     reload(&path);
+}
+
+/// `existing` with everything a newer build added to `defaults`: whole sections it lacks are
+/// appended, and keys a section of it lacks are added at the end of that section (each with the
+/// comment lines just above it). Existing lines are never changed. Returns the new text and what
+/// was added (`None` when nothing is missing).
+fn merge_defaults(existing: &str, defaults: &str) -> Option<(String, Vec<String>)> {
+    fn header(line: &str) -> Option<String> {
+        let l = line.trim();
+        l.strip_prefix('[').and_then(|l| l.strip_suffix(']')).map(|n| n.trim().to_ascii_lowercase())
+    }
+    fn key(line: &str) -> Option<String> {
+        let l = line.trim();
+        if l.starts_with(';') || l.starts_with('#') {
+            return None;
+        }
+        l.split_once('=').map(|(k, _)| k.trim().to_ascii_lowercase())
+    }
+    // Defaults: (section, lines) blocks; each line tagged with its key (comments = None).
+    let mut blocks: Vec<(String, Vec<&str>)> = Vec::new();
+    for line in defaults.lines() {
+        if let Some(h) = header(line) {
+            blocks.push((h, vec![line]));
+        } else if let Some(b) = blocks.last_mut() {
+            b.1.push(line);
+        }
+    }
+    let mut lines: Vec<String> = existing.lines().map(str::to_owned).collect();
+    let mut added = Vec::new();
+    let mut appended = String::new();
+    for (section, body) in &blocks {
+        let Some(start) = lines.iter().position(|l| header(l).as_deref() == Some(section)) else {
+            appended.push('\n');
+            for l in body {
+                appended.push_str(l);
+                appended.push('\n');
+            }
+            added.push(format!("[{section}]"));
+            continue;
+        };
+        let end = lines[start + 1..].iter().position(|l| header(l).is_some()).map_or(lines.len(), |i| start + 1 + i);
+        let have: Vec<String> = lines[start + 1..end].iter().filter_map(|l| key(l)).collect();
+        let mut insert: Vec<String> = Vec::new();
+        let mut comments: Vec<&str> = Vec::new();
+        for l in &body[1..] {
+            match key(l) {
+                Some(k) if !have.contains(&k) => {
+                    insert.extend(comments.drain(..).map(str::to_owned));
+                    insert.push((*l).to_owned());
+                    added.push(format!("{section}.{k}"));
+                }
+                Some(_) => comments.clear(),
+                None if l.trim().is_empty() => comments.clear(),
+                None => comments.push(l),
+            }
+        }
+        if !insert.is_empty() {
+            // After the section's last non-blank line.
+            let mut at = end;
+            while at > start + 1 && lines[at - 1].trim().is_empty() {
+                at -= 1;
+            }
+            lines.splice(at..at, insert);
+        }
+    }
+    if added.is_empty() {
+        return None;
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    text.push_str(&appended);
+    Some((text, added))
 }
 
 /// Re-reads the file if it changed (rate-limited); call once per frame.
@@ -505,6 +1141,7 @@ fn reload(path: &std::path::Path) {
     for p in &problems {
         tracing::warn!("intimacy[tuning]: {}: {p} (default kept)", path.display());
     }
+    crate::sounds::load_config(&text);
     if let Ok(mut s) = STORE.lock() {
         let changed = s.current != t || s.names.as_ref() != Some(&names);
         s.current = t;
@@ -563,6 +1200,98 @@ mod tests {
         let mut long = Names::default();
         assert!(long.set("names.jason", "ABCDEFGHIJKLMNOPQRSTUVWXYZ").is_err());
         assert!(long.set("names.jason", "~r~Red").is_err());
+    }
+
+    #[test]
+    fn mess_effects_default_and_override() {
+        let d = Tuning::DEFAULT;
+        assert_eq!(d.mess_effects().len(), MESS_FX_DEFAULT.len());
+        assert_eq!(d.mess_asset(), crate::math::joaat32("core"));
+        let (t, p) = Tuning::parse("[mess]\nseconds = 90\nfx_asset = scr_custom\neffects = A_One, b_two ,\n");
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!(t.mess_seconds, 90);
+        assert_eq!(t.mess_effects(), vec![crate::math::joaat32("a_one"), crate::math::joaat32("b_two")]);
+        assert_eq!(t.mess_asset(), crate::math::joaat32("scr_custom"));
+        let (t, p) = Tuning::parse("[mess]\nseconds = 5000\neffects = ,\n");
+        assert_eq!((t.mess_seconds, p.len()), (600, 1));
+        assert!(Tuning::DEFAULT.mess_drip, "drip by default");
+        let (t, p) = Tuning::parse("[mess]\nstyle = Spray\nburst_scale = 0\ndrip_fall_meters = 9\n");
+        assert!(p.is_empty(), "{p:?}");
+        assert!(!t.mess_drip);
+        assert_eq!((t.mess_burst_scale, t.drip_fall_m), (0.0, 1.5));
+        assert_eq!(Tuning::parse("[mess]\nstyle = hose\n").1.len(), 1);
+    }
+
+    #[test]
+    fn cash_menu_keys() {
+        let (t, problems) = Tuning::parse(
+            "[cash_menu]\nenabled = 0\nstep_usd = 250\nhold_delay_ms = 10\nrepeat_ms = 90\nradius_meters = 99\n\
+             close_seconds = 30\npartner_wallet = purse\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!t.cash_menu && !t.cash_partner_wallet_auto);
+        assert_eq!((t.cash_step_usd, t.cash_repeat_ms, t.cash_close_secs), (250, 90, 30));
+        assert_eq!(t.cash_hold_delay_ms, 100, "clamped");
+        assert_eq!(t.cash_radius_m, 25.0, "clamped");
+        let (_, problems) = Tuning::parse("[cash_menu]\npartner_wallet = bank\n");
+        assert_eq!(problems.len(), 1);
+        let d = Tuning::DEFAULT;
+        assert!(d.cash_menu && d.cash_partner_wallet_auto && d.cash_step_usd == 100);
+    }
+
+    #[test]
+    fn quick_start_and_getup_keys() {
+        let (t, p) = Tuning::parse(
+            "[quick_start]\nlucia_min = 30\nlucia_max = 90\njason_min = 0\njason_max = 0\nfemale_stays_nude = 0\n\
+             [getup]\nenabled = 0\nspeed = 9\n",
+        );
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!((t.quick_lucia_pay, t.quick_jason_pay), ((30, 90), (0, 0)));
+        assert!(!t.quick_female_stays_nude && !t.getup);
+        assert_eq!(t.getup_speed, 3.0, "clamped");
+    }
+
+    #[test]
+    fn game_anims_take_hex_numbers_and_names_and_need_both_halves() {
+        let (t, p) = Tuning::parse(
+            "[getup]\nfemale_dict = 0x0000ABCD\nfemale_clip = get_up@standard\nfemale_reverse = 0\nmale_dict =\nmale_clip =\n\
+             [hurt_anim]\nfemale_clip = 0x173F7AA1\ndelay_ms = 50\n[after_anim]\nmale_dict = hurt_dict\nmale_clip = hurt\n",
+        );
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!(t.getup_female.dict, 0xABCD);
+        assert_eq!(t.getup_female.clip, crate::math::joaat32("get_up@standard"));
+        assert!(t.getup_female.is_complete() && !t.getup_female.reverse);
+        assert!(!t.getup_male.is_complete() && !t.getup_male.is_partial(), "emptied = not used");
+        assert!(t.hurt_female.is_partial() && !t.hurt_female.is_complete(), "clip alone is not used");
+        assert!(t.hurt_male.is_complete(), "old [after_anim] name still read");
+        assert_eq!(t.hurt_delay_ms, 250, "clamped");
+        // Defaults: the user's get-up hashes in the clip slots (reverse), nothing for hurt.
+        let d = Tuning::DEFAULT;
+        assert_eq!((d.getup_female.clip, d.getup_male.clip), (0xCCB8_0502, 0x173F_7AA1));
+        assert!(d.getup_female.reverse && d.getup_male.reverse);
+        assert!(!d.getup_female.is_complete() && !d.hurt_female.is_complete());
+        assert_eq!(hash_text(0xCCB8_0502), "0xCCB80502");
+        assert!(anim_hash("0xZZ").is_err());
+    }
+
+    #[test]
+    fn merge_adds_missing_sections_and_keys_without_touching_existing_ones() {
+        let old = "[names]\njason = Mike\n\n[getup]\nenabled = 0\n\n[finisher]\nshake_count = 5\n";
+        let (text, added) = merge_defaults(old, &default_ini_text()).expect("things to add");
+        assert!(added.contains(&"[hurt_anim]".to_owned()) && added.contains(&"[quick_start]".to_owned()));
+        assert!(added.contains(&"getup.female_clip".to_owned()) && added.contains(&"finisher.shake_ms".to_owned()));
+        assert!(!added.iter().any(|a| a == "getup.enabled" || a == "[getup]" || a == "finisher.shake_count"));
+        let (t, n, p) = parse_all(&text);
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!((t.shake_count, n.jason.as_str(), t.getup), (5, "Mike", false), "user values kept");
+        assert_eq!(t.getup_female, Tuning::DEFAULT.getup_female);
+        // New getup keys land inside [getup], before [finisher].
+        let g = text.find("[getup]").unwrap();
+        let f = text.find("[finisher]").unwrap();
+        let k = text.find("female_clip = 0xCCB80502").unwrap();
+        assert!(g < k && k < f, "{text}");
+        assert!(merge_defaults(&default_ini_text(), &default_ini_text()).is_none());
+        assert!(merge_defaults(&text, &default_ini_text()).is_none(), "idempotent");
     }
 
     #[test]

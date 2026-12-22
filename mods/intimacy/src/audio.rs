@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::pack::OralRole;
-use crate::rva::{
+use crate::rva::{JASON_MODEL_KEY, LUCIA_MODEL_KEY, 
     RVA_PLAY_PED_SPEECH, RVA_SPEECH_GET_BANK_ID, RVA_SPEECH_GET_WAVE_SLOT, RVA_SPEECH_HANDLE_CTOR,
     RVA_SPEECH_HANDLE_DTOR, RVA_SPEECH_HANDLE_RESOLVE, RVA_SPEECH_INIT_PARAMS_CTOR, RVA_SPEECH_INIT_PARAMS_DTOR,
     RVA_SPEECH_LOAD_BANK, RVA_SPEECH_RELEASE_BANK, RVA_SPEECH_REQUEST_BANK, RVA_SPEECH_SET_PARAMS,
@@ -412,6 +412,63 @@ struct AudioState {
     logged_ok0: u32,
     logged_ok1: u32,
     last_fail_log_ms: u64,
+    /// Per actor (`[0]` male, `[1]` female): where their scene vocals come from.
+    voice_src: [VoiceSource; 2],
+    /// Per actor: is the real protagonist of that slot's voice (`[0]` Jason, `[1]` Lucia, by model).
+    /// Only they get the `jason_0x` / `lucia_0x` VOFX and the user's `[sounds] barks_*` files.
+    protag: [bool; 2],
+    /// Rejected / accepted VOFX-override lines per actor this scene.
+    vofx_rejects: [u8; 2],
+    vofx_oks: [u32; 2],
+    /// Own-voice failures per context (indexes into [`own_voice_contexts`]).
+    own_fail: [[u8; OWN_VOICE_MAX]; 2],
+    own_silent_logged: [bool; 2],
+}
+
+/// Where an actor's scene vocals come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VoiceSource {
+    /// The protagonists' intimate VOFX banks (`lucia_0x` / `jason_0x`) forced onto the ped.
+    Vofx,
+    /// The ped's own in-game voice (`voice_hash = 0`). Generic NPC partners (dates, bootycall and
+    /// pester matches, club girls, escort clients) reject the VOFX override with `rc=0xE`, so they
+    /// switch here and moan/sigh/whimper in their own voice instead of staying silent.
+    Own,
+}
+
+/// VOFX lines a ped must reject (with no success) before it switches to its own voice.
+const VOFX_REJECTS_BEFORE_OWN: u8 = 3;
+/// Own-voice context failures before that context is skipped for the rest of the scene.
+const OWN_CTX_MAX_FAILS: u8 = 2;
+const OWN_VOICE_MAX: usize = 6;
+const OWN_VOICE_FEMALE: [u32; OWN_VOICE_MAX] =
+    [CTX_MOAN_INTIMATE, CTX_SIGH_HIGH, CTX_WHIMPER, CTX_SIGH_LOW, CTX_PAIN_LOW, CTX_LAUGH_INTIMATE];
+const OWN_VOICE_MALE: [u32; OWN_VOICE_MAX] =
+    [CTX_MOAN_INTIMATE, CTX_SIGH_LOW, CTX_PAIN_LOW, CTX_SIGH_HIGH, CTX_PAIN_MEDIUM, CTX_LAUGH_INTIMATE];
+
+const fn own_voice_contexts(is_female: bool) -> &'static [u32; OWN_VOICE_MAX] {
+    if is_female { &OWN_VOICE_FEMALE } else { &OWN_VOICE_MALE }
+}
+
+/// Own-voice contexts to try this beat: `picked` first (when it is one of them and still live), then
+/// the other live ones starting at `rot`. At most 3.
+fn own_voice_attempts(is_female: bool, picked: u32, fails: &[u8; OWN_VOICE_MAX], rot: usize) -> Vec<(usize, u32)> {
+    let ctxs = own_voice_contexts(is_female);
+    let live = |i: usize| fails[i] < OWN_CTX_MAX_FAILS;
+    let mut out: Vec<(usize, u32)> = Vec::with_capacity(3);
+    if let Some(i) = ctxs.iter().position(|&c| c == picked).filter(|&i| live(i)) {
+        out.push((i, picked));
+    }
+    for k in 0..OWN_VOICE_MAX {
+        let i = (rot + k) % OWN_VOICE_MAX;
+        if out.len() >= 3 {
+            break;
+        }
+        if live(i) && !out.iter().any(|&(j, _)| j == i) {
+            out.push((i, ctxs[i]));
+        }
+    }
+    out
 }
 
 impl AudioState {
@@ -451,6 +508,12 @@ impl AudioState {
             logged_ok0: 0,
             logged_ok1: 0,
             last_fail_log_ms: 0,
+            voice_src: [VoiceSource::Vofx; 2],
+            protag: [false; 2],
+            vofx_rejects: [0; 2],
+            vofx_oks: [0; 2],
+            own_fail: [[0; OWN_VOICE_MAX]; 2],
+            own_silent_logged: [false; 2],
         }
     }
 
@@ -619,6 +682,19 @@ impl AudioState {
         self.heat = (self.heat + rate * dt).clamp(0.0, 1.0);
     }
 
+    /// The actor's mouth is on their partner (giving oral, or 69): they make no voice lines.
+    /// Actor1 gives on `FemaleToMale` and on oral stages with no role (blowjob by default);
+    /// actor0 on `MaleToFemale` (also a woman eating another woman out).
+    /// A stage's `oral_role` counts whatever its label says.
+    fn mouth_busy(&self, is_female: bool) -> bool {
+        match self.oral_role {
+            OralRole::Mutual69 => true,
+            OralRole::MaleToFemale => !is_female,
+            OralRole::FemaleToMale => is_female,
+            OralRole::None => is_female && self.mood == VocalMood::Oral,
+        }
+    }
+
     /// Probability (`0.0..=1.0`) that this actor's next beat is an intense cue instead of a moan.
     fn intense_chance(&self, is_female: bool) -> f32 {
         let h = self.heat;
@@ -771,6 +847,18 @@ pub fn start_scene_audio(
         s.verify = [None; 2];
         s.intense_ok = 0;
         s.intense_fail = 0;
+        s.protag = [ped_is_model(actor0, JASON_MODEL_KEY), ped_is_model(actor1, LUCIA_MODEL_KEY)];
+        // Lucia's / Jason's voice only on Lucia / Jason: every other partner uses their own voice.
+        s.voice_src = s.protag.map(|p| if p { VoiceSource::Vofx } else { VoiceSource::Own });
+        tracing::info!(
+            "intimacy[audio]: voices: actor0 {}, actor1 {}",
+            if s.protag[0] { "Jason VOFX" } else { "own voice" },
+            if s.protag[1] { "Lucia VOFX" } else { "own voice" }
+        );
+        s.vofx_rejects = [0; 2];
+        s.vofx_oks = [0; 2];
+        s.own_fail = [[0; OWN_VOICE_MAX]; 2];
+        s.own_silent_logged = [false; 2];
     }
     SCENE_VOCALS_LIVE.store(true, Ordering::Relaxed);
     LAST_VOCAL_MS[0].store(0, Ordering::Relaxed);
@@ -1160,10 +1248,37 @@ struct OneShotSpeechReq {
     ped: usize,
     contexts: [u32; 3],
     count: usize,
+    queued_ms: u64,
 }
+
+/// A one-shot (finisher yell) waits at most this long for the scene voices to go quiet.
+const ONE_SHOT_MAX_WAIT_MS: u64 = 4_000;
 
 static ONE_SHOT_QUEUE: Mutex<Vec<OneShotSpeechReq>> = Mutex::new(Vec::new());
 static ONE_SHOT_HANDLE: Mutex<SpeechHandle> = Mutex::new(SpeechHandle([0, 0]));
+
+fn ped_is_model(ped: usize, key: u64) -> bool {
+    ped != 0 && crate::rva::ped_model_key64(ped) == Some(key)
+}
+
+/// `ped` is Lucia (by model).
+pub fn ped_is_lucia(ped: usize) -> bool {
+    ped_is_model(ped, LUCIA_MODEL_KEY)
+}
+
+/// `ped` is Jason (by model).
+pub fn ped_is_jason(ped: usize) -> bool {
+    ped_is_model(ped, JASON_MODEL_KEY)
+}
+
+/// `ped` is a scene actor whose mouth is on their partner this stage (see `mouth_busy`).
+pub fn ped_mouth_busy(ped: usize) -> bool {
+    let Ok(s) = STATE.lock() else { return false };
+    if !s.active || ped == 0 {
+        return false;
+    }
+    (ped == s.actor0 && s.mouth_busy(false)) || (ped == s.actor1 && s.mouth_busy(true))
+}
 
 /// Queues a native one-shot ambient speech line on `ped` (using `ped`'s own native in-game voice,
 /// `voice_hash = 0`), trying each verified `Schema 18` partial context hash in `contexts` in order
@@ -1179,11 +1294,34 @@ pub fn request_ambient_speech(ped: usize, contexts: &[u32]) {
         if q.len() >= 8 {
             q.remove(0);
         }
-        q.push(OneShotSpeechReq { ped, contexts: arr, count: n });
+        q.push(OneShotSpeechReq { ped, contexts: arr, count: n, queued_ms: crate::now_ms() });
     }
 }
 
-fn drain_one_shot_speech_on_main_thread(b: usize) {
+/// One voice at a time: is a one-shot line still playing, or waiting its turn?
+fn one_shot_busy(b: usize) -> bool {
+    let queued = ONE_SHOT_QUEUE.try_lock().map_or(true, |q| !q.is_empty());
+    queued || ONE_SHOT_HANDLE.try_lock().map_or(true, |h| unsafe { is_handle_playing(b, &h) })
+}
+
+fn drain_one_shot_speech_on_main_thread(b: usize, now_ms: u64) {
+    let Ok(mut h) = ONE_SHOT_HANDLE.try_lock() else { return };
+    let queued_ms = {
+        let Ok(q) = ONE_SHOT_QUEUE.try_lock() else { return };
+        let Some(r) = q.first() else { return };
+        r.queued_ms
+    };
+    // Wait its turn: until the last one-shot, both actors' scene lines and any bark file are done
+    // (or it has waited `ONE_SHOT_MAX_WAIT_MS`).
+    let waited_out = now_ms.saturating_sub(queued_ms) >= ONE_SHOT_MAX_WAIT_MS;
+    let busy = unsafe { is_handle_playing(b, &h) }
+        || crate::sounds::bark_playing_until(now_ms).is_some()
+        || STATE.try_lock().map_or(true, |s| unsafe {
+            is_handle_playing(b, &s.handle0) || is_handle_playing(b, &s.handle1)
+        });
+    if busy && !waited_out {
+        return;
+    }
     let req = {
         let Ok(mut q) = ONE_SHOT_QUEUE.try_lock() else { return };
         if q.is_empty() {
@@ -1194,7 +1332,6 @@ fn drain_one_shot_speech_on_main_thread(b: usize) {
     if !is_ped_live(req.ped) {
         return;
     }
-    let Ok(mut h) = ONE_SHOT_HANDLE.try_lock() else { return };
     for &ctx in &req.contexts[..req.count] {
         let rc = unsafe { play_ped_vocalization(b, req.ped, ctx, 0, INVALID_SLOT_HANDLE, &mut h) };
         if is_play_speech_ok(rc) {
@@ -1219,7 +1356,7 @@ pub fn tick_on_main_thread(now_ms: u64) {
     if b == 0 || !speech_api_verified() {
         return;
     }
-    drain_one_shot_speech_on_main_thread(b);
+    drain_one_shot_speech_on_main_thread(b, now_ms);
     let Ok(mut s) = STATE.try_lock() else {
         return;
     };
@@ -1396,6 +1533,8 @@ unsafe fn try_intense_beat(b: usize, st: &mut AudioState, is_female: bool, ped: 
     let Some((cue_idx, route)) = st.pick_intense_cue(is_female) else { return false };
     let ctx = intense_cue(is_female, cue_idx).ctx;
     let (voice, slot_handle) = match route {
+        // Not Lucia / Jason: never their voice bank.
+        _ if st.voice_src[slot] == VoiceSource::Own => (0, INVALID_SLOT_HANDLE),
         IntenseRoute::VofxPinned => {
             let (v, idx) = st.pick_pinned_voice(is_female);
             let h = if st.bank_status[idx] == 3 { unsafe { PINNED_BANK_REFS[idx].slot_handle } } else { INVALID_SLOT_HANDLE };
@@ -1438,6 +1577,11 @@ unsafe fn try_intense_beat(b: usize, st: &mut AudioState, is_female: bool, ped: 
     false
 }
 
+/// Silence after one of the user's bark files before either actor speaks again.
+const BARK_GAP_MS: u64 = 250;
+/// How often an actor waiting for the other to finish a line checks again.
+const TURN_POLL_MS: u64 = 200;
+
 /// One scheduling beat for an actor (`is_female` = actor1 / Lucia VOFX, else actor0 / Jason VOFX).
 unsafe fn tick_actor(b: usize, st: &mut AudioState, is_female: bool, now_ms: u64) {
     let ped = if is_female { st.actor1 } else { st.actor0 };
@@ -1448,12 +1592,36 @@ unsafe fn tick_actor(b: usize, st: &mut AudioState, is_female: bool, now_ms: u64
         set_next_beat(st, is_female, now_ms.saturating_add(if is_female { 160 } else { 180 }));
         return;
     }
+    // Mouth on the partner (blowjob, eating her out, 69): this actor stays quiet.
+    if st.mouth_busy(is_female) {
+        set_next_beat(st, is_female, now_ms.saturating_add(TURN_POLL_MS * 2));
+        return;
+    }
+    // One bark at a time: while one of the user's bark files plays, neither actor speaks.
+    if let Some(until) = crate::sounds::bark_playing_until(now_ms) {
+        set_next_beat(st, is_female, until.saturating_add(BARK_GAP_MS));
+        return;
+    }
+    // ... and the game's lines take turns too: wait while the other actor is speaking, or a
+    // finisher yell is playing or waiting to.
+    if unsafe { is_handle_playing(b, actor_handle(st, !is_female)) } || one_shot_busy(b) {
+        set_next_beat(st, is_female, now_ms.saturating_add(TURN_POLL_MS));
+        return;
+    }
     settle_intense_verify(st, is_female, now_ms);
     if unsafe { try_intense_beat(b, st, is_female, ped, now_ms) } {
         return;
     }
 
     let first_beat = if is_female { st.logged_ok1 == 0 } else { st.logged_ok0 == 0 };
+    if !first_beat && st.protag[usize::from(is_female)] {
+        // `[sounds] barks_*` (Lucia's / Jason's own lines: only on them): some beats play one of the user's files instead of the game's line.
+        if let Some(ms) = crate::sounds::try_bark(is_female, now_ms) {
+            let (_, gap) = st.pick_context_and_delay(is_female);
+            set_next_beat(st, is_female, now_ms.saturating_add(ms).saturating_add(gap.min(1_500)));
+            return;
+        }
+    }
     let (ctx, delay) = if is_female && first_beat {
         // Guarantee the partner's very first vocalization is an unmistakable moan (never a tiny 200ms kiss).
         let (_, d) = st.pick_context_and_delay(true);
@@ -1461,6 +1629,11 @@ unsafe fn tick_actor(b: usize, st: &mut AudioState, is_female: bool, now_ms: u64
     } else {
         st.pick_context_and_delay(is_female)
     };
+    let slot = usize::from(is_female);
+    if st.voice_src[slot] == VoiceSource::Own {
+        unsafe { tick_actor_own_voice(b, st, is_female, ped, ctx, delay, now_ms) };
+        return;
+    }
     let (voice, bank_idx) = st.pick_pinned_voice(is_female);
     let pinned_slot = if st.bank_status[bank_idx] == 3 {
         unsafe { PINNED_BANK_REFS[bank_idx].slot_handle }
@@ -1470,9 +1643,20 @@ unsafe fn tick_actor(b: usize, st: &mut AudioState, is_female: bool, now_ms: u64
     let rc = unsafe { play_ped_vocalization(b, ped, ctx, voice, pinned_slot, actor_handle(st, is_female)) };
     set_next_beat(st, is_female, now_ms.saturating_add(if rc == 0x1F { 450 } else { delay }));
     if is_play_speech_ok(rc) {
+        st.vofx_oks[slot] += 1;
         unsafe { note_played(b, st, is_female, ctx, voice, rc, delay, now_ms) };
     } else {
         st.played_fail += 1;
+        if rc != 0x1F && st.vofx_oks[slot] == 0 {
+            st.vofx_rejects[slot] = st.vofx_rejects[slot].saturating_add(1);
+            if st.vofx_rejects[slot] >= VOFX_REJECTS_BEFORE_OWN {
+                st.voice_src[slot] = VoiceSource::Own;
+                set_next_beat(st, is_female, now_ms.saturating_add(150));
+                tracing::info!(
+                    "intimacy[audio]: {label} rejects the VOFX voice override (last rc={rc:#x}) -> using the ped's own voice"
+                );
+            }
+        }
         if now_ms.saturating_sub(st.last_fail_log_ms) >= 3000 {
             st.last_fail_log_ms = now_ms;
             tracing::warn!(
@@ -1481,6 +1665,41 @@ unsafe fn tick_actor(b: usize, st: &mut AudioState, is_female: bool, now_ms: u64
             );
         }
     }
+}
+
+/// One beat in the ped's own voice: tries up to three of its live contexts (the scheduler's pick
+/// first) until one plays; contexts that keep failing are skipped for the rest of the scene.
+unsafe fn tick_actor_own_voice(b: usize, st: &mut AudioState, is_female: bool, ped: usize, picked: u32, delay: u64, now_ms: u64) {
+    let slot = usize::from(is_female);
+    let label = if is_female { "actor1" } else { "actor0" };
+    let rot = st.next_u32() as usize % OWN_VOICE_MAX;
+    let attempts = own_voice_attempts(is_female, picked, &st.own_fail[slot], rot);
+    if attempts.is_empty() {
+        if !st.own_silent_logged[slot] {
+            st.own_silent_logged[slot] = true;
+            tracing::warn!("intimacy[audio]: {label}'s own voice has none of the scene contexts; staying quiet");
+        }
+        set_next_beat(st, is_female, now_ms.saturating_add(10_000));
+        return;
+    }
+    for (i, ctx) in attempts {
+        let rc = unsafe { play_ped_vocalization(b, ped, ctx, 0, INVALID_SLOT_HANDLE, actor_handle(st, is_female)) };
+        if is_play_speech_ok(rc) {
+            st.own_fail[slot][i] = 0;
+            set_next_beat(st, is_female, now_ms.saturating_add(delay));
+            unsafe { note_played(b, st, is_female, ctx, 0, rc, delay, now_ms) };
+            return;
+        }
+        st.played_fail += 1;
+        if rc == 0x1F {
+            // Collision with another live line: retry shortly, nothing is wrong with the context.
+            set_next_beat(st, is_female, now_ms.saturating_add(450));
+            return;
+        }
+        st.own_fail[slot][i] = st.own_fail[slot][i].saturating_add(1);
+        tracing::debug!("intimacy[audio]: {label} own voice '{}' rc={rc:#x}", context_name(ctx));
+    }
+    set_next_beat(st, is_female, now_ms.saturating_add(delay.max(600)));
 }
 
 /// One-line summary of which intense cue routes worked this scene (`ok/fail` per route).
@@ -1514,6 +1733,43 @@ fn intense_route_summary(st: &AudioState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_actor_giving_oral_is_quiet() {
+        let mut s = AudioState::new();
+        let busy = |s: &AudioState| (s.mouth_busy(false), s.mouth_busy(true));
+        s.mood = VocalMood::Oral;
+        s.oral_role = OralRole::FemaleToMale;
+        assert_eq!(busy(&s), (false, true), "blowjob: she's quiet, he isn't");
+        s.oral_role = OralRole::None;
+        assert_eq!(busy(&s), (false, true), "oral stage without a role counts as a blowjob");
+        s.oral_role = OralRole::MaleToFemale;
+        assert_eq!(busy(&s), (true, false), "actor0 eating actor1 out");
+        s.oral_role = OralRole::Mutual69;
+        assert_eq!(busy(&s), (true, true));
+        s.mood = VocalMood::FastSex;
+        assert_eq!(busy(&s), (true, true), "the role counts even when the label isn't oral");
+        s.oral_role = OralRole::None;
+        assert_eq!(busy(&s), (false, false), "not an oral stage");
+    }
+
+    #[test]
+    fn own_voice_attempts_prefer_the_pick_and_skip_dead_contexts() {
+        let mut fails = [0u8; OWN_VOICE_MAX];
+        let a = own_voice_attempts(true, CTX_WHIMPER, &fails, 0);
+        assert_eq!(a.len(), 3);
+        assert_eq!(a[0], (2, CTX_WHIMPER));
+        assert!(!a[1..].iter().any(|&(i, _)| i == 2), "no duplicates");
+        // A pick outside the list (e.g. kiss) just uses the live list.
+        let a = own_voice_attempts(true, CTX_KISS, &fails, 4);
+        assert_eq!(a.iter().map(|&(i, _)| i).collect::<Vec<_>>(), vec![4, 5, 0]);
+        fails[0] = OWN_CTX_MAX_FAILS;
+        fails[2] = OWN_CTX_MAX_FAILS;
+        let a = own_voice_attempts(true, CTX_MOAN_INTIMATE, &fails, 0);
+        assert!(a.iter().all(|&(i, _)| i != 0 && i != 2));
+        let dead = [OWN_CTX_MAX_FAILS; OWN_VOICE_MAX];
+        assert!(own_voice_attempts(false, CTX_MOAN_INTIMATE, &dead, 0).is_empty());
+    }
 
     #[test]
     fn mood_classification_matches_all_stage_types() {
