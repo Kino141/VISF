@@ -162,6 +162,37 @@ pub struct Tuning {
     /// Most bystanders who start reacting in one second.
     pub witness_max_at_once: u32,
 
+    // [npc_sex]
+    /// Nude women within this many metres of the player can be approached.
+    pub npc_sex_radius_m: f32,
+    /// A man must be this close to her to walk over.
+    pub npc_sex_approach_m: f32,
+    /// Time between two looks for a pair, and the chance (0-1) that one starts.
+    pub npc_sex_check_secs: u64,
+    pub npc_sex_approach_chance: f32,
+    /// Chance (0-1) that an NPC woman says yes.
+    pub npc_sex_accept_chance: f32,
+    /// How long the sex lasts, picked at random between these.
+    pub npc_sex_min_secs: u64,
+    pub npc_sex_max_secs: u64,
+    /// The same man does not ask anyone again for this long; the same woman is not asked for this long.
+    pub npc_sex_cooldown_secs: u64,
+    pub npc_sex_female_cooldown_secs: u64,
+    /// After a yes or a no he walks this far away.
+    pub npc_sex_walk_away_m: f32,
+    /// He gives up walking over after this long.
+    pub npc_sex_approach_timeout_secs: u64,
+    /// Men also ask a nude Lucia when you play her, and how long the Accept prompt stays up.
+    pub npc_sex_ask_player: bool,
+    pub npc_sex_prompt_secs: u64,
+    /// What he pays Lucia when she accepts (scaled by scene time like every other payout).
+    pub npc_sex_lucia_pay: (u32, u32),
+    /// Which animations they use.
+    pub npc_sex_doggy: bool,
+    pub npc_sex_missionary: bool,
+    pub npc_sex_blowjob: bool,
+    pub npc_sex_deepthroat: bool,
+
     // [camera]
     pub pov_look_limit_deg: f32,
     pub pov_mouse_sensitivity: f32,
@@ -261,6 +292,25 @@ impl Tuning {
         witness_walk_away_m: 30.0,
         witness_cooldown_secs: 120,
         witness_max_at_once: 3,
+
+        npc_sex_radius_m: 30.0,
+        npc_sex_approach_m: 15.0,
+        npc_sex_check_secs: 3,
+        npc_sex_approach_chance: 0.5,
+        npc_sex_accept_chance: 0.7,
+        npc_sex_min_secs: 5,
+        npc_sex_max_secs: 10,
+        npc_sex_cooldown_secs: 300,
+        npc_sex_female_cooldown_secs: 60,
+        npc_sex_walk_away_m: 30.0,
+        npc_sex_approach_timeout_secs: 25,
+        npc_sex_ask_player: true,
+        npc_sex_prompt_secs: 8,
+        npc_sex_lucia_pay: (50, 150),
+        npc_sex_doggy: true,
+        npc_sex_missionary: true,
+        npc_sex_blowjob: true,
+        npc_sex_deepthroat: true,
 
         pov_look_limit_deg: 70.0,
         pov_mouse_sensitivity: 1.0,
@@ -464,6 +514,26 @@ impl Tuning {
             "witness.cooldown_seconds" => self.witness_cooldown_secs = u(v)?,
             "witness.max_at_once" => self.witness_max_at_once = u(v)? as u32,
 
+            "npc_sex.radius_meters" => self.npc_sex_radius_m = f(v)?,
+            "npc_sex.approach_meters" => self.npc_sex_approach_m = f(v)?,
+            "npc_sex.check_seconds" => self.npc_sex_check_secs = u(v)?,
+            "npc_sex.approach_chance" => self.npc_sex_approach_chance = f(v)?,
+            "npc_sex.accept_chance" => self.npc_sex_accept_chance = f(v)?,
+            "npc_sex.min_seconds" => self.npc_sex_min_secs = u(v)?,
+            "npc_sex.max_seconds" => self.npc_sex_max_secs = u(v)?,
+            "npc_sex.cooldown_seconds" => self.npc_sex_cooldown_secs = u(v)?,
+            "npc_sex.female_cooldown_seconds" => self.npc_sex_female_cooldown_secs = u(v)?,
+            "npc_sex.walk_away_meters" => self.npc_sex_walk_away_m = f(v)?,
+            "npc_sex.approach_timeout_seconds" => self.npc_sex_approach_timeout_secs = u(v)?,
+            "npc_sex.ask_player" => self.npc_sex_ask_player = u(v)? != 0,
+            "npc_sex.prompt_seconds" => self.npc_sex_prompt_secs = u(v)?,
+            "npc_sex.lucia_pay_min" => self.npc_sex_lucia_pay.0 = u(v)? as u32,
+            "npc_sex.lucia_pay_max" => self.npc_sex_lucia_pay.1 = u(v)? as u32,
+            "npc_sex.doggy" => self.npc_sex_doggy = u(v)? != 0,
+            "npc_sex.missionary" => self.npc_sex_missionary = u(v)? != 0,
+            "npc_sex.blowjob" => self.npc_sex_blowjob = u(v)? != 0,
+            "npc_sex.deepthroat" => self.npc_sex_deepthroat = u(v)? != 0,
+
             "camera.pov_look_limit_degrees" => self.pov_look_limit_deg = f(v)?,
             "camera.pov_mouse_sensitivity" => self.pov_mouse_sensitivity = f(v)?,
             "camera.pov_stick_sensitivity" => self.pov_stick_sensitivity = f(v)?,
@@ -523,6 +593,7 @@ impl Tuning {
         self.cash_close_secs = self.cash_close_secs.clamp(3, 600);
         self.quick_lucia_pay = pay(self.quick_lucia_pay);
         self.quick_jason_pay = pay(self.quick_jason_pay);
+        self.npc_sex_lucia_pay = pay(self.npc_sex_lucia_pay);
 
         self.mess_seconds = self.mess_seconds.min(600);
         self.mess_burst_scale = self.mess_burst_scale.clamp(0.0, 3.0);
@@ -549,6 +620,20 @@ impl Tuning {
         self.witness_walk_away_m = self.witness_walk_away_m.clamp(5.0, 100.0);
         self.witness_cooldown_secs = self.witness_cooldown_secs.clamp(10, 3_600);
         self.witness_max_at_once = self.witness_max_at_once.clamp(1, 12);
+
+        self.npc_sex_radius_m = self.npc_sex_radius_m.clamp(5.0, 80.0);
+        self.npc_sex_approach_m = self.npc_sex_approach_m.clamp(3.0, 40.0);
+        self.npc_sex_check_secs = self.npc_sex_check_secs.clamp(1, 120);
+        self.npc_sex_approach_chance = self.npc_sex_approach_chance.clamp(0.0, 1.0);
+        self.npc_sex_accept_chance = self.npc_sex_accept_chance.clamp(0.0, 1.0);
+        self.npc_sex_min_secs = self.npc_sex_min_secs.clamp(2, 120);
+        self.npc_sex_max_secs = self.npc_sex_max_secs.clamp(self.npc_sex_min_secs, 120);
+        // A man never asks again in under 2 minutes.
+        self.npc_sex_cooldown_secs = self.npc_sex_cooldown_secs.clamp(120, 7_200);
+        self.npc_sex_female_cooldown_secs = self.npc_sex_female_cooldown_secs.clamp(10, 3_600);
+        self.npc_sex_walk_away_m = self.npc_sex_walk_away_m.clamp(5.0, 100.0);
+        self.npc_sex_approach_timeout_secs = self.npc_sex_approach_timeout_secs.clamp(5, 120);
+        self.npc_sex_prompt_secs = self.npc_sex_prompt_secs.clamp(3, 30);
 
         self.pov_look_limit_deg = self.pov_look_limit_deg.clamp(5.0, 85.0);
         self.pov_mouse_sensitivity = self.pov_mouse_sensitivity.clamp(0.05, 10.0);
@@ -945,6 +1030,42 @@ fn tuning_ini_text() -> String {
          ; Most people who start reacting in one second.\n\
          max_at_once = {}\n\
          \n\
+         [npc_sex]\n\
+         ; Men walk up to a nude woman (not dead, on foot) and ask her for sex. If she says yes they\n\
+         ; have sex where she stands, then he walks away. You can watch and move freely; nothing is\n\
+         ; asked of you. Switch: Mod Settings > NPCs Ask Nude Women.\n\
+         ; Nude women within radius_meters of you; a man within approach_meters of her walks over.\n\
+         radius_meters = {}\n\
+         approach_meters = {}\n\
+         ; Every check_seconds, the chance (0 - 1) that a man starts walking over.\n\
+         check_seconds = {}\n\
+         approach_chance = {}\n\
+         ; Chance (0 - 1) that an NPC woman says yes.\n\
+         accept_chance = {}\n\
+         ; How long the sex lasts, picked at random between these (seconds).\n\
+         min_seconds = {}\n\
+         max_seconds = {}\n\
+         ; After asking (yes or no) the same man does not ask again for this long (at least 120),\n\
+         ; and the same woman is not asked again for female_cooldown_seconds.\n\
+         cooldown_seconds = {}\n\
+         female_cooldown_seconds = {}\n\
+         ; Afterwards he walks this far away. He gives up walking over after approach_timeout_seconds.\n\
+         walk_away_meters = {}\n\
+         approach_timeout_seconds = {}\n\
+         ; 1 = men also ask you when you play a nude Lucia. An Accept prompt (Y / E) stays up for\n\
+         ; prompt_seconds; let it run out or walk away to say no.\n\
+         ask_player = {}\n\
+         prompt_seconds = {}\n\
+         ; What he pays Lucia when you accept, in dollars (0 - 0 = nothing). Like other payouts it\n\
+         ; grows with scene time from min to max; scenes under [rewards] min_scene_seconds pay nothing.\n\
+         lucia_pay_min = {}\n\
+         lucia_pay_max = {}\n\
+         ; Animations NPC pairs may use (1 = on). All off = all four.\n\
+         doggy = {}\n\
+         missionary = {}\n\
+         blowjob = {}\n\
+         deepthroat = {}\n\
+         \n\
          [camera]\n\
          ; First-person (POV) free look limit, each way, in degrees (5 - 85).\n\
          pov_look_limit_degrees = {}\n\
@@ -1036,6 +1157,25 @@ fn tuning_ini_text() -> String {
         d.witness_walk_away_m,
         d.witness_cooldown_secs,
         d.witness_max_at_once,
+        d.npc_sex_radius_m,
+        d.npc_sex_approach_m,
+        d.npc_sex_check_secs,
+        d.npc_sex_approach_chance,
+        d.npc_sex_accept_chance,
+        d.npc_sex_min_secs,
+        d.npc_sex_max_secs,
+        d.npc_sex_cooldown_secs,
+        d.npc_sex_female_cooldown_secs,
+        d.npc_sex_walk_away_m,
+        d.npc_sex_approach_timeout_secs,
+        u8::from(d.npc_sex_ask_player),
+        d.npc_sex_prompt_secs,
+        d.npc_sex_lucia_pay.0,
+        d.npc_sex_lucia_pay.1,
+        u8::from(d.npc_sex_doggy),
+        u8::from(d.npc_sex_missionary),
+        u8::from(d.npc_sex_blowjob),
+        u8::from(d.npc_sex_deepthroat),
         d.pov_look_limit_deg,
         d.pov_mouse_sensitivity,
         d.pov_stick_sensitivity,
@@ -1345,6 +1485,18 @@ mod tests {
         assert!(g < k && k < f, "{text}");
         assert!(merge_defaults(&default_ini_text(), &default_ini_text()).is_none());
         assert!(merge_defaults(&text, &default_ini_text()).is_none(), "idempotent");
+    }
+
+    #[test]
+    fn npc_sex_keys_override_and_clamp() {
+        let (t, p) = Tuning::parse(
+            "[npc_sex]\nmin_seconds = 8\nmax_seconds = 3\ncooldown_seconds = 30\naccept_chance = 5\nask_player = 0\ndoggy = 0\n",
+        );
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!((t.npc_sex_min_secs, t.npc_sex_max_secs), (8, 8), "max never below min");
+        assert_eq!(t.npc_sex_cooldown_secs, 120, "never under 2 minutes");
+        assert_eq!(t.npc_sex_accept_chance, 1.0);
+        assert!(!t.npc_sex_ask_player && !t.npc_sex_doggy && t.npc_sex_missionary);
     }
 
     #[test]

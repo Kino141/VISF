@@ -35,6 +35,7 @@ mod keybinds;
 mod mandy_sink;
 mod math;
 mod mouse;
+mod npc_sex;
 mod native_ui;
 mod pack;
 mod pester;
@@ -228,7 +229,11 @@ enum OutfitChoice {
     FullNude,
 }
 
+/// A scene the player is in or watching (camera, controls, prompts). Ambient NPC scenes
+/// (`npc_sex.rs`) never set it, so the player keeps full control during them.
 static SCENE_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// An ambient NPC scene is bound (`SESSION.ambient_until_ms != 0`).
+static AMBIENT_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Post-press delay after tapping the End Scene combination before stopping the animation.
 const USER_EXIT_DELAY_MS: u64 = 500;
 static PENDING_USER_EXIT_AT_MS: AtomicU64 = AtomicU64::new(0);
@@ -270,6 +275,11 @@ pub(crate) fn is_scene_active() -> bool {
     SCENE_ACTIVE.load(Ordering::Acquire)
 }
 
+/// An ambient NPC scene is playing (see `npc_sex.rs`).
+pub(crate) fn is_ambient_scene_active() -> bool {
+    AMBIENT_ACTIVE.load(Ordering::Acquire)
+}
+
 pub(crate) fn is_kbm_input_active() -> bool {
     ACTIVE_INPUT_KBM.load(Ordering::Relaxed)
 }
@@ -293,6 +303,8 @@ struct SceneSession {
     strip_level: StripLevel,
     /// `now_ms()` when the scene started (rewards need a minimum scene time).
     started_ms: u64,
+    /// Ambient NPC scene (`npc_sex.rs`): ends by itself at this time. `0` = a player scene.
+    ambient_until_ms: u64,
 }
 
 static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
@@ -313,6 +325,7 @@ static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
     speed: 1.0,
     strip_level: StripLevel::None,
     started_ms: 0,
+    ambient_until_ms: 0,
 });
 
 /// Role-decoupled pairing for VISF scenes:
@@ -701,6 +714,10 @@ fn start_scene(
     lock_veh: Option<usize>,
     car_constraint: Option<furniture::CarSceneConstraint>,
 ) -> bool {
+    // The player's scene always wins over an ambient NPC pair.
+    if is_ambient_scene_active() {
+        stop_scene("player scene starting");
+    }
     let preferred_pack = SELECTED_PACK.load(Ordering::Relaxed);
     let manual_pack = PACK_MANUALLY_SELECTED.load(Ordering::Relaxed);
     let (
@@ -932,6 +949,7 @@ fn start_scene(
             speed,
             strip_level: applied_strip,
             started_ms,
+            ambient_until_ms: 0,
         };
     }
 
@@ -1234,8 +1252,10 @@ fn stop_scene(reason: &str) {
         imp.reset();
     }
     mute_dualsense_outputs();
-    let (was_active, was_from_mandy_sink, a0, a1, started_ms, player_is_lucia) = {
+    let (was_active, was_from_mandy_sink, a0, a1, started_ms, player_is_lucia, was_ambient) = {
         let Ok(mut s) = SESSION.lock() else { return };
+        let ambient = s.ambient_until_ms != 0;
+        s.ambient_until_ms = 0;
         let a = s.active;
         let ms = s.from_mandy_sink;
         let p0 = s.actor0;
@@ -1249,9 +1269,14 @@ fn stop_scene(reason: &str) {
         s.car_exit = None;
         s.locked_vehicle = None;
         s.car_constraint = None;
-        (a, ms, p0, p1, started, lucia)
+        (a, ms, p0, p1, started, lucia, ambient)
     };
+    AMBIENT_ACTIVE.store(false, Ordering::Release);
     if !was_active {
+        return;
+    }
+    if was_ambient {
+        stop_ambient_scene(a0, a1, reason);
         return;
     }
     sounds::fire(sounds::Event::SceneEnd);
@@ -1264,6 +1289,7 @@ fn stop_scene(reason: &str) {
     let companion = bootycall::scene_companion_source();
     let arranged = finisher::take_arranged(a0, a1);
     let quick_start = finisher::take_quick_start(a0, a1);
+    let npc_asked = finisher::take_npc_asked(a0, a1);
     // Arranged scenes don't include the player, so ask who is playing instead of the actor roles.
     let player_is_jason = match rva::active_protagonist() {
         Some(rva::ActiveProtagonist::Jason) => true,
@@ -1325,10 +1351,140 @@ fn stop_scene(reason: &str) {
                 companion,
                 arranged,
                 quick_start,
+                npc_asked,
             },
             now,
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ambient NPC scenes (`npc_sex.rs`)
+
+/// Runs `f` over the loaded packs (`None` if the pack list is poisoned).
+pub(crate) fn with_packs<R>(f: impl FnOnce(&[AnimPack]) -> R) -> Option<R> {
+    packs().lock().ok().map(|guard| f(&guard))
+}
+
+/// Packs usable for a free-standing ambient scene: general/bed packs, not first person and not
+/// Lucia's own (`lucia_*`, posed for her body).
+pub(crate) fn is_ambient_pack(p: &AnimPack) -> bool {
+    pack_matches_anchor(p, None) && !p.first_person_pack && !p.id.starts_with("lucia_")
+}
+
+/// Starts an ambient scene between two NPCs where `female` stands: `male` is actor0, `female`
+/// actor1, playing stage `stage_idx` of pack `pack_idx` until `until_ms`. Unlike `start_scene` it
+/// leaves the camera, controls, prompts, rumble, toasts, `[sounds]` and rewards alone; the player
+/// keeps playing. Only when no other scene is bound. Frame thread (same as `start_scene`).
+pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, stage_idx: usize, until_ms: u64) -> bool {
+    if SCENE_ACTIVE.load(Ordering::Acquire) || is_ambient_scene_active() || !is_ped_live(male) || !is_ped_live(female) {
+        return false;
+    }
+    if SESSION.lock().map(|s| s.active).unwrap_or(true) {
+        return false;
+    }
+    let picked = with_packs(|packs| {
+        let p = packs.get(pack_idx)?;
+        let st = p.stages.get(stage_idx)?;
+        Some((
+            p.name.clone(),
+            st.id.clone(),
+            st.label.clone(),
+            st.clip.fps,
+            st.clip.frame_count,
+            st.clip.looping,
+            st.default_speed,
+            st.penis_bend_deg,
+            st.oral_mouth_open,
+            st.oral_role,
+            st.contact_mode,
+            st.depth_limit_m,
+            st.clip.actors.clone(),
+        ))
+    })
+    .flatten();
+    let Some((pack_name, stage_id, label, fps, fc, looping, speed, bend, mouth, oral_role, contact, depth, clips)) = picked
+    else {
+        return false;
+    };
+    let Some(fpos) = entity_world_pos(female) else { return false };
+    let yaw = entity_yaw(female);
+    let anchor = rva::adjust_anchor_for_boundaries(fpos, yaw);
+    let male_pre = (entity_world_pos(male).unwrap_or(anchor), entity_yaw(male));
+    if !skeleton::set_stage(anchor, yaw, [male, female], fps, fc, looping, &clips, bend, mouth, oral_role, contact, depth, None, false) {
+        tracing::warn!("intimacy[npc_sex]: could not bind {male:#x} + {female:#x}");
+        return false;
+    }
+    let (_, pos0, yaw0) = skeleton::actor_world_transform(0).unwrap_or((male, anchor, yaw));
+    let (_, pos1, yaw1) = skeleton::actor_world_transform(1).unwrap_or((female, anchor, yaw));
+    // He steps back to where he stood when he asked; she stays where she was.
+    undress::request_lock_actors(male, pos0, yaw0, female, pos1, yaw1, Some(male_pre), Some((fpos, yaw)), true);
+    undress::request_strip(male, StripLevel::Full, false);
+    undress::request_strip(female, StripLevel::Full, true);
+    let now = now_ms();
+    if let Ok(mut s) = SESSION.lock() {
+        *s = SceneSession {
+            active: true,
+            from_mandy_sink: false,
+            bikini_mode: false,
+            player_is_actor1: false,
+            anchor_filter: None,
+            car_exit: None,
+            locked_vehicle: None,
+            car_constraint: None,
+            actor0: male,
+            actor1: female,
+            anchor,
+            anchor_yaw: yaw,
+            pack_idx,
+            stage_idx,
+            speed,
+            strip_level: StripLevel::Full,
+            started_ms: now,
+            ambient_until_ms: until_ms.max(1),
+        };
+    }
+    AMBIENT_ACTIVE.store(true, Ordering::Release);
+    audio::start_scene_audio(male, female, &stage_id, &label, mouth, oral_role, speed, now);
+    face::start_scene(&stage_id, &label, mouth, oral_role, speed, now);
+    tracing::info!(
+        "intimacy[npc_sex]: scene STARTED {male:#x} + {female:#x}, '{pack_name}' / '{label}', {} ms",
+        until_ms.saturating_sub(now)
+    );
+    true
+}
+
+/// Playing Lucia, she accepted a man who asked her (`npc_sex.rs`): a normal VISF scene with full
+/// controls where she stands, and he pays her when it is finished (`[npc_sex] lucia_pay_*`).
+pub(crate) fn start_npc_asked_scene(male: usize) -> bool {
+    let Some(player) = local_player_ped() else { return false };
+    if !rva::is_lucia_ped(player) || !is_ped_live(male) {
+        return false;
+    }
+    let Some(ppos) = entity_world_pos(player) else { return false };
+    let yaw = entity_yaw(player);
+    let anchor = rva::adjust_anchor_for_boundaries(ppos, yaw);
+    let roles = resolve_scene_roles_for(player, male, true);
+    if start_scene(roles.actor0, roles.actor1, true, anchor, yaw, false, OutfitChoice::Auto, None, None, None, None)
+        && is_scene_active()
+    {
+        finisher::mark_npc_asked(roles.actor0, roles.actor1);
+        return true;
+    }
+    false
+}
+
+/// `stop_scene`'s ambient half: releases both NPCs without touching the player's camera or
+/// controls, and pays nothing. Both get back what the scene took off (she was nude below before,
+/// so she stays nude); women left nude earlier by the player stay outfit-locked.
+fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
+    skeleton::clear();
+    face::clear();
+    audio::request_stop_scene_audio();
+    undress::request_restore_all_keeping_locks(0);
+    undress::request_unlock_all();
+    npc_sex::on_ambient_scene_ended(male, female, reason == "ambient done");
+    tracing::info!("intimacy[npc_sex]: scene STOPPED ({reason})");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1620,12 +1776,29 @@ fn tick_frame() {
     phone::tick();
     fappages::tick();
     pester::tick();
+    npc_sex::tick_frame(now);
 
     // Validate live actors while scene is running.
-    let (active, speed, actor0, actor1) = {
+    let (active, speed, actor0, actor1, ambient_until) = {
         let Ok(s) = SESSION.lock() else { return };
-        (s.active, s.speed, s.actor0, s.actor1)
+        (s.active, s.speed, s.actor0, s.actor1, s.ambient_until_ms)
     };
+    // Ambient NPC scene: play it and end it on time; the player's camera, controls and prompts
+    // carry on as if no scene were running.
+    if active && ambient_until != 0 {
+        if !is_ped_live(actor0) || !is_ped_live(actor1) {
+            stop_scene("actor despawned");
+        } else if now >= ambient_until {
+            stop_scene("ambient done");
+        } else {
+            skeleton::advance_clock(dt, speed);
+            if now.saturating_sub(LAST_REFRESH_MS.load(Ordering::Relaxed)) >= 1000 {
+                LAST_REFRESH_MS.store(now, Ordering::Relaxed);
+                skeleton::refresh_attached_bones();
+            }
+        }
+    }
+    let active = active && ambient_until == 0;
     if active {
         if !is_ped_live(actor0) || !is_ped_live(actor1) {
             stop_scene("actor despawned");
@@ -2680,6 +2853,14 @@ fn register_switches() {
         help: "People who can see a nude person turn and stare, and some walk away from you ([witness] in intimacy-tuning.ini).",
         get: witness::enabled,
         set: witness::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.npc_sex",
+        label: "NPCs Ask Nude Women",
+        help: "Men walk up to a nude woman and ask her for sex; if she says yes they have sex for a few seconds, then he walks away ([npc_sex] in intimacy-tuning.ini).",
+        get: npc_sex::enabled,
+        set: npc_sex::set_enabled,
     });
     register(Switch {
         group: "Intimacy",

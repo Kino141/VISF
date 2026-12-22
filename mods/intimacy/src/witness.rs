@@ -70,7 +70,7 @@ fn facing_cos(from: Vec3, fwd: Vec3, to: Vec3) -> f32 {
 }
 
 /// Stable 0..1 roll per bystander and moment.
-fn roll(handle: u32, now_ms: u64) -> f32 {
+pub(crate) fn roll(handle: u32, now_ms: u64) -> f32 {
     let mut x = (u64::from(handle) << 32) ^ now_ms ^ 0x9E37_79B9_7F4A_7C15;
     x ^= x >> 30;
     x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -153,7 +153,7 @@ unsafe fn send_off_locked(seen: &mut [Seen], now_ms: u64, t: &Tuning) {
 }
 
 /// An ordinary NPC on foot that no other feature owns.
-fn can_be_tasked(ped: usize) -> bool {
+pub(crate) fn can_be_tasked(ped: usize) -> bool {
     rva::is_ped_live(ped)
         && !rva::is_ped_dead_or_dying(ped)
         && rva::ped_current_vehicle(ped).is_none()
@@ -164,6 +164,7 @@ fn can_be_tasked(ped: usize) -> bool {
         && crate::bootycall::active_companion_ped() != Some(ped)
         && !crate::undress::is_outfit_in_use(ped)
         && rva::ped_cz_staff_roster_hash_native(ped).is_none()
+        && !crate::npc_sex::is_involved(ped)
 }
 
 /// # Safety

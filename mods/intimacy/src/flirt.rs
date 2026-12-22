@@ -467,7 +467,10 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
             st.pending_abort = true;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
-        crate::prompt::reset_flirt_latch();
+        // Playing Lucia, `npc_sex` borrows this prompt for a man's offer; keep its latch alive.
+        if !crate::npc_sex::owns_flirt_prompt() {
+            crate::prompt::reset_flirt_latch();
+        }
         return;
     }
 

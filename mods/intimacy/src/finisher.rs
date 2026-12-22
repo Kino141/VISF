@@ -455,6 +455,8 @@ pub struct Completion {
     pub arranged: Option<ArrangeKind>,
     /// Started with the Quick Start hotkey.
     pub quick_start: bool,
+    /// Playing Lucia: a man walked up and asked her, and she accepted (`npc_sex.rs`).
+    pub npc_asked: bool,
 }
 
 /// A scene the player set up between the other protagonist and a third ped (Arrange hotkey).
@@ -497,6 +499,21 @@ pub fn take_quick_start(a0: usize, a1: usize) -> bool {
     QUICK_START.lock().ok().and_then(|mut g| g.take()) == Some((a0, a1))
 }
 
+/// The scene running now came from a man asking Lucia (`npc_sex.rs`): `(actor0, actor1)`.
+static NPC_ASKED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+
+/// The scene just started between `a0` and `a1` is one Lucia accepted when a man asked her.
+pub fn mark_npc_asked(a0: usize, a1: usize) {
+    if let Ok(mut g) = NPC_ASKED.lock() {
+        *g = Some((a0, a1));
+    }
+}
+
+/// Takes (and clears) that mark; `true` if it was for the scene between `a0` and `a1`.
+pub fn take_npc_asked(a0: usize, a1: usize) -> bool {
+    NPC_ASKED.lock().ok().and_then(|mut g| g.take()) == Some((a0, a1))
+}
+
 /// Who pays whom after a finished scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Money {
@@ -523,6 +540,10 @@ pub fn scene_money(t: &Tuning, cut_tier: PayTier, c: &Completion, jitter: u64) -
     }
     if c.jason_and_lucia {
         return Money::None;
+    }
+    // A man asked a nude Lucia and she said yes: he pays her (`[npc_sex] lucia_pay_*`).
+    if c.npc_asked && !c.player_is_jason {
+        return earn(t.npc_sex_lucia_pay, "HE PAID LUCIA");
     }
     // Quick Start with anyone who has no money flow of their own: a small take for the player.
     if c.quick_start && c.companion.is_none() && !c.paid_or_mission {
@@ -1418,7 +1439,20 @@ mod tests {
             companion: None,
             arranged: None,
             quick_start: false,
+            npc_asked: false,
         }
+    }
+
+    #[test]
+    fn a_man_who_asked_lucia_pays_her_from_the_npc_sex_range() {
+        let t = D;
+        let c = Completion { npc_asked: true, ..completion(false) };
+        let Money::Earn(usd, "HE PAID LUCIA") = scene_money(&t, PayTier::Off, &c, 3) else { panic!() };
+        assert!(usd >= t.npc_sex_lucia_pay.0.saturating_sub(5) && usd <= t.npc_sex_lucia_pay.1 + 30);
+        let off = Tuning { npc_sex_lucia_pay: (0, 0), ..t };
+        assert_eq!(scene_money(&off, PayTier::Off, &c, 3), Money::None, "0 turns it off");
+        let jason = Completion { npc_asked: true, ..completion(true) };
+        assert!(!matches!(scene_money(&t, PayTier::Off, &jason, 3), Money::Earn(_, "HE PAID LUCIA")));
     }
 
     #[test]

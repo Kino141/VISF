@@ -1630,6 +1630,18 @@ pub fn request_restore_all_keep_nude(keep_nude: usize) {
     }
 }
 
+/// After an ambient NPC scene: like [`request_restore_all_keep_nude`] (`0` = keep nobody nude), but women the player left
+/// nude earlier (outfit-locked, e.g. after a Quick Start) stay locked, so the game does not dress them.
+pub fn request_restore_all_keeping_locks(keep_nude: usize) {
+    let kept = [OUTFIT_LOCKED_PEDS[0].load(Ordering::Acquire), OUTFIT_LOCKED_PEDS[1].load(Ordering::Acquire)];
+    request_restore_all_keep_nude(keep_nude);
+    for ped in kept {
+        if ped != 0 && ped != keep_nude && is_ped_live(ped) {
+            add_outfit_locked_ped(ped);
+        }
+    }
+}
+
 /// Queues removing any injected nude pieces and putting back every clothing piece removed during the scene
 /// using ONE atomic game clothing request per ped (`put_pieces_atomic_locked`), retrying cleanly if `flags_busy`.
 pub fn request_restore_all() {
@@ -2811,6 +2823,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
         let strangers_work = crate::strangers::has_script_work();
         let cash_menu_work = crate::cash_menu::has_script_work();
         let witness_work = crate::witness::has_script_work();
+        let npc_sex_work = crate::npc_sex::has_script_work();
         if undress_work
             || bootycall_work
             || fappages_prompt_work
@@ -2822,6 +2835,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
             || strangers_work
             || cash_menu_work
             || witness_work
+            || npc_sex_work
         {
             let entered = IN_HOOK.with(|f| {
                 if f.get() {
@@ -2864,6 +2878,10 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
                 if witness_work {
                     unsafe { crate::witness::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if npc_sex_work {
+                    // SAFETY: script thread, natives lock held (this hook).
+                    unsafe { crate::npc_sex::pump_script_thread_locked(crate::now_ms()) };
                 }
                 IN_HOOK.with(|f| f.set(false));
             }
