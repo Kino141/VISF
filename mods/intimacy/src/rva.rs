@@ -951,6 +951,17 @@ pub const ENTRY_HAS_NAMED_PTFX: &[u8] =
 pub const RVA_USE_PTFX_ASSET: usize = 0x03C2_1790;
 pub const ENTRY_USE_PTFX_ASSET: &[u8] =
     &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE, 0xE8, 0xD4, 0x8B];
+/// `SET_PARTICLE_FX_NON_LOOPED_COLOUR(r, g, b)` body (handler `0x143C168C0` -> thunk `0x143C23480`
+/// -> `0x142984F80`, verified against 1.0.2.1): stores the three floats in `0x147BBCCCC..D4`.
+/// The next non-looped spawn (`0x142984DD0`, under `START_PARTICLE_FX_NON_LOOPED_AT_COORD`) tints
+/// the effect with them when red >= 0 and resets all three to -1, so set it before every spawn.
+/// Entry: the first `vmovss [rip+disp], xmm0` (fixed bytes for this build; we never patch it).
+pub const RVA_SET_PTFX_NL_COLOUR: usize = 0x0298_4F80;
+pub const ENTRY_SET_PTFX_NL_COLOUR: &[u8] = &[0xC5, 0xFA, 0x11, 0x05, 0x44, 0x7D, 0x23, 0x05];
+/// `SET_PARTICLE_FX_NON_LOOPED_ALPHA(a)` body (handler `0x143C16870` -> thunk `0x143C23490` ->
+/// `0x142984FA0`): stores `a` in `0x147BBCCD8`; the next spawn applies it when >= 0, then resets it.
+pub const RVA_SET_PTFX_NL_ALPHA: usize = 0x0298_4FA0;
+pub const ENTRY_SET_PTFX_NL_ALPHA: &[u8] = &[0xC5, 0xFA, 0x11, 0x05, 0x30, 0x7D, 0x23, 0x05, 0xC3];
 pub const RVA_START_PTFX_NL_COORD: usize = 0x03C2_22E0;
 pub const ENTRY_START_PTFX_NL_COORD: &[u8] =
     &[0x56, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0xC4, 0xC1, 0x78, 0x28];
@@ -1553,6 +1564,8 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("HasNamedPtfx", RVA_HAS_NAMED_PTFX, ENTRY_HAS_NAMED_PTFX),
         ("UsePtfxAsset", RVA_USE_PTFX_ASSET, ENTRY_USE_PTFX_ASSET),
         ("StartPtfxNonLoopedCoord", RVA_START_PTFX_NL_COORD, ENTRY_START_PTFX_NL_COORD),
+        ("SetPtfxNonLoopedColour", RVA_SET_PTFX_NL_COLOUR, ENTRY_SET_PTFX_NL_COLOUR),
+        ("SetPtfxNonLoopedAlpha", RVA_SET_PTFX_NL_ALPHA, ENTRY_SET_PTFX_NL_ALPHA),
         ("CEntity::SetPosition", RVA_ENTITY_SET_POSITION, ENTRY_ENTITY_SET_POSITION),
         ("EveryFrameStreamTick", RVA_EVERY_FRAME_STREAM, ENTRY_EVERY_FRAME_STREAM),
         ("Native::GET_GAME_TIMER", RVA_NATIVE_GET_GAME_TIMER, ENTRY_NATIVE_SIMPLE_TIMER),
@@ -5968,6 +5981,30 @@ pub unsafe fn spawn_ptfx_at_coord_locked(
         start_fx(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0);
     }
     true
+}
+
+/// Tints and fades the next non-looped effect spawned (`SET_PARTICLE_FX_NON_LOOPED_COLOUR` /
+/// `_ALPHA`). `rgb[0] < 0` or `alpha < 0` leaves that part as the effect's own. Only plain float
+/// stores in the game; the spawn consumes and resets them.
+///
+/// # Safety
+/// Script thread, under `RVA_NATIVES_LOCK`, right before the spawn it is for.
+pub unsafe fn set_next_ptfx_tint_locked(rgb: [f32; 3], alpha: f32) {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    // SAFETY: both bodies verified in `verify_all_entries`; each only stores its float arguments.
+    unsafe {
+        if rgb[0] >= 0.0 && rgb.iter().all(|c| c.is_finite()) {
+            let colour: unsafe extern "win64" fn(f32, f32, f32) = std::mem::transmute(b + RVA_SET_PTFX_NL_COLOUR);
+            colour(rgb[0], rgb[1], rgb[2]);
+        }
+        if alpha >= 0.0 && alpha.is_finite() {
+            let fade: unsafe extern "win64" fn(f32) = std::mem::transmute(b + RVA_SET_PTFX_NL_ALPHA);
+            fade(alpha);
+        }
+    }
 }
 
 /// Like [`spawn_ptfx_at_coord_locked`], but returns what the game reported:

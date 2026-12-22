@@ -136,6 +136,10 @@ pub struct Tuning {
     /// Effect hashes to try in order (`mess_fx_count == 0` = the built-in list, [`MESS_FX_DEFAULT`]).
     pub mess_fx: [u32; MESS_FX_MAX],
     pub mess_fx_count: u8,
+    /// Tint for every mess particle, red / green / blue 0-1 (red below 0 = the effect's own colour),
+    /// and its opacity 0-1 (below 0 = the effect's own).
+    pub mess_color: [f32; 3],
+    pub mess_alpha: f32,
 
     // [sound]
     /// Slap loudness (0 = off, 1 = full scale, above 1 = louder with soft clipping).
@@ -279,6 +283,8 @@ impl Tuning {
         mess_fx_asset: 0,
         mess_fx: [0; MESS_FX_MAX],
         mess_fx_count: 0,
+        mess_color: [1.0, 1.0, 1.0],
+        mess_alpha: 1.0,
 
         slap_volume: 1.6,
         slap_min_gap_ms: 150,
@@ -466,6 +472,10 @@ impl Tuning {
             "quick_start.female_stays_nude" => self.quick_female_stays_nude = u(v)? != 0,
 
             "mess.seconds" => self.mess_seconds = u(v)?,
+            "mess.color_red" => self.mess_color[0] = f(v)?,
+            "mess.color_green" => self.mess_color[1] = f(v)?,
+            "mess.color_blue" => self.mess_color[2] = f(v)?,
+            "mess.alpha" => self.mess_alpha = f(v)?,
             "mess.burst_scale" => self.mess_burst_scale = f(v)?,
             "mess.residue_scale" => self.mess_residue_scale = f(v)?,
             "mess.residue_interval_ms" => self.mess_residue_interval_ms = u(v)?,
@@ -596,6 +606,10 @@ impl Tuning {
         self.npc_sex_lucia_pay = pay(self.npc_sex_lucia_pay);
 
         self.mess_seconds = self.mess_seconds.min(600);
+        // Below 0 = off (the game's own "not set" value is -1).
+        let unit = |x: f32| if x < 0.0 { -1.0 } else { x.min(1.0) };
+        self.mess_color = if self.mess_color[0] < 0.0 { [-1.0; 3] } else { self.mess_color.map(|c| c.clamp(0.0, 1.0)) };
+        self.mess_alpha = unit(self.mess_alpha);
         self.mess_burst_scale = self.mess_burst_scale.clamp(0.0, 3.0);
         self.mess_residue_scale = self.mess_residue_scale.clamp(0.02, 2.0);
         self.mess_residue_interval_ms = self.mess_residue_interval_ms.clamp(150, 5_000);
@@ -710,8 +724,8 @@ pub const MESS_FX_MAX: usize = 6;
 /// Built-in mess effects, tried in order until one spawns: pale foam / liquid / spray effects from
 /// the `core` asset. Particle names can't be listed offline (hashed in the exe, archives
 /// unreadable), so the log says which one worked; override with `[mess] effects`.
-pub const MESS_FX_DEFAULT: [&str; 5] =
-    ["ent_sht_extinguisher", "ent_sht_water", "water_splash_ped", "ent_sht_steam", "ent_amb_foam"];
+pub const MESS_FX_DEFAULT: [&str; 4] =
+    [ "ent_sht_water", "water_splash_ped", "ent_sht_steam", "ent_amb_foam"];
 
 /// What the protagonists are called in notifications (`[names]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -999,6 +1013,13 @@ fn tuning_ini_text() -> String {
          residue_scale = {}\n\
          ; How often the spray residue is refreshed (lower = denser, steadier).\n\
          residue_interval_ms = {}\n\
+         ; Colour every mess particle is tinted (red, green, blue, each 0 - 1; 1, 1, 1 = white).\n\
+         ; Lower color_blue a little if it still looks blue. color_red = -1 = the effect's own colour.\n\
+         color_red = {}\n\
+         color_green = {}\n\
+         color_blue = {}\n\
+         ; Opacity, 0 - 1 (1 = solid, easier to see). -1 = the effect's own.\n\
+         alpha = {}\n\
          ; Particle effects to try, in order, until one works (see visf.log: 'intimacy[mess]').\n\
          ; fx_asset = core\n\
          ; effects = {}\n\
@@ -1146,6 +1167,10 @@ fn tuning_ini_text() -> String {
         d.stick_interval_ms,
         d.mess_residue_scale,
         d.mess_residue_interval_ms,
+        d.mess_color[0],
+        d.mess_color[1],
+        d.mess_color[2],
+        d.mess_alpha,
         MESS_FX_DEFAULT.join(", "),
         d.slap_volume,
         d.slap_min_gap_ms,
@@ -1485,6 +1510,15 @@ mod tests {
         assert!(g < k && k < f, "{text}");
         assert!(merge_defaults(&default_ini_text(), &default_ini_text()).is_none());
         assert!(merge_defaults(&text, &default_ini_text()).is_none(), "idempotent");
+    }
+
+    #[test]
+    fn mess_colour_keys_clamp_and_minus_one_turns_the_tint_off() {
+        let (t, p) = Tuning::parse("[mess]\ncolor_red = 2\ncolor_green = 0.5\ncolor_blue = -3\nalpha = 7\n");
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!((t.mess_color, t.mess_alpha), ([1.0, 0.5, 0.0], 1.0));
+        let (t, _) = Tuning::parse("[mess]\ncolor_red = -1\nalpha = -1\n");
+        assert_eq!((t.mess_color, t.mess_alpha), ([-1.0; 3], -1.0));
     }
 
     #[test]

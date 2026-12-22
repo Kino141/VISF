@@ -713,6 +713,11 @@ struct Mess {
     drip_hang_ms: u64,
     next_drip_ms: u64,
     drops: Vec<Drop>,
+    /// He finished in her mouth (oral stage): the mess goes on her face, else between her legs.
+    oral: bool,
+    /// Particle tint (`[mess] color_*`, red < 0 = off) and opacity (`[mess] alpha`, < 0 = off).
+    tint: [f32; 3],
+    alpha: f32,
     /// Where he finished on her, in world space at the climax (`true` = her mouth).
     spot_at_climax: Option<(Vec3, bool)>,
     /// That spot in her body frame, worked out on the first pump.
@@ -771,8 +776,26 @@ impl BodyFrame {
     }
 }
 
-/// Farthest a captured spot may sit from its frame origin (else it was not on her; use her pelvis).
+/// Farthest a captured spot may sit from its frame origin (else it was not on her).
 const SPOT_MAX_DIST_M: f32 = 0.45;
+/// The burst starts this far in front of her spot, so it lands on her and not in the air.
+const BURST_STANDOFF_M: f32 = 0.04;
+/// `FB_Jaw` bone tag (same verified value as `skeleton.rs`).
+const FB_JAW_TAG: u32 = 0x067C_5ECA;
+
+/// Her mouth (jaw bone) on oral stages, else her vulva: halfway between her hip joints (the thigh
+/// bones' origins), which sits on the body's midline at the crotch.
+fn fallback_spot(female: usize, oral: bool) -> Option<Vec3> {
+    if oral {
+        return crate::rva::entity_bone_world_pos(female, FB_JAW_TAG);
+    }
+    let b = |n: &str| crate::rva::entity_bone_world_pos(female, crate::math::joaat32(n));
+    Some(midpoint(b("SKEL_L_Thigh")?, b("SKEL_R_Thigh")?))
+}
+
+fn midpoint(a: Vec3, b: Vec3) -> Vec3 {
+    a.add(b).scale(0.5)
+}
 
 /// One falling drop: where it formed (world) and when.
 #[derive(Clone, Copy, Debug)]
@@ -812,6 +835,9 @@ fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
     if effects.is_empty() {
         return;
     }
+    // Oral when her mouth is on him this stage (blowjob, 69) or the penis is at her mouth.
+    let contact = crate::skeleton::contact_point_world();
+    let oral = crate::audio::ped_mouth_busy(female) || contact.is_some_and(|(_, mouth)| mouth);
     let mess = Mess {
         male,
         female,
@@ -840,7 +866,11 @@ fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
         // First drop as the burst ends.
         next_drip_ms: now_ms + u64::from(MESS_BURSTS) * MESS_BURST_GAP_MS,
         drops: Vec::new(),
-        spot_at_climax: crate::skeleton::contact_point_world(),
+        oral,
+        tint: t.mess_color,
+        alpha: t.mess_alpha,
+        // Only a contact point of the same kind (mouth on an oral stage, else her entrance).
+        spot_at_climax: contact.filter(|&(_, mouth)| mouth == oral),
         spot_local: None,
         spot_resolved: false,
         stick_scale: t.stick_scale,
@@ -850,7 +880,11 @@ fn start_mess(now_ms: u64, male: usize, female: usize, t: &Tuning) {
     if let Ok(mut m) = MESS.lock() {
         *m = Some(mess);
         MESS_PENDING.store(true, Ordering::Release);
-        tracing::info!("intimacy[mess]: started ({} s on her)", t.mess_seconds);
+        tracing::info!(
+            "intimacy[mess]: started ({} s on her {})",
+            t.mess_seconds,
+            if oral { "face" } else { "vaginal area" }
+        );
     }
 }
 
@@ -868,6 +902,8 @@ fn aim_rot_deg(dir: Vec3) -> Vec3 {
 /// Spawns the current candidate effect; on repeated failure moves to the next one.
 unsafe fn mess_emit(m: &mut Mess, pos: Vec3, rot: Vec3, scale: f32) {
     let fx = m.effects[m.fx_idx];
+    // The game resets the tint after every spawn, so it is set again for each one.
+    unsafe { crate::rva::set_next_ptfx_tint_locked(m.tint, m.alpha) };
     let Some(ok) = (unsafe { crate::rva::spawn_ptfx_at_coord_checked_locked(m.asset, fx, pos, rot, scale) }) else {
         return;
     };
@@ -935,31 +971,34 @@ unsafe fn pump_mess_locked(now_ms: u64) {
     }
     if !m.spot_resolved {
         m.spot_resolved = true;
-        m.spot_local = m.spot_at_climax.and_then(|(w, oral)| {
-            let f = BodyFrame::of(m.female, oral)?;
-            let l = f.to_local(w);
+        let oral = m.oral;
+        let in_frame = |w: Vec3| {
+            let l = BodyFrame::of(m.female, oral)?.to_local(w);
             (l.len_sq() <= SPOT_MAX_DIST_M * SPOT_MAX_DIST_M).then_some((l, oral))
-        });
+        };
+        // Where he was on her; else her mouth (jaw) or her vulva (between the hip joints).
+        let from_contact = m.spot_at_climax.and_then(|(w, _)| in_frame(w));
+        m.spot_local = from_contact.or_else(|| fallback_spot(m.female, oral).and_then(in_frame));
         tracing::info!(
             "intimacy[mess]: on her {}",
-            match m.spot_local {
-                Some((l, true)) => format!("mouth (head frame {:.3},{:.3},{:.3})", l.x, l.y, l.z),
-                Some((l, false)) => format!("where he was (pelvis frame {:.3},{:.3},{:.3})", l.x, l.y, l.z),
-                None => "pelvis (no contact point on this stage)".to_owned(),
+            match (m.spot_local, from_contact.is_some()) {
+                (Some((l, true)), c) => format!("face ({}, head frame {:.3},{:.3},{:.3})", if c { "his contact" } else { "jaw" }, l.x, l.y, l.z),
+                (Some((l, false)), c) => format!("vaginal area ({}, pelvis frame {:.3},{:.3},{:.3})", if c { "his contact" } else { "between her hips" }, l.x, l.y, l.z),
+                (None, _) => "- no spot found (bones unreadable); nothing shown".to_owned(),
             }
         );
     }
-    let pelvis = crate::math::joaat32("SKEL_Pelvis");
-    // The spot on her body where he finished, followed through her bones; else her pelvis.
-    let spot = m.spot_local.and_then(|(l, oral)| BodyFrame::of(m.female, oral).map(|f| f.to_world(l)));
-    let Some(her) = spot.or_else(|| crate::rva::entity_bone_world_pos(m.female, pelvis)) else { return };
+    // The spot on her body, followed through her bones. Nowhere else: no spot this pump, no mess.
+    let Some(her) = m.spot_local.and_then(|(l, oral)| BodyFrame::of(m.female, oral).map(|f| f.to_world(l))) else { return };
     if m.bursts_left > 0 && now_ms >= m.next_burst_ms {
         m.bursts_left -= 1;
         m.next_burst_ms = now_ms + MESS_BURST_GAP_MS;
+        // Lands on her spot, aimed the way he faces her (no spray across the gap).
+        let pelvis = crate::math::joaat32("SKEL_Pelvis");
         let his = crate::rva::entity_bone_world_pos(m.male, pelvis).unwrap_or(her);
         let dir = her.sub(his);
-        let from = his.add(dir.scale(0.35));
-        unsafe { mess_emit(m, from, aim_rot_deg(dir), m.burst_scale) };
+        let dir = if dir.len_sq() > 1e-6 { dir.normalize() } else { Vec3::new(0.0, 0.0, -1.0) };
+        unsafe { mess_emit(m, her.sub(dir.scale(BURST_STANDOFF_M)), aim_rot_deg(dir), m.burst_scale) };
     }
     if m.drip {
         if m.stick_interval_ms != 0 && now_ms >= m.next_stick_ms {
@@ -979,8 +1018,10 @@ unsafe fn pump_mess_locked(now_ms: u64) {
         m.jitter ^= m.jitter << 13;
         m.jitter ^= m.jitter >> 17;
         m.jitter ^= m.jitter << 5;
-        let jx = ((m.jitter & 0xFF) as f32 / 255.0 - 0.5) * 0.08;
-        let jy = (((m.jitter >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 0.08;
+        // Tighter on her face than between her legs.
+        let spread = if m.oral { 0.04 } else { 0.08 };
+        let jx = ((m.jitter & 0xFF) as f32 / 255.0 - 0.5) * spread;
+        let jy = (((m.jitter >> 8) & 0xFF) as f32 / 255.0 - 0.5) * spread;
         let at = Vec3::new(her.x + jx, her.y + jy, her.z + 0.02);
         unsafe { mess_emit(m, at, Vec3::new(-90.0, 0.0, 0.0), m.residue_scale) };
     }
