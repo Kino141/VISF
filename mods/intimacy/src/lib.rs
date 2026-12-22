@@ -20,6 +20,7 @@ mod audio;
 mod bootycall;
 mod camera;
 mod cash_menu;
+mod cheer;
 mod damage_packs;
 mod dualsense;
 mod escort;
@@ -2969,6 +2970,14 @@ fn register_switches() {
         help: "People who can see a nude person turn and stare, and some walk away from you ([witness] in intimacy-tuning.ini).",
         get: witness::enabled,
         set: witness::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.sex_crowd",
+        label: "Crowd Cheers at Sex",
+        help: "People who can see a scene (yours or an NPC pair's) come over, stand around and cheer until it ends ([sex_crowd] in intimacy-tuning.ini).",
+        get: cheer::enabled,
+        set: cheer::set_enabled,
     });
     register(Switch {
         group: "Intimacy",

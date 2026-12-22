@@ -41,6 +41,8 @@ const ASK_MS: u64 = 1_500;
 const RETASK_MS: u64 = 2_000;
 const RETASK_MOVED_M: f32 = 1.5;
 const WALK_SPEED: f32 = 1.0;
+/// Her run after the scene: a sprint, the speed the `[aftermath]` panic uses.
+const RUN_SPEED: f32 = 3.0;
 const WALK_TIMEOUT_MS: i32 = 30_000;
 /// After a scene he leaves this long after release (the unlock and clothes restore run first).
 const LEAVE_AFTER_SCENE_MS: u64 = 1_500;
@@ -108,6 +110,8 @@ struct Leave {
     who: Who,
     at_ms: u64,
     from: Vec3,
+    /// She sprints off after a finished scene (`run_away_meters`); he walks.
+    run: bool,
 }
 
 struct State {
@@ -136,7 +140,7 @@ impl State {
         // Either may have been deleted by the game (`undress::hook_destroy_ped`).
         let pos = |w: Who| if live(w) { rva::entity_world_pos(w.ped) } else { None };
         let from = pos(pair.female).or_else(|| pos(pair.male)).unwrap_or(Vec3::ZERO);
-        self.leaving.push(Leave { who: pair.male, at_ms: now_ms + leave_in_ms, from });
+        self.leaving.push(Leave { who: pair.male, at_ms: now_ms + leave_in_ms, from, run: false });
         if !pair.player {
             self.release.push(pair.female);
         }
@@ -194,7 +198,13 @@ pub fn on_ambient_scene_ended(male: usize, female: usize, finished: bool) {
         if pair.male.ped == male && pair.female.ped == female {
             let t = crate::tuning::get();
             let wait = if finished { leave_after_scene_ms(&t) } else { LEAVE_AFTER_SCENE_MS };
-            st.finish(pair, crate::now_ms(), &t, wait, if finished { "done" } else { "cut short" });
+            let now = crate::now_ms();
+            // She runs from him like women run from Jason after a Quick Start (`[aftermath]`).
+            let from = if live(pair.male) { rva::entity_world_pos(pair.male.ped) } else { None };
+            st.finish(pair, now, &t, wait, if finished { "done" } else { "cut short" });
+            if let (true, false, Some(from)) = (finished && t.npc_sex_run_away_m > 0.0, pair.player, from) {
+                st.leaving.push(Leave { who: pair.female, at_ms: now + run_after_scene_ms(&t), from, run: true });
+            }
         }
     }
 }
@@ -264,6 +274,18 @@ fn candidate_stages(packs: &[AnimPack], usable_pack: impl Fn(&AnimPack) -> bool,
 
 /// How long after a finished scene he waits before walking away: long enough for his `[getup]`
 /// and `[hurt_anim]` game animations (when set) to play, so the walk does not cut them off.
+/// When she starts running: after her own get-up / game animation.
+fn run_after_scene_ms(t: &Tuning) -> u64 {
+    let mut wait = LEAVE_AFTER_SCENE_MS;
+    if t.getup_female.is_complete() {
+        wait = wait.max(450 + AFTER_ANIM_ALLOW_MS);
+    }
+    if t.hurt_female.is_complete() {
+        wait = wait.max(t.hurt_delay_ms + AFTER_ANIM_ALLOW_MS);
+    }
+    wait
+}
+
 fn leave_after_scene_ms(t: &Tuning) -> u64 {
     let mut wait = LEAVE_AFTER_SCENE_MS;
     if t.getup_male.is_complete() {
@@ -494,15 +516,24 @@ unsafe fn send_off_locked(st: &mut State, now_ms: u64, t: &Tuning) {
             unsafe { rva::set_ped_blocking_non_temp_events_locked(l.who.ped, false) };
             return false;
         }
-        if !crate::witness::can_be_tasked(l.who.ped) {
+        // She is still nude (VISF has her clothes on record), so only the outfit-free check.
+        let free = if l.run { crate::witness::can_be_tasked_any_outfit(l.who.ped) } else { crate::witness::can_be_tasked(l.who.ped) };
+        if !free {
             return true;
         }
         let Some(pos) = rva::entity_world_pos(l.who.ped) else { return false };
-        let to = away_from(pos, l.from, t.npc_sex_walk_away_m);
+        let (dist, speed) = if l.run { (t.npc_sex_run_away_m, RUN_SPEED) } else { (t.npc_sex_walk_away_m, WALK_SPEED) };
+        let to = away_from(pos, l.from, dist);
         // SAFETY: live ped, script thread, natives lock held.
         unsafe {
             rva::set_ped_blocking_non_temp_events_locked(l.who.ped, false);
-            rva::task_follow_nav_mesh_to_coord_locked(l.who.ped, to, WALK_SPEED, WALK_TIMEOUT_MS, 2.0, rva::DEFAULT_NAVMESH_FINAL_HEADING);
+            if l.run {
+                let _ = rva::clear_ped_tasks_real_locked(l.who.ped);
+            }
+            rva::task_follow_nav_mesh_to_coord_locked(l.who.ped, to, speed, WALK_TIMEOUT_MS, 2.0, rva::DEFAULT_NAVMESH_FINAL_HEADING);
+        }
+        if l.run {
+            tracing::info!("intimacy[npc_sex]: woman {:#x} runs {dist:.0} m away from him", l.who.ped);
         }
         false
     });

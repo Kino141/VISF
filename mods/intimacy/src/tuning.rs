@@ -191,6 +191,9 @@ pub struct Tuning {
     pub npc_sex_female_cooldown_secs: u64,
     /// After a yes or a no he walks this far away.
     pub npc_sex_walk_away_m: f32,
+    /// After a finished NPC scene she runs this far from him, as women run from Jason after a
+    /// Quick Start (0 = she stays).
+    pub npc_sex_run_away_m: f32,
     /// He gives up walking over after this long.
     pub npc_sex_approach_timeout_secs: u64,
     /// Move speed walking over (1 = walk, 2 = jog, 3 = sprint).
@@ -202,6 +205,19 @@ pub struct Tuning {
     pub npc_sex_prompt_secs: u64,
     /// What he pays Lucia when she accepts (scaled by scene time like every other payout).
     pub npc_sex_lucia_pay: (u32, u32),
+    // [sex_crowd]
+    /// People within this many metres who can see a scene come over and cheer.
+    pub crowd_radius_m: f32,
+    /// They stand this far from the pair.
+    pub crowd_watch_m: f32,
+    /// Most people in the crowd (0 = off), and most who join in one second.
+    pub crowd_max: u32,
+    pub crowd_per_second: u32,
+    /// Move speed coming over (1 = walk, 2 = jog, 3 = sprint).
+    pub crowd_speed: f32,
+    /// Which scenes draw a crowd: yours, NPC pairs'.
+    pub crowd_player_scenes: bool,
+    pub crowd_npc_scenes: bool,
     /// Which animations they use.
     pub npc_sex_doggy: bool,
     pub npc_sex_missionary: bool,
@@ -323,12 +339,20 @@ impl Tuning {
         npc_sex_cooldown_secs: 300,
         npc_sex_female_cooldown_secs: 60,
         npc_sex_walk_away_m: 30.0,
+        npc_sex_run_away_m: 45.0,
         npc_sex_approach_timeout_secs: 25,
         npc_sex_approach_speed: 2.0,
         npc_sex_police_join: true,
         npc_sex_ask_player: true,
         npc_sex_prompt_secs: 8,
         npc_sex_lucia_pay: (50, 150),
+        crowd_radius_m: 25.0,
+        crowd_watch_m: 3.5,
+        crowd_max: 6,
+        crowd_per_second: 2,
+        crowd_speed: 2.0,
+        crowd_player_scenes: true,
+        crowd_npc_scenes: true,
         npc_sex_doggy: true,
         npc_sex_missionary: true,
         npc_sex_blowjob: true,
@@ -552,7 +576,15 @@ impl Tuning {
             "npc_sex.cooldown_seconds" => self.npc_sex_cooldown_secs = u(v)?,
             "npc_sex.female_cooldown_seconds" => self.npc_sex_female_cooldown_secs = u(v)?,
             "npc_sex.walk_away_meters" => self.npc_sex_walk_away_m = f(v)?,
+            "npc_sex.run_away_meters" => self.npc_sex_run_away_m = f(v)?,
             "npc_sex.approach_timeout_seconds" => self.npc_sex_approach_timeout_secs = u(v)?,
+            "sex_crowd.radius_meters" => self.crowd_radius_m = f(v)?,
+            "sex_crowd.watch_meters" => self.crowd_watch_m = f(v)?,
+            "sex_crowd.max_people" => self.crowd_max = u(v)? as u32,
+            "sex_crowd.join_per_second" => self.crowd_per_second = u(v)? as u32,
+            "sex_crowd.approach_speed" => self.crowd_speed = f(v)?,
+            "sex_crowd.player_scenes" => self.crowd_player_scenes = u(v)? != 0,
+            "sex_crowd.npc_scenes" => self.crowd_npc_scenes = u(v)? != 0,
             "npc_sex.approach_speed" => self.npc_sex_approach_speed = f(v)?,
             "npc_sex.police_join" => self.npc_sex_police_join = u(v)? != 0,
             "npc_sex.ask_player" => self.npc_sex_ask_player = u(v)? != 0,
@@ -666,7 +698,13 @@ impl Tuning {
         self.npc_sex_cooldown_secs = self.npc_sex_cooldown_secs.clamp(120, 7_200);
         self.npc_sex_female_cooldown_secs = self.npc_sex_female_cooldown_secs.clamp(10, 3_600);
         self.npc_sex_walk_away_m = self.npc_sex_walk_away_m.clamp(5.0, 100.0);
+        self.npc_sex_run_away_m = self.npc_sex_run_away_m.clamp(0.0, 150.0);
         self.npc_sex_approach_timeout_secs = self.npc_sex_approach_timeout_secs.clamp(5, 120);
+        self.crowd_radius_m = self.crowd_radius_m.clamp(5.0, 60.0);
+        self.crowd_watch_m = self.crowd_watch_m.clamp(2.0, 10.0);
+        self.crowd_max = self.crowd_max.clamp(0, 16);
+        self.crowd_per_second = self.crowd_per_second.clamp(1, 6);
+        self.crowd_speed = self.crowd_speed.clamp(1.0, 3.0);
         self.npc_sex_approach_speed = self.npc_sex_approach_speed.clamp(1.0, 3.0);
         self.npc_sex_prompt_secs = self.npc_sex_prompt_secs.clamp(3, 30);
 
@@ -1099,6 +1137,9 @@ fn tuning_ini_text() -> String {
          ; Afterwards he walks this far away. He gives up walking over after approach_timeout_seconds.\n\
          walk_away_meters = {}\n\
          approach_timeout_seconds = {}\n\
+         ; After a finished scene she sprints this far away from him, like women run from Jason\n\
+         ; after a Quick Start (0 = she stays).\n\
+         run_away_meters = {}\n\
          ; How he comes over: 1 = walk, 2 = jog, 3 = sprint. He drops whatever he was doing (even\n\
          ; fleeing or fighting) and ignores everything else until he leaves again.\n\
          approach_speed = {}\n\
@@ -1118,6 +1159,20 @@ fn tuning_ini_text() -> String {
          missionary = {}\n\
          blowjob = {}\n\
          deepthroat = {}\n\
+         \n\
+         [sex_crowd]\n\
+         ; People within radius_meters who can see a scene (yours or an NPC pair's) come over, stand\n\
+         ; watch_meters from the pair and cheer until it ends. Switch: Mod Settings > Crowd Cheers at Sex.\n\
+         radius_meters = {}\n\
+         watch_meters = {}\n\
+         ; Most people in the crowd (0 = off), and most who join in one second.\n\
+         max_people = {}\n\
+         join_per_second = {}\n\
+         ; How they come over: 1 = walk, 2 = jog, 3 = sprint.\n\
+         approach_speed = {}\n\
+         ; Which scenes draw a crowd (1 = yes): yours, and NPC pairs'.\n\
+         player_scenes = {}\n\
+         npc_scenes = {}\n\
          \n\
          [camera]\n\
          ; First-person (POV) free look limit, each way, in degrees (5 - 85).\n\
@@ -1226,6 +1281,7 @@ fn tuning_ini_text() -> String {
         d.npc_sex_female_cooldown_secs,
         d.npc_sex_walk_away_m,
         d.npc_sex_approach_timeout_secs,
+        d.npc_sex_run_away_m,
         d.npc_sex_approach_speed,
         u8::from(d.npc_sex_police_join),
         u8::from(d.npc_sex_ask_player),
@@ -1236,6 +1292,13 @@ fn tuning_ini_text() -> String {
         u8::from(d.npc_sex_missionary),
         u8::from(d.npc_sex_blowjob),
         u8::from(d.npc_sex_deepthroat),
+        d.crowd_radius_m,
+        d.crowd_watch_m,
+        d.crowd_max,
+        d.crowd_per_second,
+        d.crowd_speed,
+        u8::from(d.crowd_player_scenes),
+        u8::from(d.crowd_npc_scenes),
         d.pov_look_limit_deg,
         d.pov_mouse_sensitivity,
         d.pov_stick_sensitivity,

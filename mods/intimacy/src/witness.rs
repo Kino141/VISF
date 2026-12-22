@@ -58,12 +58,12 @@ pub fn set_enabled(on: bool) {
 
 /// Can a bystander at `dist` notice? `facing` is the cosine between their forward and the direction
 /// to the nude person.
-fn notices(dist: f32, facing: f32, radius: f32) -> bool {
+pub(crate) fn notices(dist: f32, facing: f32, radius: f32) -> bool {
     dist <= radius && (dist <= NEAR_M || facing >= FOV_COS)
 }
 
 /// Cosine between `fwd` and the direction `from -> to`, on the ground plane.
-fn facing_cos(from: Vec3, fwd: Vec3, to: Vec3) -> f32 {
+pub(crate) fn facing_cos(from: Vec3, fwd: Vec3, to: Vec3) -> f32 {
     let (dx, dy) = (to.x - from.x, to.y - from.y);
     let len = ((dx * dx + dy * dy) * (fwd.x * fwd.x + fwd.y * fwd.y)).sqrt();
     if len < 1e-4 { 1.0 } else { (dx * fwd.x + dy * fwd.y) / len }
@@ -170,6 +170,7 @@ pub(crate) fn can_be_tasked_any_outfit(ped: usize) -> bool {
         && crate::bootycall::active_companion_ped() != Some(ped)
         && rva::ped_cz_staff_roster_hash_native(ped).is_none()
         && !crate::npc_sex::is_involved(ped)
+        && !crate::cheer::is_in_crowd(ped)
 }
 
 /// # Safety

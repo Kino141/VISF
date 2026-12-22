@@ -137,6 +137,21 @@ pub fn toggle_test_nude(ped: usize) -> bool {
     !was
 }
 
+/// Puts `ped` (already nude) on the test button's list, so the button dresses her again and scene
+/// ends leave her as she is. Returns `false` when she already was on it.
+fn mark_test_nude(ped: usize) -> bool {
+    let mut list = TEST_NUDE.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|&p| is_ped_live(p));
+    if list.contains(&ped) {
+        return false;
+    }
+    if list.len() >= TEST_NUDE_MAX {
+        list.remove(0);
+    }
+    list.push(ped);
+    true
+}
+
 fn is_test_nude(ped: usize) -> bool {
     TEST_NUDE.lock().is_ok_and(|l| l.contains(&ped))
 }
@@ -1674,23 +1689,35 @@ pub fn request_restore_ped(ped: usize) {
     }
 }
 
-/// [`request_restore_all`] for everyone but `keep_nude`, who stays as the scene left her: her removed
-/// clothes are forgotten (never put back), her injected nude pieces stay on, and her outfit stays
-/// locked so the game does not dress her again either. `0` = restore everyone.
+/// [`request_restore_all`] for everyone but `keep_nude`, who stays as the scene left her: her
+/// injected nude pieces stay on and her outfit stays locked so the game does not dress her again.
+/// She goes on the test button's list (LT+Y), which keeps the record of her clothes, so the button
+/// dresses her again later. `0` = restore everyone.
 pub fn request_restore_all_keep_nude(keep_nude: usize) {
     if keep_nude != 0 {
         if let Ok(mut st) = STATE.lock() {
-            st.saved.retain(|(p, _)| *p != keep_nude);
-            st.added_nude.retain(|(p, _)| *p != keep_nude);
+            // Tops hidden for the first-person camera belong to her clothes record too.
             if st.pov_hidden_upper.as_ref().is_some_and(|(p, _)| *p == keep_nude) {
-                st.pov_hidden_upper = None;
+                if let Some((_, upper)) = st.pov_hidden_upper.take() {
+                    match st.saved.iter_mut().find(|(p, _)| *p == keep_nude) {
+                        Some((_, list)) => {
+                            for u in upper {
+                                if !list.contains(&u) {
+                                    list.push(u);
+                                }
+                            }
+                        }
+                        None => st.saved.push((keep_nude, upper)),
+                    }
+                }
             }
         }
+        mark_test_nude(keep_nude);
     }
     request_restore_all();
     if keep_nude != 0 {
         add_outfit_locked_ped(keep_nude);
-        tracing::info!("intimacy: ped={keep_nude:#x} stays nude after the scene");
+        tracing::info!("intimacy: ped={keep_nude:#x} stays nude after the scene (LT+Y near her dresses her)");
     }
 }
 
@@ -2930,6 +2957,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
         let strangers_work = crate::strangers::has_script_work();
         let cash_menu_work = crate::cash_menu::has_script_work();
         let witness_work = crate::witness::has_script_work();
+        let cheer_work = crate::cheer::has_script_work();
         let npc_sex_work = crate::npc_sex::has_script_work();
         if undress_work
             || bootycall_work
@@ -2942,6 +2970,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
             || strangers_work
             || cash_menu_work
             || witness_work
+            || cheer_work
             || npc_sex_work
         {
             let entered = IN_HOOK.with(|f| {
@@ -2985,6 +3014,10 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
                 if witness_work {
                     unsafe { crate::witness::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if cheer_work {
+                    // SAFETY: script thread, natives lock held (this hook).
+                    unsafe { crate::cheer::pump_script_thread_locked(crate::now_ms()) };
                 }
                 if npc_sex_work {
                     // SAFETY: script thread, natives lock held (this hook).
