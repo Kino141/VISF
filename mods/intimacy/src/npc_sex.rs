@@ -124,9 +124,9 @@ impl State {
     fn finish(&mut self, pair: Pair, now_ms: u64, t: &Tuning, leave_in_ms: u64, why: &str) {
         self.men.push(Cooldown { who: pair.male, until_ms: now_ms + t.npc_sex_cooldown_secs * 1_000 });
         self.women.push(Cooldown { who: pair.female, until_ms: now_ms + t.npc_sex_female_cooldown_secs * 1_000 });
-        let from = rva::entity_world_pos(pair.female.ped)
-            .or_else(|| rva::entity_world_pos(pair.male.ped))
-            .unwrap_or(Vec3::ZERO);
+        // Either may have been deleted by the game (`undress::hook_destroy_ped`).
+        let pos = |w: Who| if live(w) { rva::entity_world_pos(w.ped) } else { None };
+        let from = pos(pair.female).or_else(|| pos(pair.male)).unwrap_or(Vec3::ZERO);
         self.leaving.push(Leave { who: pair.male, at_ms: now_ms + leave_in_ms, from });
         self.phase = Phase::Idle;
         for slot in &INVOLVED {

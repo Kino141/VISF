@@ -2699,13 +2699,50 @@ pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
     }
 }
 
+/// A ped in an ambient NPC scene that the game is deleting (`hook_destroy_ped`): drops every
+/// reference this module holds to it (protection, position/outfit locks, frozen tasks, queued
+/// clothing and entity commands), so nothing reads or writes it once it is freed. Runs on the
+/// game's thread inside `CPed::Destroy`: atomics and a `try_lock` only, never blocks.
+fn forget_destroyed_ped(ped: usize) {
+    clear_protected_scene_ped(ped);
+    clear_locked_pos_ped(ped);
+    clear_outfit_locked_ped(ped);
+    crate::mandy_sink::clear_frozen_task_ped(ped);
+    let Ok(mut st) = STATE.try_lock() else {
+        tracing::warn!("intimacy[npc_sex]: clothing state busy while ped={ped:#x} is deleted; its queued work stays");
+        return;
+    };
+    st.locked.retain(|l| l.ped != ped);
+    st.saved.retain(|(p, _)| *p != ped);
+    st.added_nude.retain(|(p, _)| *p != ped);
+    st.targets.retain(|t| t.ped != ped);
+    st.atomic_batches.retain(|b| b.ped != ped);
+    st.entity_cmds.retain(|c| match c {
+        EntityCmd::FreezeInPlace { ped: p }
+        | EntityCmd::Lock { ped: p, .. }
+        | EntityCmd::Move { ped: p, .. }
+        | EntityCmd::Unlock { ped: p, .. } => *p != ped,
+        EntityCmd::LockVehicle { .. } | EntityCmd::UnlockVehicle { .. } => true,
+    });
+}
+
 /// Detour of `CPed::Destroy(CPed* ped, u8 flag) -> u8` (`0x14124D700`).
 /// Single engine funnel for ALL 10 ped destruction sites — including the game's population/area
 /// cleanup sweep (`0x141AA60E0`) which bypasses `CEntity::QueueDestroy` (`0x1409EA7E0`) for
 /// `kind == 3` peds and previously deleted locked ambient car-sex clients 52ms into a scene.
 /// Returns `0` (native no-op/failed return handled cleanly by both `0x14138BBC5` and `0x141AA60E0`).
+///
+/// Exception: a ped in an *ambient* NPC scene (`npc_sex.rs`, random pedestrians) is let through.
+/// Not every caller handles the `0` (a `flag = 1` delete 50 ms into an NPC scene was followed by a
+/// null read crash), and nothing depends on keeping a random passer-by. VISF lets go of the ped
+/// first (`forget_destroyed_ped`, `crate::on_ambient_ped_destroyed`), then the game deletes it and
+/// the scene ends on the next frame.
 pub extern "win64" fn hook_destroy_ped(ped: usize, flag: u8) -> u8 {
-    if is_protected_scene_ped(ped) {
+    if is_protected_scene_ped(ped) && crate::is_ambient_actor(ped) {
+        crate::on_ambient_ped_destroyed(ped);
+        forget_destroyed_ped(ped);
+        tracing::info!("intimacy[npc_sex]: game deletes NPC scene ped={ped:#x} (flag={flag}); scene ends");
+    } else if is_protected_scene_ped(ped) {
         let n = BLOCKED_DESTROY_PED.fetch_add(1, Ordering::Relaxed);
         if n < 4 {
             tracing::info!(

@@ -234,6 +234,8 @@ enum OutfitChoice {
 static SCENE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// An ambient NPC scene is bound (`SESSION.ambient_until_ms != 0`).
 static AMBIENT_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Its two peds (male, female), readable from any thread (`undress::hook_destroy_ped`).
+static AMBIENT_PEDS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 /// Post-press delay after tapping the End Scene combination before stopping the animation.
 const USER_EXIT_DELAY_MS: u64 = 500;
 static PENDING_USER_EXIT_AT_MS: AtomicU64 = AtomicU64::new(0);
@@ -278,6 +280,21 @@ pub(crate) fn is_scene_active() -> bool {
 /// An ambient NPC scene is playing (see `npc_sex.rs`).
 pub(crate) fn is_ambient_scene_active() -> bool {
     AMBIENT_ACTIVE.load(Ordering::Acquire)
+}
+
+/// `ped` is one of the two peds in the ambient NPC scene.
+pub(crate) fn is_ambient_actor(ped: usize) -> bool {
+    ped != 0 && AMBIENT_ACTIVE.load(Ordering::Acquire) && AMBIENT_PEDS.iter().any(|p| p.load(Ordering::Acquire) == ped)
+}
+
+/// The game is deleting a ped of the ambient NPC scene (`undress::hook_destroy_ped`, game thread,
+/// inside `CPed::Destroy`). Unbinds the skeleton at once (atomics only), so no pose hook touches
+/// the freed ped; `tick_ambient` sees it gone on the next frame and stops the scene.
+pub(crate) fn on_ambient_ped_destroyed(ped: usize) {
+    skeleton::clear();
+    for p in &AMBIENT_PEDS {
+        let _ = p.compare_exchange(ped, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
 }
 
 pub(crate) fn is_kbm_input_active() -> bool {
@@ -1272,6 +1289,8 @@ fn stop_scene(reason: &str) {
         (a, ms, p0, p1, started, lucia, ambient)
     };
     AMBIENT_ACTIVE.store(false, Ordering::Release);
+    AMBIENT_PEDS[0].store(0, Ordering::Release);
+    AMBIENT_PEDS[1].store(0, Ordering::Release);
     if !was_active {
         return;
     }
@@ -1408,6 +1427,8 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
         return false;
     };
     let Some(fpos) = entity_world_pos(female) else { return false };
+    AMBIENT_PEDS[0].store(male, Ordering::Release);
+    AMBIENT_PEDS[1].store(female, Ordering::Release);
     let yaw = entity_yaw(female);
     let anchor = rva::adjust_anchor_for_boundaries(fpos, yaw);
     let male_pre = (entity_world_pos(male).unwrap_or(anchor), entity_yaw(male));
@@ -1758,7 +1779,9 @@ pub(crate) fn start_escort_scene(
 
 /// One frame of an ambient NPC scene. Returns `true` when the scene was stopped this frame.
 fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1: usize, ambient_until: u64) -> bool {
-    if !is_ped_live(actor0) || !is_ped_live(actor1) {
+    // A deleted actor's slot can be reused within a frame, so `is_ped_live` alone is not enough.
+    let deleted = AMBIENT_PEDS[0].load(Ordering::Acquire) != actor0 || AMBIENT_PEDS[1].load(Ordering::Acquire) != actor1;
+    if deleted || !is_ped_live(actor0) || !is_ped_live(actor1) {
         stop_scene("actor despawned");
         return true;
     }
