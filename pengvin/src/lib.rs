@@ -14,13 +14,21 @@
 //! | `logs\visf.log` | `<title.mods>/.pengvin/logs/visf.log` (through `host.log`) |
 //!
 //! VISF's own Mod Settings tab (pause menu) is installed as on Windows; every on/off switch and
-//! selector is also mirrored into **Settings → PengVIn → Mods → VISF** and kept in step both ways.
+//! selector is also mirrored into **Settings → PengVIn → Mods** and kept in step both ways.
+//!
+//! **It is also the BBC Mods core:** it builds as `libbbc_mods.so` and is installed as
+//! `<title.mods>/bbc-mods/`, the folder and library the separate BBC mods' PengVIn builds look
+//! for (`requires = ["bbc-mods"]`, `GetModuleHandleA("bbc_mods.dll")` → `dlopen(.../bbc-mods/
+//! libbbc_mods.so)`). It exports their `bbc_sdk_*` C SDK, so their switches land in the same
+//! Mod Settings screen. Not provided: the core's own Undress Wardrobe / Classic Mode / First
+//! Person, and the wardrobe exports (`bbc_wardrobe_*_v1`); mods that use those skip them.
 
 #[cfg(target_os = "linux")]
 mod glibc_compat;
 
+use std::ffi::{CStr, c_char};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -361,6 +369,7 @@ impl NativeMod for Visf {
         let data_dir = PathBuf::from(h.data_dir());
         let mod_dir = PathBuf::from(h.mod_dir());
         let _ = std::fs::create_dir_all(&data_dir);
+        adopt_old_settings(&data_dir);
         platform::set_config_root(data_dir.clone());
         platform::set_packs_dir(mod_dir.join("packs"));
         platform::set_writer(write_title);
@@ -405,6 +414,163 @@ impl NativeMod for Visf {
 }
 
 declare_mod!(Visf);
+
+/// Before it became the `bbc-mods` core this mod was installed as `visf/`, so PengVIn kept its
+/// settings in `.pengvin/data/visf/`. Copies any file from there that the new data folder lacks
+/// (`mods.ini`, `intimacy-keys.ini`, `intimacy-tuning.ini`, ...). The old folder is left as is.
+fn adopt_old_settings(data_dir: &Path) {
+    let Some(old) = data_dir.parent().map(|p| p.join("visf")) else { return };
+    let Ok(entries) = std::fs::read_dir(&old) else { return };
+    let mut copied = Vec::new();
+    for e in entries.flatten() {
+        let from = e.path();
+        let Some(name) = from.file_name() else { continue };
+        let to = data_dir.join(name);
+        if from.is_file() && !to.exists() && std::fs::copy(&from, &to).is_ok() {
+            copied.push(name.to_string_lossy().into_owned());
+        }
+    }
+    if !copied.is_empty() {
+        tracing::info!("VISF: copied your settings from {} ({})", old.display(), copied.join(", "));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// BBC Mods C-ABI SDK (the `bbc_mods.dll` exports the separate BBC mods call), as in bbc-mods'
+// PengVIn core.
+
+/// Leaks a NUL-terminated UTF-8 string (registered names live for the whole session).
+fn leak_cstr(p: *const c_char) -> Option<&'static str> {
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: the caller passes a NUL-terminated string.
+    let s = unsafe { CStr::from_ptr(p) }.to_str().ok()?;
+    Some(Box::leak(s.to_owned().into_boxed_str()))
+}
+
+/// The BBC Mods C-ABI SDK version (`1`).
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_version() -> u32 {
+    1
+}
+
+/// Places a detour through PengVIn's hooks. Returns `0` on success, non-zero on error.
+///
+/// # Safety
+/// `entry_ptr` points at `entry_len` bytes, `rip_rel_ptr` is null or points at `rip_rel_len`
+/// offsets, `original_out` is writable, and `hook` has the target's signature.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_detour(
+    target: usize,
+    entry_ptr: *const u8,
+    entry_len: usize,
+    rip_rel_ptr: *const usize,
+    rip_rel_len: usize,
+    hook: usize,
+    original_out: *mut usize,
+) -> i32 {
+    if target == 0 || entry_ptr.is_null() || entry_len < 5 || hook == 0 || original_out.is_null() {
+        return -1;
+    }
+    let entry = unsafe { std::slice::from_raw_parts(entry_ptr, entry_len) };
+    let rip_rel = if rip_rel_ptr.is_null() || rip_rel_len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(rip_rel_ptr, rip_rel_len) }
+    };
+    let tmp = AtomicUsize::new(0);
+    match detour_bridge(target, entry, rip_rel, hook, &tmp) {
+        Ok(()) => {
+            unsafe { original_out.write(tmp.load(Ordering::Acquire)) };
+            0
+        }
+        Err(e) => {
+            tracing::warn!("bbc_sdk_detour({target:#x}) failed: {e}");
+            -2
+        }
+    }
+}
+
+/// Registers or updates a dynamic UTF-8 UI text label served by the game's text lookup hook.
+///
+/// # Safety
+/// `utf8_ptr` is null or points at `utf8_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_set_dynamic_label(hash: u32, utf8_ptr: *const u8, utf8_len: usize) {
+    if utf8_ptr.is_null() {
+        bbc_mods::pause_entries::set_dynamic_label(hash, None);
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(utf8_ptr, utf8_len) };
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        bbc_mods::pause_entries::set_dynamic_label(hash, Some(s));
+    }
+}
+
+/// Registers an on/off switch in Pause Menu > Mod Settings (kept in `mods.ini`).
+///
+/// # Safety
+/// Strings are NUL-terminated; the callbacks live as long as the process.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_register_switch(
+    group: *const c_char,
+    key: *const c_char,
+    label: *const c_char,
+    help: *const c_char,
+    get: extern "C" fn() -> bool,
+    set: extern "C" fn(bool),
+) {
+    let (Some(group), Some(key), Some(label), Some(help)) =
+        (leak_cstr(group), leak_cstr(key), leak_cstr(label), leak_cstr(help))
+    else {
+        return;
+    };
+    bbc_mods::switches::register_c_switch(group, key, label, help, get, set);
+}
+
+/// Registers a multi-value row in Pause Menu > Mod Settings.
+///
+/// # Safety
+/// As for [`bbc_sdk_register_switch`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_register_choice(
+    group: *const c_char,
+    key: *const c_char,
+    label: *const c_char,
+    help: *const c_char,
+    values: bbc_mods::switches::CValuesFn,
+    get: extern "C" fn() -> usize,
+    set: extern "C" fn(usize),
+) {
+    let (Some(group), Some(key), Some(label), Some(help)) =
+        (leak_cstr(group), leak_cstr(key), leak_cstr(label), leak_cstr(help))
+    else {
+        return;
+    };
+    bbc_mods::switches::register_c_choice(group, key, label, help, values, get, set);
+}
+
+/// Logs an info line from a separate mod into this mod's log.
+///
+/// # Safety
+/// `utf8_ptr` points at `utf8_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_log(utf8_ptr: *const u8, utf8_len: usize) {
+    if utf8_ptr.is_null() || utf8_len == 0 {
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(utf8_ptr, utf8_len) };
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        tracing::info!("{s}");
+    }
+}
+
+/// Linux SDK extra: the title's image base, for separate mods.
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_title_base() -> usize {
+    host().map_or(0, |h| h.title_base())
+}
 
 #[cfg(test)]
 mod tests {

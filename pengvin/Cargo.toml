@@ -1,4 +1,6 @@
-# VISF as a native Linux mod for PengVIn (Native Mod ABI v1.4) — builds `libvisf.so`.
+# VISF as the BBC Mods core for PengVIn (Native Mod ABI v1.4) — builds `libbbc_mods.so`, installed as
+# `<title.mods>/bbc-mods/`, so the separate BBC mods (vi-body, lucia-emotes, car-wardrobe, salon-plus)
+# find it and its `bbc_sdk_*` C SDK.
 # Standalone (not part of any workspace); build on Linux:
 #   cargo build --release --manifest-path pengvin/Cargo.toml
 # To build against a local PengVIn checkout instead of the pinned git revision, add to
@@ -14,8 +16,9 @@ description = "VISF (VI Sex Framework - WIP) as a native PengVIn mod (Linux .so)
 publish = false
 
 [lib]
-name = "visf"
+name = "bbc_mods"
 crate-type = ["cdylib", "rlib"]
+doctest = false  # lib name equals the `bbc_mods` dependency
 
 [dependencies]
 bbc-mods = { path = ".." }

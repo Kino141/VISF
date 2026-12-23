@@ -1,11 +1,13 @@
-# VISF packager for PengVIn (native Linux, libvisf.so).
-# Builds inside WSL, then assembles dist\linux\VISF-<Version>-<Label>\visf\ and its .zip.
+# VISF packager for PengVIn (native Linux). VISF ships as the BBC Mods core, libbbc_mods.so,
+# so the separate BBC mods (VI-Body, Lucia Emotes, Car Wardrobe, Salon Plus) find it.
+# Builds inside WSL, then assembles dist\linux\VISF-<Version>-<Label>\bbc-mods\ and its .zip.
 #
 # Usage (from anywhere, Windows PowerShell 5.1 or 7):
 #   .\VISF-packager-linux.ps1 -Label bug-fixes
 #   .\VISF-packager-linux.ps1 -Label bug-fixes -Version v0.1.32-wip -SkipTests
 #
-# Install on the Linux machine: unzip into PengVIn's title.mods folder, so it holds visf\mod.toml.
+# Install on the Linux machine: unzip into PengVIn's title.mods folder, so it holds bbc-mods\mod.toml.
+# Then delete an old title.mods/visf/ folder (two copies of VISF would both hook the game).
 param(
     [string]$Label = 'bug-fixes',
     [string]$Version = 'v0.1.31-wip',
@@ -66,32 +68,40 @@ $build = "cd '$wslRoot' && export CARGO_TARGET_DIR=`$HOME/visf-target && " +
 & wsl.exe -d $Distro -- bash -lc "source ~/.cargo/env 2>/dev/null; $build"
 if ($LASTEXITCODE -ne 0) { Fail 'Linux build failed (output above).' }
 
-$so = '$HOME/visf-target/release/libvisf.so'
+$so = '$HOME/visf-target/release/libbbc_mods.so'
 $glibc = Invoke-Wsl "objdump -T $so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1"
 if ($wslExit -eq 0 -and $glibc -match 'GLIBC_([0-9.]+)') {
     $need = [version]$Matches[1]
     if ($need -gt $minGlibc) {
-        Write-Host "  WARNING: libvisf.so needs glibc $need; PengVIn only requires $minGlibc. Older Linux installs may refuse to load it." -ForegroundColor Yellow
+        Write-Host "  WARNING: libbbc_mods.so needs glibc $need; PengVIn only requires $minGlibc. Older Linux installs may refuse to load it." -ForegroundColor Yellow
     } else { Write-Host "  needs glibc $need (PengVIn minimum $minGlibc): OK" }
 }
+
+# Last word of each `nm` line is the symbol (no awk: wsl.exe runs this through a shell, which eats `$3`).
+$exports = Invoke-Wsl "nm -D --defined-only $so" | ForEach-Object { ("$_".Trim() -split '\s+')[-1] }
+$missing = @('pengvin_mod_entry', 'bbc_sdk_version', 'bbc_sdk_register_switch', 'bbc_sdk_register_choice',
+             'bbc_sdk_set_dynamic_label', 'bbc_sdk_log', 'bbc_sdk_detour', 'visf_sound_event') |
+    Where-Object { $exports -notcontains $_ }
+if ($missing) { Fail "libbbc_mods.so is missing exports the other BBC mods need: $($missing -join ', ')" }
+Write-Host "  exports pengvin_mod_entry + bbc_sdk_* (VI-Body, Lucia Emotes, Car Wardrobe, Salon Plus can find it): OK"
 
 # ---------------------------------------------------------------- assemble
 Step 'Assemble'
 $dist = "$root\dist\linux\VISF-$Version-$Label"
-$mod  = "$dist\visf"
+$mod  = "$dist\bbc-mods"
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 if (Test-Path "$dist.zip") { Remove-Item "$dist.zip" -Force }
 New-Item -ItemType Directory -Force $mod | Out-Null
 
 $wslMod = (Invoke-Wsl "wslpath -a '$($mod -replace '\\','/')'") | Select-Object -Last 1
 Invoke-Wsl "cp $so '$wslMod/'" | Out-Null
-if ($wslExit -ne 0) { Fail 'Could not copy libvisf.so out of WSL.' }
+if ($wslExit -ne 0) { Fail 'Could not copy libbbc_mods.so out of WSL.' }
 Copy-Item "$root\pengvin\mod.toml" $mod
 Copy-Item "$root\packs" "$mod\packs" -Recurse
 
-$bytes = [System.IO.File]::ReadAllBytes("$mod\libvisf.so")
+$bytes = [System.IO.File]::ReadAllBytes("$mod\libbbc_mods.so")
 if ($bytes.Length -lt 4 -or $bytes[0] -ne 0x7F -or $bytes[1] -ne 0x45 -or $bytes[2] -ne 0x4C -or $bytes[3] -ne 0x46) {
-    Fail 'libvisf.so is not an ELF file.'
+    Fail 'libbbc_mods.so is not an ELF file.'
 }
 
 # Zip with forward-slash entry names (Windows PowerShell's Compress-Archive writes backslashes,
@@ -108,6 +118,7 @@ try {
 $soKb = [math]::Round($bytes.Length / 1KB)
 $packs = (Get-ChildItem "$mod\packs" -Directory).Count
 Write-Host "`nDone:" -ForegroundColor Green
-Write-Host "  $dist\visf\  (libvisf.so $soKb KB, mod.toml, $packs pack folders)"
+Write-Host "  $dist\bbc-mods\  (libbbc_mods.so $soKb KB, mod.toml, $packs pack folders)"
 Write-Host "  $dist.zip"
-Write-Host "Install: unzip into PengVIn's title.mods folder, enable VISF in PengVIn's launcher."
+Write-Host "Install: unzip into PengVIn's title.mods folder (it replaces any bbc-mods\ core there), enable 'BBC Mods (VISF)' in PengVIn's launcher."
+Write-Host "Delete the old title.mods/visf/ folder if you have one: two copies of VISF would both hook the game." -ForegroundColor Yellow

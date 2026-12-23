@@ -1,6 +1,11 @@
 # VISF on PengVIn (native Linux)
 
-`libvisf.so`: VISF built as a native mod for [PengVIn](https://git.gtahub.st/Panzanella/PengVIn), the Linux-only host for the Xbox title (build **1.0.2.1**). No Wine or Proton is involved. The gameplay code is the same as in the Windows `bbc_mods.dll`; this crate only replaces the host glue.
+`libbbc_mods.so`: VISF built as a native mod for [PengVIn](https://git.gtahub.st/Panzanella/PengVIn), the Linux-only host for the Xbox title (build **1.0.2.1**). No Wine or Proton is involved. The gameplay code is the same as in the Windows `bbc_mods.dll`; this crate only replaces the host glue.
+
+**VISF is the BBC Mods core on Linux.** It installs as `<title.mods>/bbc-mods/libbbc_mods.so`, the folder and library the PengVIn builds of the separate BBC mods (**VI-Body**, **Lucia Emotes**, **Car Wardrobe**, **Salon Plus**; they declare `requires = ["bbc-mods"]`) look for. It exports their C SDK (`bbc_sdk_version`, `bbc_sdk_register_switch`, `bbc_sdk_register_choice`, `bbc_sdk_set_dynamic_label`, `bbc_sdk_log`, `bbc_sdk_detour`, `bbc_sdk_title_base`) plus `visf_sound_event`, so their switches appear in the same **Pause → Mod Settings** screen.
+
+- **Replaces the bbc-mods repo's own core.** That core bundles an older VISF; install only one `bbc-mods/` folder.
+- **Not included:** the bbc-mods core's Undress & Character Swap Wardrobe, Classic Mode and First Person, and its wardrobe exports (`bbc_wardrobe_preview_v1`, `bbc_wardrobe_naked_v1`). VI-Body runs without them; its wardrobe preview / naked-wardrobe features stay off.
 
 ## Requirements
 
@@ -10,12 +15,12 @@
 
 ## Build and install
 
-**From Windows (WSL):** run `.\VISF-packager-linux.ps1 -Label <name>` in the repo root. It checks WSL, Rust and the C compiler, runs the tests, builds `libvisf.so` inside WSL Ubuntu, and writes `dist\linux\VISF-<version>-<label>\visf\` plus a `.zip` to unzip into `title.mods`.
+**From Windows (WSL):** run `.\VISF-packager-linux.ps1 -Label <name>` in the repo root. It checks WSL, Rust and the C compiler, runs the tests, builds `libbbc_mods.so` inside WSL Ubuntu, checks it exports the SDK, and writes `dist\linux\VISF-<version>-<label>\bbc-mods\` plus a `.zip` to unzip into `title.mods`.
 
 **On Linux:**
 
 ```sh
-# Build libvisf.so and assemble dist/visf/
+# Build libbbc_mods.so and assemble dist/bbc-mods/
 sh pengvin/package.sh
 
 # ...or build and install straight into PengVIn's mods folder (title.mods)
@@ -26,14 +31,15 @@ Resulting layout:
 
 ```
 <title.mods>/
-  visf/
-    mod.toml          # library = "libvisf.so", abi = "1.4"
-    libvisf.so
-    packs/            # the 14 drop-in .panim packs
+  bbc-mods/
+    mod.toml              # library = "libbbc_mods.so", abi = "1.4"
+    libbbc_mods.so
+    packs/                # the drop-in .panim packs
+  vi-body/, lucia-emotes/, ...   # optional: the separate BBC mods (built from the bbc-mods repo)
   .pengvin/
-    config/visf.toml  # PengVIn's copy of VISF settings
-    data/visf/        # mods.ini, intimacy-keys.ini (VISF's own settings files)
-    logs/visf.log     # VISF log
+    config/bbc-mods.toml  # PengVIn's copy of the Mod Settings switches
+    data/bbc-mods/        # mods.ini, intimacy-keys.ini, intimacy-tuning.ini
+    logs/bbc-mods.log     # the log
 ```
 
 1. Set the mods folder in `~/.config/PengVIn/config.toml`:
@@ -41,8 +47,9 @@ Resulting layout:
    [title]
    mods = "/home/you/Games/PengVIn/mods"
    ```
-2. Enable **VISF** in PengVIn's launcher. Toggles take effect at the next launch.
-3. In game, turn on **Intimacy Framework** in **Pause → Mod Settings → Intimacy**, or in **Settings → PengVIn → Mods → VISF**. The two stay in sync.
+2. Delete an old `visf/` folder from an earlier VISF install (two copies would both hook the game). On first launch, settings from `.pengvin/data/visf/` are copied to `.pengvin/data/bbc-mods/`.
+3. Enable **BBC Mods (VISF)** in PengVIn's launcher. Toggles take effect at the next launch.
+4. In game, turn on **Intimacy Framework** in **Pause → Mod Settings → Intimacy**, or in **Settings → PengVIn → Mods**. The two stay in sync.
 
 To build against a local PengVIn checkout instead of the pinned git revision, see the `[patch]` note at the top of [Cargo.toml](Cargo.toml).
 
@@ -50,15 +57,15 @@ To build against a local PengVIn checkout instead of the pinned git revision, se
 
 | | Windows (LARP / VODKA) | PengVIn |
 |---|---|---|
-| Loading | `xinput1_4.dll` proxy → `bbc_mod_init` | PengVIn `dlopen`s `libvisf.so` → `pengvin_mod_entry` (pre-boot) |
+| Loading | `xinput1_4.dll` proxy → `bbc_mod_init` | PengVIn `dlopen`s `bbc-mods/libbbc_mods.so` → `pengvin_mod_entry` (pre-boot) |
 | Hooks | VISF's own inline detours | `hooks.install_detour_into`, chaining ahead of existing `E9`/`FF 25` jumps |
 | Keyboard / mouse buttons | `GetAsyncKeyState` | `input.is_key_down` (Win32 VK codes) + `on_mouse` buttons |
 | Mouse look / wheel | Raw Input | `on_mouse` deltas; wheel notches × 120 |
 | Controller | XInput | `input.pad_state`, mapped to XInput masks |
 | Memory writes | `VirtualProtect` | `memory.write`, falling back to `mprotect` |
-| Settings files | `<launcher root>/mods.ini`, `intimacy-keys.ini` | `<title.mods>/.pengvin/data/visf/` |
-| Packs | `mods/intimacy/packs/` | `<title.mods>/visf/packs/` |
-| Log | `logs/visf.log` | `<title.mods>/.pengvin/logs/visf.log` |
+| Settings files | `<launcher root>/mods.ini`, `intimacy-keys.ini` | `<title.mods>/.pengvin/data/bbc-mods/` |
+| Packs | `mods/intimacy/packs/` | `<title.mods>/bbc-mods/packs/` |
+| Log | `logs/visf.log` | `<title.mods>/.pengvin/logs/bbc-mods.log` |
 
 The OS-specific code lives in [`src/platform.rs`](../src/platform.rs) (`bbc_mods::platform`), with `cfg(windows)` / `cfg(not(windows))` backends. All calls into the title, and all hooks it calls, are `extern "win64"`.
 
@@ -66,4 +73,4 @@ The OS-specific code lives in [`src/platform.rs`](../src/platform.rs) (`bbc_mods
 
 - **Keycap icons in prompts:** on Windows, VISF reads VODKA's `bindings.ini` / LARP's `controls.ini` to draw the exact keycaps. PengVIn has no such file, so prompts show VISF's default keycaps.
 - **Patchers:** `Pester-UI-Patcher` and `Mandy-Areola-Patcher` have no Windows code. Build them on Linux with `cargo build --release --manifest-path tools/<name>/Cargo.toml`. Their file-picker dependency (`rfd`) needs the GTK3/Wayland development packages, e.g. `libgtk-3-dev libwayland-dev pkg-config` on Debian/Ubuntu. Then run them in CLI mode with your game folder: `Pester-UI-Patcher --patch <game-dir>` and `Mandy-Areola-Patcher --patch <game-dir>` (`--status` / `--restore` also work).
-- **Untested in game.** This build type-checks against the Linux target, and the Windows build still passes its tests. Check `.pengvin/logs/visf.log` on first launch: each hook logs whether it was installed.
+- **Untested in game.** This build type-checks against the Linux target, and the Windows build still passes its tests. Check `.pengvin/logs/bbc-mods.log` on first launch: each hook logs whether it was installed.

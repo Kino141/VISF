@@ -161,11 +161,11 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 
 ### Option 3: PengVIn (Native Linux — WIP, Untested In-Game)
 
-VISF also builds as a native Linux mod (`libvisf.so`) for **[PengVIn](https://git.gtahub.st/Panzanella/PengVIn)** (Native Mod ABI 1.4+, game build 1.0.2.1). No Wine or Proton is needed.
+VISF also builds as a native Linux mod for **[PengVIn](https://git.gtahub.st/Panzanella/PengVIn)** (Native Mod ABI 1.4+, game build 1.0.2.1). No Wine or Proton is needed. On Linux it is the **BBC Mods core** (`bbc-mods/libbbc_mods.so`), so the PengVIn builds of VI-Body, Lucia Emotes, Car Wardrobe and Salon Plus find it and show their switches in the same Mod Settings screen.
 
-1. On Linux: `sh pengvin/package.sh /path/to/your/PengVIn/mods` (builds `libvisf.so` and installs `visf/{mod.toml, libvisf.so, packs/}`).
-2. Set `[title] mods = "/path/to/your/PengVIn/mods"` in `~/.config/PengVIn/config.toml` and enable **VISF** in the PengVIn launcher.
-3. In game, turn on **Intimacy Framework** in **Pause → Mod Settings → Intimacy** or **Settings → PengVIn → Mods → VISF**.
+1. Build: from Windows, `.\VISF-packager-linux.ps1 -Label <name>` (through WSL Ubuntu), or on Linux `sh pengvin/package.sh /path/to/your/PengVIn/mods`. Either gives `bbc-mods/{mod.toml, libbbc_mods.so, packs/}`.
+2. Put `bbc-mods/` in your PengVIn mods folder (`[title] mods = ...` in `~/.config/PengVIn/config.toml`), replacing any other `bbc-mods/` core, and delete an old `visf/` folder. Enable **BBC Mods (VISF)** in the PengVIn launcher.
+3. In game, turn on **Intimacy Framework** in **Pause → Mod Settings → Intimacy** or **Settings → PengVIn → Mods**.
 
 Full details, file locations and known gaps: **[pengvin/README.md](pengvin/README.md)**.
 

@@ -1,7 +1,7 @@
-name = "VISF (VI Sex Framework - WIP)"
+name = "BBC Mods (VISF)"
 version = "0.1.31"
 author = "VISF"
-description = "Native paired-animation and intimacy framework: crib furniture, walls, cars, Pester, Fappages, strip club job and 14 drop-in .panim packs."
-library = "libvisf.so"
+description = "VISF (VI Sex Framework - WIP) as the BBC Mods core: Mod Settings, the intimacy framework and its drop-in .panim packs, plus the bbc_sdk C SDK the separate BBC mods (VI-Body, Lucia Emotes, Car Wardrobe, Salon Plus) use."
+library = "libbbc_mods.so"
 enabled = true
 abi = "1.4"
