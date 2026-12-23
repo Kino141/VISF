@@ -32,6 +32,7 @@ mod furniture;
 mod furniture_catalog;
 mod gamepad;
 mod haptics;
+mod ini_menu;
 mod keybinds;
 mod mandy_sink;
 mod math;
@@ -4025,6 +4026,7 @@ pub fn install(base: usize) {
     let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
     strangers_textures::install(base);
     register_switches();
+    ini_menu::register();
     apply_haptics_setting();
     let _ = Duration::from_millis(0);
     let ini_display = bbc_mods::switches::resolved_ini_path()

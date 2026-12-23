@@ -28,6 +28,9 @@ pub struct Switch {
 pub enum SwitchKind {
     Rust { get: fn() -> bool, set: fn(bool) },
     C { get: extern "C" fn() -> bool, set: extern "C" fn(bool) },
+    /// A row of a table-driven settings page (e.g. a mod's own INI): `id` picks the row. The mod
+    /// keeps the value itself, so it is never read from or written to `mods.ini`.
+    Indexed { id: usize, get: fn(usize) -> bool, set: fn(usize, bool) },
 }
 
 #[derive(Clone, Copy)]
@@ -44,6 +47,7 @@ impl SwitchEntry {
         match self.kind {
             SwitchKind::Rust { get, .. } => get(),
             SwitchKind::C { get, .. } => get(),
+            SwitchKind::Indexed { id, get, .. } => get(id),
         }
     }
 
@@ -51,7 +55,13 @@ impl SwitchEntry {
         match self.kind {
             SwitchKind::Rust { set, .. } => set(v),
             SwitchKind::C { set, .. } => set(v),
+            SwitchKind::Indexed { id, set, .. } => set(id, v),
         }
+    }
+
+    /// Kept in `mods.ini` (every switch except table-driven ones, whose mod stores them).
+    fn persisted(self) -> bool {
+        !matches!(self.kind, SwitchKind::Indexed { .. })
     }
 }
 
@@ -91,6 +101,13 @@ pub enum ChoiceKind {
         get: extern "C" fn() -> usize,
         set: extern "C" fn(usize),
     },
+    /// A row of a table-driven settings page: `id` picks the row (see [`SwitchKind::Indexed`]).
+    Indexed {
+        id: usize,
+        values: fn(usize) -> Vec<String>,
+        get: fn(usize) -> usize,
+        set: fn(usize, usize),
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -122,6 +139,7 @@ impl ChoiceEntry {
                 values((&mut out as *mut Vec<String>).cast(), push_str);
                 out
             }
+            ChoiceKind::Indexed { id, values, .. } => values(id),
         }
     }
 
@@ -129,6 +147,7 @@ impl ChoiceEntry {
         match self.kind {
             ChoiceKind::Rust { get, .. } => get(),
             ChoiceKind::C { get, .. } => get(),
+            ChoiceKind::Indexed { id, get, .. } => get(id),
         }
     }
 
@@ -136,6 +155,7 @@ impl ChoiceEntry {
         match self.kind {
             ChoiceKind::Rust { set, .. } => set(idx),
             ChoiceKind::C { set, .. } => set(idx),
+            ChoiceKind::Indexed { id, set, .. } => set(id, idx),
         }
     }
 }
@@ -179,6 +199,39 @@ pub fn register_c_choice(
         help,
         kind: ChoiceKind::C { values, get, set },
     });
+}
+
+/// Registers one row of a table-driven settings page (`id` is passed back to `values` / `get` /
+/// `set`). The mod keeps and stores the value itself.
+pub fn register_indexed_choice(
+    group: &'static str,
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    id: usize,
+    values: fn(usize) -> Vec<String>,
+    get: fn(usize) -> usize,
+    set: fn(usize, usize),
+) {
+    register_choice_entry(ChoiceEntry { group, key, label, help, kind: ChoiceKind::Indexed { id, values, get, set } });
+}
+
+/// Registers one on/off row of a table-driven settings page. Unlike [`register`], it is never
+/// read from or written to `mods.ini`: the mod keeps and stores the value itself.
+pub fn register_indexed_switch(
+    group: &'static str,
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    id: usize,
+    get: fn(usize) -> bool,
+    set: fn(usize, bool),
+) {
+    note_group(group);
+    let mut list = switches();
+    if !list.iter().any(|s| s.key == key) {
+        list.push(SwitchEntry { group, key, label, help, kind: SwitchKind::Indexed { id, get, set } });
+    }
 }
 
 fn register_choice_entry(entry: ChoiceEntry) {
@@ -288,7 +341,9 @@ pub fn set(key: &str, on: bool) -> bool {
     if s.get() != on {
         s.set(on);
         tracing::info!("mod settings: {key} = {}", if on { "on" } else { "off" });
-        wake_saver();
+        if s.persisted() {
+            wake_saver();
+        }
     }
     true
 }
@@ -342,6 +397,10 @@ fn saved_value(key: &str) -> Option<bool> {
 fn text() -> String {
     let mut out = String::from("; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.\n");
     for (group, list) in groups() {
+        let list: Vec<SwitchEntry> = list.into_iter().filter(|s| s.persisted()).collect();
+        if list.is_empty() {
+            continue;
+        }
         out.push_str(&format!("\n; {group}\n"));
         for s in list {
             out.push_str(&format!("{} = {}\n", s.key, u8::from(s.get())));

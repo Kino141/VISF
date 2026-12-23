@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use bbc_mods::platform::{self, InputBackend, XPad, xbtn};
+use bbc_mods::switches::{ChoiceKind, SwitchKind};
 use pengvin_mod::config::ConfigId;
 use pengvin_mod::input::{
     PAD_A, PAD_B, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT, PAD_DPAD_UP, PAD_LEFT_SHOULDER, PAD_LEFT_THUMB,
@@ -269,7 +270,9 @@ fn bridge_settings(h: &Host) {
     let cfg = h.config();
     let mut bridged = BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
     for (group, switches, choices) in bbc_mods::switches::tabs() {
-        for s in switches {
+        // Rows a mod stores itself (the intimacy-tuning.ini tabs) stay out of PengVIn's config:
+        // their value lists can change between runs, so a saved index could pick the wrong value.
+        for s in switches.into_iter().filter(|s| !matches!(s.kind, SwitchKind::Indexed { .. })) {
             let label = format!("{group}: {}", s.label);
             let Some(id) = cfg.register_bool(s.key, &label, s.help, s.get(), Some(on_bool), leak_key(s.key)) else {
                 continue;
@@ -281,7 +284,7 @@ fn bridge_settings(h: &Host) {
             }
             bridged.push(Bridged::Switch { key: s.key, id });
         }
-        for c in choices {
+        for c in choices.into_iter().filter(|c| !matches!(c.kind, ChoiceKind::Indexed { .. })) {
             let values = c.values();
             if values.is_empty() {
                 continue;

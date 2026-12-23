@@ -1496,6 +1496,13 @@ pub fn poll() {
     reload(&path);
 }
 
+/// Reloads the file now (after Mod Settings wrote a value), instead of at the next poll.
+pub fn reload_now() {
+    if let Some(path) = ini_path() {
+        reload(&path);
+    }
+}
+
 fn reload(path: &std::path::Path) {
     let mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
     let text = match fs::read_to_string(path) {

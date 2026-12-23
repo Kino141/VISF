@@ -1,6 +1,13 @@
 # VISF Changelog
 
 ## Unreleased
+- **Every Tuning Setting in Mod Settings, One Tab per INI Section:** Mod Settings now has a horizontal tab (LB / RB) for each `intimacy-tuning.ini` section (`Scene`, `Finisher`, `Get-Up`, `Mess`, `NPC Sex`, `Sex Crowd`, `Sounds` …), after the main **Intimacy** tab, which keeps its feature switches. Up / Down moves through that section's settings.
+  - **All of them:** the rows come from the documented defaults, so every setting is listed, including the ones that sit commented out in the file (shown at their default). Help text is the INI's own comment for that setting.
+  - **Kinds:** `true`/`false` and `1`/`0` settings are switches; numbers step through a range around their default (a `min, max` pair is two rows; a value you typed that is off the steps is still listed); `Mess > Style` and `Cash Menu > Partner Wallet` pick from their words. Names, animation hashes and the `[sounds]` folders are shown read-only (edit them in the file; the sound folders stay in `mods\intimacy\sounds\`).
+  - **Saved to the INI at once:** a change rewrites that one line of `intimacy-tuning.ini` (uncommenting it if needed, keeping inline comments and line endings) and reloads it, so the file and the menu always agree. Hand edits still work and show in the menu. These rows are never written to `mods.ini`.
+  - **Why it was one tab:** every Intimacy setting was registered under the single group "Intimacy"; the screen makes one tab per group.
+  - PengVIn: the new rows show in VISF's pause-menu tabs but are not mirrored into Settings > PengVIn > Mods (their value lists can change between runs).
+  - **Not verified in-game yet.** ~20 extra tabs may be more than the game's tab bar shows comfortably; check that LB / RB reaches them all. `visf.log`: `intimacy[menu]: N tuning setting row(s) in 20 tab(s)`, and `intimacy[menu]: [section] key = value` for each change.
 - **Native Linux Build for PengVIn (WIP, Untested In-Game):**
   - New `pengvin/` crate builds VISF as `libvisf.so` for PengVIn's Native Mod ABI 1.4 (no Wine or Proton). It uses PengVIn's pre-boot entry, `install_detour_into` (chaining ahead of existing `E9` / `FF 25` hooks), its guarded memory writes, and its key, pad and mouse input. Settings live in `.pengvin/data/visf/`, packs in `<title.mods>/visf/packs/`, and the log in `.pengvin/logs/visf.log`. Every VISF switch and selector is also shown in **Settings → PengVIn → Mods**, kept in sync both ways.
   - New OS layer `bbc_mods::platform` (`src/platform.rs`): memory queries and writes, key and pad state, window focus, and config/packs folder overrides, with Windows and Linux backends. `windows-sys` is now a Windows-only dependency.
