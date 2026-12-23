@@ -16,6 +16,9 @@
 //! VISF's own Mod Settings tab (pause menu) is installed as on Windows; every on/off switch and
 //! selector is also mirrored into **Settings → PengVIn → Mods → VISF** and kept in step both ways.
 
+#[cfg(target_os = "linux")]
+mod glibc_compat;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};

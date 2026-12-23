@@ -7,6 +7,8 @@
 //!
 //! Because WASAPI shared mode mixes cleanly across threads, this runs alongside Vodka/Larp's own
 //! `PadHaptics` forwarder and `chainsaw.dll` with zero hook conflicts and zero crate dependency changes.
+// PengVIn (Linux): WASAPI/COM is Windows-only, so the USB haptics thread is a no-op there.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -247,6 +249,7 @@ const PKEY_DEVICE_FRIENDLY_NAME: PropertyKey = PropertyKey {
 const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: Guid =
     Guid::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 
+#[cfg(windows)]
 #[link(name = "ole32")]
 unsafe extern "system" {
     fn CoInitializeEx(pv_reserved: *const c_void, dw_co_init: u32) -> i32;
@@ -393,6 +396,7 @@ unsafe fn wide_ptr_to_string(p: *const u16) -> String {
     String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, len) })
 }
 
+#[cfg(windows)]
 unsafe fn find_dualsense_device() -> Option<(ComPtr<IMMDeviceVtbl>, String)> {
     let mut enum_raw: *mut c_void = ptr::null_mut();
     let hr = unsafe {
@@ -754,6 +758,7 @@ enum SampleKind {
     I16,
 }
 
+#[cfg(windows)]
 unsafe fn play_on_device(device: &ComPtr<IMMDeviceVtbl>, name: &str) -> Result<(), i32> {
     let mut client_raw: *mut c_void = ptr::null_mut();
     let hr = unsafe {
@@ -950,6 +955,12 @@ unsafe fn play_on_device(device: &ComPtr<IMMDeviceVtbl>, name: &str) -> Result<(
     }
 }
 
+#[cfg(not(windows))]
+fn haptics_thread_main() {
+    tracing::info!("intimacy[haptics]: DualSense USB HD haptics need Windows (WASAPI); off on this platform");
+}
+
+#[cfg(windows)]
 fn haptics_thread_main() {
     let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED) };
     if !hresult_ok(hr) && hr != -2147417850 {
