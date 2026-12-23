@@ -2,12 +2,13 @@
 //!
 //! The game has no usable slap in its sound banks (the only sound path the mod knows is
 //! `PlaySoundFrontend`, with no volume control), so the mod plays its own: a small `waveOut`
-//! mixer on a background thread (44.1 kHz mono), so slaps can overlap and be as loud as asked.
+//! mixer on a background thread (44.1 kHz stereo), so slaps can overlap and be as loud as asked.
 //!
 //! * **Trigger:** `skeleton::detect_slap`, each time his pelvis bottoms out against hers on a
 //!   vaginal/anal stage ([`trigger`]); it runs whatever the butt-physics setting is.
 //! * **Sounds:** `slap*.wav` files in `mods\intimacy\sounds\` (any rate, 8/16/24/32-bit PCM or
-//!   float, mono/stereo), picked at random. Without any, four built-in slaps are synthesized.
+//!   float, mono/stereo), picked at random. Stereo files keep their left/right image; mono files
+//!   play centred. Without any, four built-in (centred) slaps are synthesized.
 //! * **Loudness:** `[sound] slap_volume` in `intimacy-tuning.ini` (0 = off; above 1.0 is louder
 //!   still, soft-clipped). The stream sits in the game's own Windows mixer entry.
 //!
@@ -19,7 +20,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const RATE: u32 = 44_100;
-/// Samples per device buffer (~12 ms), and how many are queued (~46 ms of latency).
+/// Stereo frames per device buffer (~12 ms), and how many are queued (~46 ms of latency).
 const BUF_SAMPLES: usize = 512;
 const BUF_COUNT: usize = 4;
 /// Close the device after this much silence.
@@ -38,7 +39,12 @@ static WAKE: Condvar = Condvar::new();
 static THREAD_STARTED: AtomicBool = AtomicBool::new(false);
 static LAST_CLIP: AtomicU32 = AtomicU32::new(u32::MAX);
 static RNG: AtomicU32 = AtomicU32::new(0x9E37_79B9);
-static CLIPS: OnceLock<Vec<Vec<f32>>> = OnceLock::new();
+static CLIPS: OnceLock<Vec<Clip>> = OnceLock::new();
+
+/// One stereo sample pair: `[left, right]`.
+type Frame = [f32; 2];
+/// A decoded slap at [`RATE`], as stereo frames.
+type Clip = Vec<Frame>;
 static PLAYED: AtomicU32 = AtomicU32::new(0);
 
 /// Plays one slap. `strength` (0..1) is how hard the hips met; it shades the volume a little.
@@ -91,7 +97,7 @@ fn sounds_dir() -> Option<PathBuf> {
     Some(crate::pack::packs_dir()?.parent()?.join("sounds"))
 }
 
-fn load_clips() -> Vec<Vec<f32>> {
+fn load_clips() -> Vec<Clip> {
     let mut clips = Vec::new();
     if let Some(dir) = sounds_dir() {
         if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -120,7 +126,7 @@ fn load_clips() -> Vec<Vec<f32>> {
     (0..SYNTH_VARIANTS).map(synth_variant).collect()
 }
 
-fn synth_variant(i: usize) -> Vec<f32> {
+fn synth_variant(i: usize) -> Clip {
     // (seed, body thump Hz, crack decay ms, wet tail level)
     const V: [(u32, f32, f32, f32); SYNTH_VARIANTS] =
         [(0x1234_5677, 135.0, 16.0, 0.20), (0x0BAD_F00D, 160.0, 12.0, 0.26), (0x2545_F491, 118.0, 20.0, 0.16), (0x7F4A_7C15, 150.0, 14.0, 0.30)];
@@ -128,8 +134,8 @@ fn synth_variant(i: usize) -> Vec<f32> {
     synth_slap(seed, hz, crack, wet)
 }
 
-/// A skin slap: a band-passed noise crack, a short wet tail and a low body thump.
-fn synth_slap(seed: u32, thump_hz: f32, crack_ms: f32, wet: f32) -> Vec<f32> {
+/// A skin slap: a band-passed noise crack, a short wet tail and a low body thump (centred).
+fn synth_slap(seed: u32, thump_hz: f32, crack_ms: f32, wet: f32) -> Clip {
     let rate = RATE as f32;
     let n = (rate * 0.18) as usize;
     let lp_a = 1.0 - (-2.0 * std::f32::consts::PI * 5_200.0 / rate).exp();
@@ -150,30 +156,39 @@ fn synth_slap(seed: u32, thump_hz: f32, crack_ms: f32, wet: f32) -> Vec<f32> {
         let crack = hp * (-t * 1000.0 / crack_ms).exp() * attack;
         let tail = hp * wet * (-t / 0.055).exp();
         let thump = (2.0 * std::f32::consts::PI * thump_hz * t).sin() * (-t / 0.024).exp() * 0.5 * attack;
-        out.push(crack + tail + thump);
+        let s = crack + tail + thump;
+        out.push([s, s]);
     }
     normalize(&mut out);
     out
 }
 
-/// Scales a clip so its peak is just under full scale (every clip equally loud).
-fn normalize(c: &mut [f32]) {
-    let peak = c.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+/// Largest absolute sample over both channels.
+fn peak(c: &[Frame]) -> f32 {
+    c.iter().fold(0.0f32, |m, f| m.max(f[0].abs()).max(f[1].abs()))
+}
+
+/// Scales a clip so its louder channel peaks just under full scale (every clip equally loud;
+/// both channels share one gain so the stereo balance is kept).
+fn normalize(c: &mut [Frame]) {
+    let peak = peak(c);
     if peak > 1e-6 {
         let k = 0.95 / peak;
-        c.iter_mut().for_each(|x| *x *= k);
+        c.iter_mut().flatten().for_each(|x| *x *= k);
     }
 }
 
-/// Reads a WAV (PCM 8/16/24/32-bit or 32-bit float, any channels/rate) as mono at [`RATE`].
-fn load_wav(path: &Path) -> Result<Vec<f32>, String> {
+/// Reads a WAV (PCM 8/16/24/32-bit or 32-bit float, any rate) as stereo frames at [`RATE`].
+/// Mono is copied to both sides; stereo keeps left/right; with more channels the first two
+/// (front left/right) are used.
+fn load_wav(path: &Path) -> Result<Clip, String> {
     let b = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut c = decode_wav(&b)?;
     normalize(&mut c);
     Ok(c)
 }
 
-fn decode_wav(b: &[u8]) -> Result<Vec<f32>, String> {
+fn decode_wav(b: &[u8]) -> Result<Clip, String> {
     if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
         return Err("not a WAV file".into());
     }
@@ -217,19 +232,18 @@ fn decode_wav(b: &[u8]) -> Result<Vec<f32>, String> {
             _ => return None,
         })
     };
-    let mut mono = Vec::with_capacity(data.len() / frame);
+    let unsupported = || format!("format {tag} / {bits}-bit is not supported (use 16-bit PCM)");
+    let mut frames = Vec::with_capacity(data.len() / frame);
     for f in data.chunks_exact(frame) {
-        let mut sum = 0.0;
-        for ch in f.chunks_exact(bytes) {
-            sum += sample(ch).ok_or_else(|| format!("format {tag} / {bits}-bit is not supported (use 16-bit PCM)"))?;
-        }
-        mono.push(sum / f32::from(channels));
+        let left = sample(&f[..bytes]).ok_or_else(unsupported)?;
+        let right = if channels >= 2 { sample(&f[bytes..2 * bytes]).ok_or_else(unsupported)? } else { left };
+        frames.push([left, right]);
     }
-    Ok(resample(&mono, rate))
+    Ok(resample(&frames, rate))
 }
 
-/// Linear resample to [`RATE`] (slaps are short; this is plenty).
-fn resample(src: &[f32], from: u32) -> Vec<f32> {
+/// Linear resample to [`RATE`], both channels together (slaps are short; this is plenty).
+fn resample(src: &[Frame], from: u32) -> Clip {
     if from == RATE || src.len() < 2 {
         return src.to_vec();
     }
@@ -242,7 +256,7 @@ fn resample(src: &[f32], from: u32) -> Vec<f32> {
             let fr = (x - j as f64) as f32;
             let a = src[j];
             let b = src[(j + 1).min(src.len() - 1)];
-            a + (b - a) * fr
+            [a[0] + (b[0] - a[0]) * fr, a[1] + (b[1] - a[1]) * fr]
         })
         .collect()
 }
@@ -253,10 +267,11 @@ fn soft_clip(x: f32) -> f32 {
     if a <= 0.8 { x } else { x.signum() * (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh()) }
 }
 
-/// Mixes the playing voices into `out` (and drops the finished ones). Returns whether any played.
-fn mix(clips: &[Vec<f32>], voices: &mut Vec<Voice>, out: &mut [i16]) -> bool {
-    let mut acc = [0.0f32; BUF_SAMPLES];
-    let n = out.len().min(BUF_SAMPLES);
+/// Mixes the stereo voices into an interleaved stereo `out` (L R L R ...) and drops the finished
+/// voices. Returns whether any played.
+fn mix(clips: &[Clip], voices: &mut Vec<Voice>, out: &mut [i16]) -> bool {
+    let mut acc = [[0.0f32; 2]; BUF_SAMPLES];
+    let n = (out.len() / 2).min(BUF_SAMPLES);
     let any = !voices.is_empty();
     for v in voices.iter_mut() {
         if clips.is_empty() {
@@ -265,15 +280,17 @@ fn mix(clips: &[Vec<f32>], voices: &mut Vec<Voice>, out: &mut [i16]) -> bool {
         // The clip was picked before the clips were loaded (their count can differ).
         v.clip %= clips.len();
         let clip = &clips[v.clip];
-        let left = clip.len().saturating_sub(v.pos).min(n);
-        for (a, s) in acc[..left].iter_mut().zip(&clip[v.pos..v.pos + left]) {
-            *a += s * v.gain;
+        let remaining = clip.len().saturating_sub(v.pos).min(n);
+        for (a, s) in acc[..remaining].iter_mut().zip(&clip[v.pos..v.pos + remaining]) {
+            a[0] += s[0] * v.gain;
+            a[1] += s[1] * v.gain;
         }
-        v.pos = v.pos.saturating_add(left);
+        v.pos = v.pos.saturating_add(remaining);
     }
     voices.retain(|v| clips.get(v.clip).is_some_and(|c| v.pos < c.len()));
-    for (o, a) in out[..n].iter_mut().zip(acc.iter()) {
-        *o = (soft_clip(*a) * 32_767.0) as i16;
+    for (frame, a) in out[..n * 2].as_chunks_mut::<2>().0.iter_mut().zip(acc.iter()) {
+        frame[0] = (soft_clip(a[0]) * 32_767.0) as i16; // left
+        frame[1] = (soft_clip(a[1]) * 32_767.0) as i16; // right
     }
     any
 }
@@ -305,12 +322,13 @@ fn audio_thread() {
             }
         }
 
+        // 16-bit stereo PCM: one frame = 2 channels x 2 bytes.
         let fmt = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
-            nChannels: 1,
+            nChannels: 2,
             nSamplesPerSec: RATE,
-            nAvgBytesPerSec: RATE * 2,
-            nBlockAlign: 2,
+            nAvgBytesPerSec: RATE * 4,
+            nBlockAlign: 4,
             wBitsPerSample: 16,
             cbSize: 0,
         };
@@ -321,17 +339,19 @@ fn audio_thread() {
             if let Ok(mut v) = VOICES.lock() {
                 v.clear();
             }
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_secs(1));
             continue;
         }
 
-        let mut bufs: Vec<Box<[i16; BUF_SAMPLES]>> = (0..BUF_COUNT).map(|_| Box::new([0i16; BUF_SAMPLES])).collect();
+        // Each buffer holds BUF_SAMPLES stereo frames (interleaved L/R).
+        let mut bufs: Vec<Box<[i16; BUF_SAMPLES * 2]>> =
+            (0..BUF_COUNT).map(|_| Box::new([0i16; BUF_SAMPLES * 2])).collect();
         let mut hdrs: Vec<Box<Hdr>> = bufs
             .iter_mut()
             .map(|b| {
                 let mut h = Box::new(Hdr(WAVEHDR::default()));
                 h.0.lpData = b.as_mut_ptr().cast();
-                h.0.dwBufferLength = (BUF_SAMPLES * 2) as u32;
+                h.0.dwBufferLength = (BUF_SAMPLES * 2 * std::mem::size_of::<i16>()) as u32;
                 unsafe { waveOutPrepareHeader(dev, &mut h.0, hdr_size) };
                 h
             })
@@ -391,63 +411,81 @@ mod tests {
         for i in 0..SYNTH_VARIANTS {
             let c = synth_variant(i);
             assert!(c.len() > 4_000 && c.len() < 10_000);
-            let peak = c.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
-            assert!((peak - 0.95).abs() < 1e-3);
+            assert!((peak(&c) - 0.95).abs() < 1e-3);
+            assert!(c.iter().all(|f| f[0] == f[1]), "built-in slaps are centred");
             // Decays: the last 20 ms are far quieter than the peak.
-            let tail = c[c.len() - 880..].iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+            let tail = peak(&c[c.len() - 880..]);
             assert!(tail < 0.1, "variant {i} tail {tail}");
         }
     }
 
-    #[test]
-    fn wav_16bit_stereo_decodes_to_mono() {
-        let frames: [[i16; 2]; 3] = [[16_384, 16_384], [-32_768, 0], [0, 32_767]];
-        let mut data = Vec::new();
-        for f in frames {
-            for s in f {
-                data.extend_from_slice(&s.to_le_bytes());
-            }
-        }
+    /// A 16-bit PCM WAV at [`RATE`] with `channels` interleaved channels.
+    fn wav_16(channels: u16, samples: &[i16]) -> Vec<u8> {
+        let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let align = 2 * channels;
         let mut w = Vec::new();
         w.extend_from_slice(b"RIFF");
         w.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
         w.extend_from_slice(b"WAVEfmt ");
         w.extend_from_slice(&16u32.to_le_bytes());
         w.extend_from_slice(&1u16.to_le_bytes());
-        w.extend_from_slice(&2u16.to_le_bytes());
+        w.extend_from_slice(&channels.to_le_bytes());
         w.extend_from_slice(&RATE.to_le_bytes());
-        w.extend_from_slice(&(RATE * 4).to_le_bytes());
-        w.extend_from_slice(&4u16.to_le_bytes());
+        w.extend_from_slice(&(RATE * u32::from(align)).to_le_bytes());
+        w.extend_from_slice(&align.to_le_bytes());
         w.extend_from_slice(&16u16.to_le_bytes());
         w.extend_from_slice(b"data");
         w.extend_from_slice(&(data.len() as u32).to_le_bytes());
         w.extend_from_slice(&data);
-        let m = decode_wav(&w).unwrap();
+        w
+    }
+
+    #[test]
+    fn wav_16bit_stereo_keeps_left_and_right() {
+        let m = decode_wav(&wav_16(2, &[16_384, 16_384, -32_768, 0, 0, 32_767])).unwrap();
         assert_eq!(m.len(), 3);
-        assert!((m[0] - 0.5).abs() < 1e-4);
-        assert!((m[1] + 0.5).abs() < 1e-4);
-        assert!((m[2] - 0.5).abs() < 1e-3);
+        assert!((m[0][0] - 0.5).abs() < 1e-4 && (m[0][1] - 0.5).abs() < 1e-4);
+        assert!((m[1][0] + 1.0).abs() < 1e-4 && m[1][1].abs() < 1e-4);
+        assert!(m[2][0].abs() < 1e-4 && (m[2][1] - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn wav_16bit_mono_plays_centred() {
+        let m = decode_wav(&wav_16(1, &[16_384, -8_192])).unwrap();
+        assert_eq!(m.len(), 2);
+        assert!((m[0][0] - 0.5).abs() < 1e-4 && m[0][0] == m[0][1]);
+        assert!((m[1][0] + 0.25).abs() < 1e-4 && m[1][0] == m[1][1]);
+    }
+
+    #[test]
+    fn normalize_keeps_stereo_balance() {
+        let mut c = vec![[0.5f32, 0.25], [-0.1, 0.05]];
+        normalize(&mut c);
+        assert!((c[0][0] - 0.95).abs() < 1e-5);
+        assert!((c[0][1] - 0.475).abs() < 1e-5);
     }
 
     #[test]
     fn resample_halves_length_from_double_rate() {
-        let src: Vec<f32> = (0..1000).map(|i| i as f32).collect();
+        let src: Vec<Frame> = (0..1000).map(|i| [i as f32, -(i as f32)]).collect();
         let out = resample(&src, RATE * 2);
         assert_eq!(out.len(), 500);
-        assert!((out[10] - 20.0).abs() < 1e-3);
+        assert!((out[10][0] - 20.0).abs() < 1e-3);
+        assert!((out[10][1] + 20.0).abs() < 1e-3);
     }
 
     #[test]
     fn mix_overlaps_voices_and_soft_clips() {
-        let clips = vec![vec![0.6f32; 600]];
+        let clips = vec![vec![[0.6f32, 0.2]; 600]];
         let mut voices = vec![Voice { clip: 0, pos: 0, gain: 1.0 }, Voice { clip: 0, pos: 0, gain: 1.0 }];
-        let mut out = [0i16; BUF_SAMPLES];
+        let mut out = [0i16; BUF_SAMPLES * 2];
         assert!(mix(&clips, &mut voices, &mut out));
-        // 1.2 summed -> bent under full scale, not wrapped.
+        // Left: 1.2 summed -> bent under full scale, not wrapped. Right: 0.4, untouched.
         assert!(out[0] > 26_000 && out[0] < 32_767);
+        assert_eq!(out[1], (0.4f32 * 32_767.0) as i16);
         assert_eq!(voices.len(), 2);
         assert!(mix(&clips, &mut voices, &mut out));
         assert!(voices.is_empty(), "both voices finished");
-        assert_eq!(out[BUF_SAMPLES - 1], 0);
+        assert_eq!(out[BUF_SAMPLES * 2 - 1], 0);
     }
 }

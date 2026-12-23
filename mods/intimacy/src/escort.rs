@@ -3175,7 +3175,7 @@ pub fn tick_frame(
                     tracing::info!(
                         "intimacy[escort]: 'do it right here' (client in car={client_in_car}) -> AtSecludedSpot on foot"
                     );
-                    undress::request_toast("STREET CLIENT", "Right here, then. Lead him wherever you like.", 3.0);
+                    undress::request_toast("STREET CLIENT", "Right here. You were always for the streets!", 2.0);
                     HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 }
 
