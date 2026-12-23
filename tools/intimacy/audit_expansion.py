@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 import hkx_to_panim as hk
 from expand import PACKS, HERE, RADII
+from mff_alignment import CONTACTS
 
 
 def trio_landmarks(frames, bind, rig, rot, origin):
@@ -54,30 +55,42 @@ def support_height(actor):
                    for name, path in actor.items() if name.split("_")[-1] in RADII], axis=0)
 
 
-def check_trio(stage, actors, marks):
+def check_trio(source, actors, marks):
     # Regression limits on the reference rigs, in metres. Preserve authored
     # movement within the loop. These are read-only checks on the binary output.
     if any(abs(support_height(actor).min()) > .001 for actor in actors):
-        raise ValueError(f"{stage}: support point is off the floor")
+        raise ValueError(f"{source}: support point is off the floor")
+    if source in CONTACTS:
+        points = [actor | marker for actor, marker in zip(actors, marks)]
+
+        def point(tag):
+            return points[int(tag[0])][tag[1:]]
+
+        for left, right, target in CONTACTS[source]:
+            gap_cm = 100 * np.linalg.norm(point(left) - point(right), axis=1)
+            error = np.abs(gap_cm - target)
+            if error.mean() > 3.2 or error.max() > 5.0:
+                raise ValueError(f"{source}: review {left} to {right} contact")
+        return
     a, b, c = marks
-    if stage == "01_reclining_kiss":
+    if source == "3PLyingTogetherIdleKissF1":
         gaps = [a["mouth"] - b["mouth"]]
-    elif stage == "02_holding_hands":
+    elif source == "3PLyingHandholdingDoubleHJ_S2":
         gaps = [(b["L_palm"] + c["R_palm"]) * .5 - a["anchor"]]
-    elif stage == "03_face_to_face":
+    elif source == "3PMissionaryF1_S3":
         gaps = [a["anchor"] - b["anchor"]]
         if thigh_distance(a["L_palm"], actors[1]).min() < .10:
-            raise ValueError(f"{stage}: palm intersects the thigh")
-    elif stage == "04_prone":
+            raise ValueError(f"{source}: palm intersects the thigh")
+    elif source == "3PProneSexF1GropingF2_S3":
         gaps = [a["anchor"] - c["anchor"]]
-    elif stage == "05_three_way_kiss":
+    elif source == "3PTripleKiss":
         gaps = [m["mouth"] - marks[i-1]["mouth"] for i, m in enumerate(marks)]
     else:
-        raise ValueError(f"Missing reference points for {stage}")
+        raise ValueError(f"Missing reference points for {source}")
     distances = np.linalg.norm(gaps, axis=2)
     if distances.mean() > .032 or distances.max() > .05:
-        raise ValueError(f"{stage}: review reference contact")
-    print(f"{stage}: mean {distances.mean()*100:.2f} cm, peak {distances.max()*100:.2f} cm")
+        raise ValueError(f"{source}: review reference contact")
+    print(f"{source}: mean {distances.mean()*100:.2f} cm, peak {distances.max()*100:.2f} cm")
 
 
 # File order differs from the MMF pack label. Lucia occupies slot 1 in both.
@@ -249,7 +262,7 @@ def main(root, out):
             landmarks = [] if pack == "threesome_mff" or pack in LUCIA_PACKS else None
             actors, count, fps, turn = read(root/pack/row["file"], landmarks)
             if pack == "threesome_mff":
-                check_trio(row["id"], actors, landmarks)
+                check_trio(row["source"], actors, landmarks)
             elif pack in LUCIA_PACKS and check_lucia_stage(pack, row, actors, landmarks, count):
                 raise ValueError(f"{pack}/{row['id']}: review reference alignment")
             xyz = np.stack([v for a in actors for v in a.values()])

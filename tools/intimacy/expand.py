@@ -5,11 +5,14 @@ import argparse
 import json
 import math
 import re
+import struct
 import subprocess
 import zipfile
 from pathlib import Path
 
+from compile_pack import q_norm as panim_normalize
 import hkx_to_panim as hk
+import mff_alignment
 
 HERE = Path(__file__).resolve().parent
 SOURCES = {
@@ -39,11 +42,29 @@ PACKS = {
         ("fox", "FlufyfoxOstimLesbkiss_3", "Close Kiss"),
     ]),
     "threesome_mff": ("Trio MFF", "trio_mff", "mff", [
-        ("oa", "3PLyingTogetherIdleKissF1", "Reclining Kiss"),
-        ("oa", "3PLyingHandholdingDoubleHJ_S2", "Holding Hands"),
+        ("anub", "AnubsFfmBed_3", "Reverse Seat"),
+        ("anub", "AnubsHge_4", "High Arch"),
+        ("billy", "BillyyExt_B_B_3pFFMDog_2", "Kneeling Chain"),
+        ("anub", "AnubsFfmfemdom2_2", "Standing Pivot"),
+        ("anub", "AnubsHge_5", "Leaning Back"),
+        ("billy", "BillyyExt_B_B_3pFFMMisF_3", "Open Hold"),
+        ("oa", "_Sx-3PStandingRearSex_S2", "Standing Reach"),
+        ("oa", "_Sx-Ace3PCowgirlAndCunnilingus_S2", "Tandem Ride"),
+        ("oa", "_Sx-3PCowgirlPlusKissing_S2", "Riding Kiss"),
         ("oa", "3PMissionaryF1_S3", "Face to Face"),
         ("oa", "3PProneSexF1GropingF2_S3", "Prone"),
+        ("oa", "3PBentOverGrope_S2", "Kneeling Caress"),
+        ("oa", "3PSpreadLegsClitorisRub_S2", "Double Touch"),
+        ("oa", "3PStandingHuggingHJ_S2", "Close Caress"),
+        ("oa", "3PLyingHandholdingDoubleHJ_S2", "Holding Hands"),
+        ("oa", "3PStandingCuddle_Embrace", "Standing Embrace"),
+        ("oa", "_Em-3PStandingKissF1", "Kiss and Hold"),
         ("oa", "3PTripleKiss", "Three-Way Kiss"),
+        ("oa", "3PLyingTogetherIdleKissF1", "Reclining Kiss"),
+        ("oa", "_Em-3PSittingHoldingKiss1", "Seated Kiss Right"),
+        ("oa", "3PSittingHoldingKissF2", "Seated Kiss Left"),
+        ("oa", "_Em-3PSpooningSleepingEmbrace", "Side Embrace"),
+        ("oa", "3PSittingHoldingCuddle", "Resting Together"),
     ]),
     "threesome_mmf": ("Trio MMF", "trio_mmf", "mmf", [
         ("fox", "FlufyfoxOstimDoublebjmmf_1", "Kneeling Together"),
@@ -217,6 +238,22 @@ POSE_TRIMS = {
 }
 
 
+CORRECTIONS.update(mff_alignment.OFFSETS)
+POSE_TRIMS.update(mff_alignment.ROTATIONS)
+
+
+def match_panim_precision(actors):
+    """The Billyy and Anub MFF corrections were fitted on exported float32 keys."""
+    quat = struct.Struct("<4f")
+    vector = struct.Struct("<3f")
+    for actor in actors:
+        for track in actor["tracks"]:
+            if track.get("rot") is not None:
+                track["rot"] = [quat.unpack(quat.pack(*panim_normalize(q))) for q in track["rot"]]
+            if track.get("trans") is not None:
+                track["trans"] = [vector.unpack(vector.pack(*v)) for v in track["trans"]]
+
+
 def trim_pose(actors, key):
     for i, edits in POSE_TRIMS.get(key, {}).items():
         tracks = {track["bone_hash"]: track for track in actors[i]["tracks"]}
@@ -283,6 +320,10 @@ def build(args):
             if count < 3 or any(r["frame_count"] != count or abs(r["fps"] - fps) > 0.01 for r in results):
                 raise ValueError(f"Unsynchronized tracks in {key}: {[(r['fps'],r['frame_count']) for r in results]}")
             actors = [r["actor"] for r in results]
+            if anchor == "trio_mff" and src in ("billy", "anub"):
+                # Compute duration from the same rate stored in the original PANM header.
+                fps, = struct.unpack("<f", struct.pack("<f", fps))
+                match_panim_precision(actors)
             trim_pose(actors, key)
             poses = [[hk.eval_target_fk_frame(a, binds[roles[i]], frame) for frame in range(count)]
                      for i, a in zip(order, actors)]

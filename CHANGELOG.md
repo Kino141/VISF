@@ -1,5 +1,15 @@
 # VISF Changelog
 
+## v0.1.30-wip (2026-12-23)
+
+### 18 new trio positions
+
+- Jason has **18 new positions** with two female guests. Select **Trio** to cycle through all **23 positions** in one list, starting with **Reverse Seat**.
+- Use **Next Stage** or **Previous Stage** to move through the list in either direction. On a controller, hold **LB** and press **D-pad Right** or **D-pad Left**. The list wraps at both ends.
+- The full collection now includes **180 positions across 22 packs**.
+
+Close the game before updating. Download **`VISF-v0.1.30-wip.zip`** for standalone installation. For LARP, extract it into the launcher folder. For VODKA, place both DLLs from `bin` beside `vodka.exe` and copy the `mods` folder there. BBC Mod Manager users can update the universal package through the manager.
+
 ## v0.1.29-wip (2026-12-23)
 
 ### Optional NPC approaches

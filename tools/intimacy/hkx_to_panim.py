@@ -455,6 +455,42 @@ def eval_spline_quat(track_rot, u: float):
     return q_norm((x, y, z, w))
 
 
+def decode_tagfile(data):
+    """Read the same spline blocks when stored as a Havok XML tagfile."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(data)
+    if root.tag != "hktagfile" or root.get("version") != "1":
+        raise ValueError("Unsupported Havok tagfile")
+    objects = {node.attrib["id"]: node for node in root.findall("object")}
+    anim, = (obj for obj in objects.values() if obj.get("type") == "hkaSplineCompressedAnimation")
+    fields = {node.attrib["name"]: node for node in anim}
+
+    def real(name):
+        value = fields[name].text.strip()
+        if not value.startswith("x") or len(value) != 9:
+            raise ValueError(f"Unexpected {name} encoding")
+        return struct.unpack(">f", bytes.fromhex(value[1:]))[0]
+
+    def numbers(name):
+        values = list(map(int, fields[name].text.split()))
+        if len(values) != int(fields[name].attrib["size"]):
+            raise ValueError(f"Truncated {name}")
+        return values
+
+    tracks = [objects[ref.text.strip()].findtext("string[@name='trackName']")
+              for ref in fields["annotationTracks"]]
+    nt, frames, blocks, capacity = [int(fields[n].text) for n in
+        ("numberOfTransformTracks", "numFrames", "numBlocks", "maxFramesPerBlock")]
+    duration, dt = real("duration"), real("frameDuration")
+    offsets, buf = numbers("blockOffsets"), bytes(numbers("data"))
+    if not (len(tracks) == nt and all(tracks) and 1 <= nt <= 1024
+            and 2 <= frames <= 100000 and capacity > 1 and blocks == len(offsets) > 0
+            and sorted(set(offsets)) == offsets and offsets[0] == 0 and offsets[-1] < len(buf)
+            and dt > 0 and abs(duration - (frames - 1)*dt) < .001):
+        raise ValueError("Inconsistent XML animation metadata")
+    return decode_splines(nt, tracks, frames, blocks, capacity, duration, 1/dt, offsets, buf)
+
+
 def decode_hkx_animation(data: bytes):
     """
     Decode an `hkaSplineCompressedAnimation` into:
@@ -466,6 +502,8 @@ def decode_hkx_animation(data: bytes):
         "frames": [ { track_idx: (pos_or_None, rot_or_None), ... } ]
       }
     """
+    if data.startswith(b"<?xml"):
+        return decode_tagfile(data)
     db, objs, lfix = parse_hkx_packfile(data)
     an_offs = [s for s, c in objs if c == "hkaSplineCompressedAnimation"]
     if not an_offs:
@@ -495,7 +533,10 @@ def decode_hkx_animation(data: bytes):
     m_data_off = lfix[an + 0x98]
     m_data_sz = struct.unpack_from("<i", db, an + 0xA0)[0]
     buf = db[m_data_off : m_data_off + m_data_sz]
+    return decode_splines(nt, track_names, nframes, nblocks, max_fpb, duration, fps, block_offs, buf)
 
+
+def decode_splines(nt, track_names, nframes, nblocks, max_fpb, duration, fps, block_offs, buf):
     # Parse all blocks
     blocks = []
     for b in range(nblocks):
