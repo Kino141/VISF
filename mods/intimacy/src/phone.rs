@@ -159,11 +159,14 @@ const HASH_FIELD_STORY_CONVS: [u32; STORY_MALE_COUNT] = [
 ];
 const HASH_FIELD_JASON_LUCIA_CONTACT: u32 = joaat_cs_const("_jasonLuciaContact");
 const HASH_FIELD_JASON_LUCIA_CONV: u32 = joaat_cs_const("_jasonLuciaConv");
+/// Lucia's incoming Fappages client text (one WhatUp! conversation, reused for whoever texted last).
+const HASH_FIELD_FAPPAGES_CLIENT_CONV: u32 = joaat_cs_const("_fappagesClientConv");
 
 // Unique `_objectId` / `_uId` identifiers (never collide with stock game hashes)
 pub const MANDY_OBJ_ID: u32 = 0x4D41_4E44; // "MAND"
 pub const JASON_LUCIA_OBJ_ID: u32 = 0x4C55_4341; // "LUCA" (Jason's WhatUp! contact for Lucia)
 pub const STORY_MALE_OBJ_ID_BASE: u32 = 0x4C55_4330; // "LUC0" .. "LUC5"
+pub const FAPPAGES_CLIENT_OBJ_ID: u32 = 0x4C55_4346; // "LUCF" (Lucia's incoming Fappages client text)
 pub const MANDY_RESP_INVITE_UID: u32 = 0x4D41_5231; // "MAR1"
 const MANDY_MSG_UID_BASE: u32 = 0x4D41_4D30; // "MAM0"
 
@@ -172,6 +175,8 @@ const TXT_STORY_MALE_NAME_BASE: u32 = 0xBEBE_5500; // +0..5
 const TXT_STORY_MALE_PREVIEW_BASE: u32 = 0xBEBE_5510; // +0..5
 const TXT_JASON_LUCIA_NAME: u32 = 0xBEBE_5520;
 const TXT_JASON_LUCIA_PREVIEW: u32 = 0xBEBE_5521;
+const TXT_FAPPAGES_CLIENT_NAME: u32 = 0xBEBE_5522;
+const TXT_FAPPAGES_CLIENT_PREVIEW: u32 = 0xBEBE_5523;
 
 // Verified stock `CONTACT_*` avatars in `ttdb_ui.ttpf` (`mm3_64` seed=0):
 const TEX_CONTACT_RAUL: u64 = 0x3FC3_CFB1_629F_4537;
@@ -211,6 +216,7 @@ impl StoryMaleContact {
 
     pub const fn to_companion_spec(&self, idx: usize) -> crate::bootycall::CompanionSpec {
         crate::bootycall::CompanionSpec {
+            source: crate::bootycall::CompanionSource::Story,
             display_name: self.display_name,
             model_key: self.model_key,
             outfit_id: None,
@@ -222,6 +228,8 @@ impl StoryMaleContact {
             rate_usd: 0,
             nude_profile: FemaleNudeProfile::lucia_default(),
             male_nude_profile: Some(self.male_nude_profile),
+            is_paying_client: false,
+            client_request_kind: None,
         }
     }
 }
@@ -356,6 +364,8 @@ const EV_EXIT_CI: u32 = 0x728E_4B44;
 const EV_EXIT_CS: u32 = 0xBF6F_79CF;
 const EV_TEMP_EXIT_CI: u32 = 0xDE4D_21CB;
 const EV_TEMP_EXIT_CS: u32 = 0x15CA_731E;
+const EV_LAUNCH_FOCUSED_CI: u32 = 0xE15D_E0A1;
+const EV_LAUNCH_FOCUSED_CS: u32 = 0x9C7D_AD63;
 
 // Cellphone UIApp transitions (`data.rpf` `phone_launcher` & `app_text_messenger`)
 const TRANS_TO_APP_CONTACTS: u32 = 0x5A77_E648;
@@ -363,6 +373,9 @@ const TRANS_TO_APP_TEXT_MESSENGER: u32 = 0xAEBD_6A85;
 const TRANS_TO_TEXT_MESSENGER_MAIN: u32 = 0x696A_83F2;
 const TRANS_TO_TEXT_MESSENGER_CHATROOM: u32 = 0x8893_0F92;
 const TRANS_EXIT_APP: u32 = 0xF3D4_D121;
+const MAX_DEFERRED_TRANSITION_RETRIES: u8 = 25;
+const DEFERRED_TRANSITION_RETRY_MS: u64 = 80;
+const DEFERRED_TRANSITION_STEP_MS: u64 = 220;
 
 // Disjoint custom label hashes served via `bbc_mods::pause_entries::set_label` (`native_ui.rs` uses `0xBEBE_5000..5004`)
 const TXT_PREVIEW_IDLE: u32 = 0xBEBE_5100;
@@ -389,6 +402,10 @@ const RAW_ESCORT_RESP_AGAIN: &CStr = c"Book again / head over?";
 const RAW_PESTER_JASON_MSG: &CStr = c"Hey! Saw we matched on Pester — let's link up!";
 const RAW_PESTER_RESP_AGAIN: &CStr = c"Still down to hang out?";
 const PESTER_CHAT_OFFSET: i32 = 1000;
+// Keep the contact identity through the typing delay even after the phone closes
+// or the player switches from Strangers back to Pester.
+const STRANGERS_CHAT_OFFSET: i32 = 1500;
+const RAW_STRANGERS_JASON_MSG: &CStr = c"Hey, good meeting you! Want to hang out again?";
 const STORY_MALE_CHAT_OFFSET: i32 = 2000;
 const JASON_LUCIA_CHAT_IDX: i32 = 3000;
 
@@ -402,6 +419,7 @@ const RAW_LUCIA_REPLY_SPOT: &CStr = c"Come scoop me outside The Rusty Anchor —
 
 fn jason_lucia_companion_spec() -> crate::bootycall::CompanionSpec {
     crate::bootycall::CompanionSpec {
+        source: crate::bootycall::CompanionSource::Story,
         display_name: "Lucia",
         model_key: LUCIA_MODEL_KEY,
         outfit_id: None,
@@ -413,6 +431,8 @@ fn jason_lucia_companion_spec() -> crate::bootycall::CompanionSpec {
         rate_usd: 0,
         nude_profile: FemaleNudeProfile::lucia_default(),
         male_nude_profile: None,
+        is_paying_client: false,
+        client_request_kind: None,
     }
 }
 
@@ -463,34 +483,50 @@ fn active_partner_info(slot_idx: i32) -> Option<ActivePartnerInfo> {
     if slot_idx >= 0 && (slot_idx as usize) < crate::fappages::AD_COUNT {
         let idx = slot_idx as usize;
         let ad = &crate::fappages::active_ads()[idx];
+        let client_mode = crate::fappages::is_lucia_client_mode_active();
+        let sent_msg = if client_mode {
+            c"Come on up to my apartment — door's unlocked. Bring cash ;)"
+        } else {
+            RAW_ESCORT_JASON_MSG
+        };
+        let resp_again = if client_mode {
+            c"Invite him over again ;)"
+        } else {
+            RAW_ESCORT_RESP_AGAIN
+        };
         return Some(ActivePartnerInfo {
             display_name: ad.display_name,
             name_label_hash: ad.name_label_hash(idx),
             portrait_tex_id: ad.portrait_tex_id,
             chat_opening_cstr: ad.chat_opening_cstr,
             chat_resp_cstr: ad.chat_resp_cstr,
-            chat_jason_cstr: RAW_ESCORT_JASON_MSG,
+            chat_jason_cstr: sent_msg,
             chat_reply_crib_cstr: ad.chat_reply_crib_cstr,
             chat_reply_spot_cstr: ad.chat_reply_club_cstr,
-            chat_resp_again_cstr: RAW_ESCORT_RESP_AGAIN,
+            chat_resp_again_cstr: resp_again,
             companion_spec: crate::fappages::active_ad_to_companion_spec(idx),
         });
     }
-    let pester_list = crate::pester::active_profiles();
-    if slot_idx >= PESTER_CHAT_OFFSET && ((slot_idx - PESTER_CHAT_OFFSET) as usize) < pester_list.len() {
-        let idx = (slot_idx - PESTER_CHAT_OFFSET) as usize;
-        let p = &pester_list[idx];
+    if (PESTER_CHAT_OFFSET..STORY_MALE_CHAT_OFFSET).contains(&slot_idx) {
+        let stranger = slot_idx >= STRANGERS_CHAT_OFFSET;
+        let (p, idx) = if stranger {
+            let slot = (slot_idx - STRANGERS_CHAT_OFFSET) as usize;
+            (crate::strangers::chat_profile(&crate::strangers::roster(), slot)?, slot)
+        } else {
+            let idx = (slot_idx - PESTER_CHAT_OFFSET) as usize;
+            (*crate::pester::standard_profiles().get(idx)?, idx)
+        };
         return Some(ActivePartnerInfo {
             display_name: p.display_name,
             name_label_hash: p.name_label_hash(idx),
             portrait_tex_id: p.portrait_tex_id,
             chat_opening_cstr: p.chat_opening_cstr,
             chat_resp_cstr: p.chat_resp_cstr,
-            chat_jason_cstr: RAW_PESTER_JASON_MSG,
+            chat_jason_cstr: if stranger { RAW_STRANGERS_JASON_MSG } else { RAW_PESTER_JASON_MSG },
             chat_reply_crib_cstr: p.chat_reply_crib_cstr,
             chat_reply_spot_cstr: p.chat_reply_spot_cstr,
             chat_resp_again_cstr: RAW_PESTER_RESP_AGAIN,
-            companion_spec: crate::pester::active_profile_to_companion_spec(idx),
+            companion_spec: if stranger { p.to_companion_spec(idx) } else { crate::pester::active_profile_to_companion_spec(idx) },
         });
     }
     None
@@ -574,6 +610,7 @@ static PENDING_TRANSITION_AT_MS: AtomicU64 = AtomicU64::new(0);
 static PENDING_TRANSITION_HASH: AtomicU32 = AtomicU32::new(0);
 /// Second queued transition step (used for 3-step `app_news -> exit_app -> to_app_text_messenger -> to_text_messenger_chatroom`).
 static PENDING_TRANSITION2_HASH: AtomicU32 = AtomicU32::new(0);
+static PENDING_TRANSITION_RETRIES: AtomicU8 = AtomicU8::new(0);
 static PENDING_CHAT_REFRESH: AtomicBool = AtomicBool::new(false);
 static BOOTYCALL_INVITE_PENDING: AtomicBool = AtomicBool::new(false);
 static LOGGED_PHONE_EVENTS: AtomicU32 = AtomicU32::new(0);
@@ -633,8 +670,11 @@ fn is_escort_chat_active() -> bool {
         should_expose_jason_lucia()
     } else if idx >= STORY_MALE_CHAT_OFFSET {
         ((idx - STORY_MALE_CHAT_OFFSET) as usize) < STORY_MALE_COUNT && should_expose_lucia_contacts()
+    } else if idx >= STRANGERS_CHAT_OFFSET {
+        crate::strangers::enabled() && crate::pester::should_expose_pester()
+            && !crate::pester::is_lucia_mode() && active_partner_info(idx).is_some()
     } else if idx >= PESTER_CHAT_OFFSET {
-        ((idx - PESTER_CHAT_OFFSET) as usize) < crate::pester::active_profiles().len()
+        ((idx - PESTER_CHAT_OFFSET) as usize) < crate::pester::standard_profiles().len()
             && crate::pester::should_expose_pester()
     } else if idx >= 0 {
         (idx as usize) < crate::fappages::AD_COUNT && crate::fappages::should_expose_fappages()
@@ -661,9 +701,82 @@ fn restore_mandy_chat_identity() {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeferredStepOutcome {
+    Advanced {
+        next_hash: u32,
+        next_at_ms: u64,
+        next_retries: u8,
+    },
+    Retry {
+        retry_at_ms: u64,
+        retries_left: u8,
+    },
+    TimedOut,
+}
+
+fn resolve_deferred_transition_step(
+    ok: bool,
+    now_ms: u64,
+    retries_left: u8,
+    next_step: u32,
+) -> DeferredStepOutcome {
+    if ok {
+        if next_step != 0 {
+            DeferredStepOutcome::Advanced {
+                next_hash: next_step,
+                next_at_ms: now_ms.saturating_add(DEFERRED_TRANSITION_STEP_MS),
+                next_retries: MAX_DEFERRED_TRANSITION_RETRIES,
+            }
+        } else {
+            DeferredStepOutcome::Advanced {
+                next_hash: 0,
+                next_at_ms: 0,
+                next_retries: 0,
+            }
+        }
+    } else if retries_left > 0 {
+        DeferredStepOutcome::Retry {
+            retry_at_ms: now_ms.saturating_add(DEFERRED_TRANSITION_RETRY_MS),
+            retries_left: retries_left - 1,
+        }
+    } else {
+        DeferredStepOutcome::TimedOut
+    }
+}
+
+fn queue_deferred_transition(first: u32, second: u32, delay_ms: u64) {
+    PENDING_TRANSITION2_HASH.store(second, Ordering::Release);
+    PENDING_TRANSITION_RETRIES.store(MAX_DEFERRED_TRANSITION_RETRIES, Ordering::Release);
+    PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(delay_ms), Ordering::Release);
+    PENDING_TRANSITION_HASH.store(first, Ordering::Release);
+}
+
+fn clear_deferred_transitions() {
+    PENDING_TRANSITION_HASH.store(0, Ordering::Release);
+    PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+    PENDING_TRANSITION_RETRIES.store(0, Ordering::Release);
+}
+
+fn is_suppressed_during_pending_transition(event_hash: u32, hash_param: u32) -> bool {
+    matches!(
+        event_hash,
+        EV_LAUNCH_FOCUSED_CI | EV_LAUNCH_FOCUSED_CS | EV_ACCEPT_CI | EV_ACCEPT_CS
+    ) || matches!(
+        hash_param,
+        EV_LAUNCH_FOCUSED_CI | EV_LAUNCH_FOCUSED_CS | EV_ACCEPT_CI | EV_ACCEPT_CS
+    )
+}
+
 /// Opens a live native WhatUp! chatroom for a Fappages stripper (`ad_idx`) so Jason can book her
 /// via classic Backpage "Text to Book" flow (reusing VISF's live-verified WhatUp! chatroom engine).
 pub fn open_escort_booking_chat(ad_idx: usize) {
+    open_escort_booking_chat_from(ad_idx, true);
+}
+
+/// `from_news` = opened from the Fappages ad page (hop out of `app_news` first); `false` = from
+/// the WhatUp! conversation list (straight into the chatroom).
+fn open_escort_booking_chat_from(ad_idx: usize, from_news: bool) {
     let idx = ad_idx.min(crate::fappages::AD_COUNT - 1);
     let ad = &crate::fappages::active_ads()[idx];
     let name_hash = ad.name_label_hash(idx);
@@ -672,11 +785,39 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
         .is_some_and(|p| crate::bootycall::select_spawn_mode_live(p) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
     let reply_cstr = if near_crib { ad.chat_reply_crib_cstr } else { ad.chat_reply_club_cstr };
 
+    let client_mode = crate::fappages::is_lucia_client_mode_active();
+    let rate = crate::fappages::effective_ad_rate(idx);
+    let sent_msg = if client_mode {
+        if near_crib {
+            c"Come on up to my apartment — door's unlocked. Bring cash ;)"
+        } else {
+            c"Meet me at my Crosstown apartment — I'm heading back now ;)"
+        }
+    } else {
+        RAW_ESCORT_JASON_MSG
+    };
+    let resp_again = if client_mode {
+        c"Invite him over again ;)"
+    } else {
+        RAW_ESCORT_RESP_AGAIN
+    };
+
     bbc_mods::pause_entries::set_label(TXT_ESCORT_OPENING, Some(ad.chat_opening_cstr));
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(ad.chat_resp_cstr));
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(RAW_ESCORT_JASON_MSG));
+    if client_mode && crate::fappages::lucia_listing_tier() == crate::fappages::LuciaListingTier::VipHighRoller {
+        if let Ok(r) = std::ffi::CString::new(format!(
+            "Accept {} (+${rate} VIP) — Come to my apartment",
+            ad.display_name
+        )) {
+            bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(Box::leak(r.into_boxed_c_str())));
+        } else {
+            bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(ad.chat_resp_cstr));
+        }
+    } else {
+        bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(ad.chat_resp_cstr));
+    }
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(sent_msg));
     bbc_mods::pause_entries::set_label(TXT_ESCORT_REPLY, Some(reply_cstr));
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP_AGAIN, Some(RAW_ESCORT_RESP_AGAIN));
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP_AGAIN, Some(resp_again));
 
     ACTIVE_ESCORT_IDX.store(idx as i32, Ordering::Release);
     CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
@@ -703,14 +844,53 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
 
     // Verified in `phone_launcher` (`9645f8a2a96c09f2.zmt`): `app_news` only links `exit_app` back
     // to `app_homescreen_view`, so hop cleanly: `exit_app` -> `to_app_text_messenger` -> `to_text_messenger_chatroom`!
+    if !from_news {
+        let ok = request_cellphone_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM);
+        tracing::info!(
+            "intimacy/phone: opened Fappages client text from '{}' in WhatUp! (idx={idx}, near_crib={near_crib}, ok={ok})",
+            ad.display_name
+        );
+        return;
+    }
     let ok = request_cellphone_transition(TRANS_EXIT_APP);
-    PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(220), Ordering::Release);
-    PENDING_TRANSITION_HASH.store(TRANS_TO_APP_TEXT_MESSENGER, Ordering::Release);
-    PENDING_TRANSITION2_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+    queue_deferred_transition(
+        TRANS_TO_APP_TEXT_MESSENGER,
+        TRANS_TO_TEXT_MESSENGER_CHATROOM,
+        DEFERRED_TRANSITION_STEP_MS,
+    );
     tracing::info!(
         "intimacy/phone: opened Fappages WhatUp! booking chat for '{}' (idx={idx}, near_crib={near_crib}, exit_news_ok={ok})",
         ad.display_name
     );
+}
+
+/// Ad slot of the Fappages client whose text is waiting in Lucia's WhatUp! (-1 = none).
+static FAPPAGES_CLIENT_TEXT_IDX: AtomicI32 = AtomicI32::new(-1);
+
+/// A Fappages client text is listed in Lucia's WhatUp! conversations.
+fn fappages_client_text_waiting() -> bool {
+    FAPPAGES_CLIENT_TEXT_IDX.load(Ordering::Acquire) >= 0 && crate::fappages::is_lucia_client_mode_active()
+}
+
+/// Lucia's incoming Fappages client request arrives as a WhatUp! text: `ad_idx`'s opening message
+/// becomes an unread conversation at the top of WhatUp! (replacing any earlier client text), with
+/// the `Text_Alert` chime. Selecting it opens the same booking chat as the ad's Reply button.
+/// Call with the phone closed (the conversation list is rebuilt when WhatUp! opens).
+pub fn post_fappages_client_text(ad_idx: usize) {
+    let idx = ad_idx.min(crate::fappages::AD_COUNT - 1);
+    let ad = &crate::fappages::active_ads()[idx];
+    bbc_mods::pause_entries::set_label(TXT_FAPPAGES_CLIENT_NAME, Some(ad.display_name_cstr));
+    bbc_mods::pause_entries::set_label(TXT_FAPPAGES_CLIENT_PREVIEW, Some(ad.chat_opening_cstr));
+    unsafe {
+        let c = &mut (*ROOT_DATA.get()).fappages_client_conv;
+        c.icon_tex_id = ad.portrait_tex_id;
+        c.header_raw_text = ad.display_name_cstr.as_ptr();
+        c.body_raw_text = ad.chat_opening_cstr.as_ptr();
+        c.has_unread = 1;
+    }
+    FAPPAGES_CLIENT_TEXT_IDX.store(idx as i32, Ordering::Release);
+    play_text_alert_sound();
+    tracing::info!("intimacy/phone: Fappages client '{}' texted Lucia on WhatUp! (idx={idx})", ad.display_name);
 }
 
 /// Opens a live native WhatUp! chatroom for a matched Pester date (`profile_idx`, free meetup!).
@@ -718,6 +898,8 @@ pub fn open_pester_match_chat(profile_idx: usize) {
     let list = crate::pester::active_profiles();
     let idx = profile_idx.min(list.len() - 1);
     let p = &list[idx];
+    if p.model_key == 0 { return; }
+    let slot = crate::strangers::slot_of_tex(p.portrait_tex_id);
     let name_hash = p.name_label_hash(idx);
     let near_crib = local_player_ped()
         .and_then(crate::rva::entity_world_pos)
@@ -726,11 +908,12 @@ pub fn open_pester_match_chat(profile_idx: usize) {
 
     bbc_mods::pause_entries::set_label(TXT_ESCORT_OPENING, Some(p.chat_opening_cstr));
     bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(p.chat_resp_cstr));
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(RAW_PESTER_JASON_MSG));
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(if slot.is_some() { RAW_STRANGERS_JASON_MSG } else { RAW_PESTER_JASON_MSG }));
     bbc_mods::pause_entries::set_label(TXT_ESCORT_REPLY, Some(reply_cstr));
     bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP_AGAIN, Some(RAW_PESTER_RESP_AGAIN));
 
-    ACTIVE_ESCORT_IDX.store(PESTER_CHAT_OFFSET + idx as i32, Ordering::Release);
+    let chat = slot.map_or(PESTER_CHAT_OFFSET + idx as i32, |s| STRANGERS_CHAT_OFFSET + s as i32);
+    ACTIVE_ESCORT_IDX.store(chat, Ordering::Release);
     CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
     TYPING_DONE_AT_MS.store(0, Ordering::Release);
     ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
@@ -756,9 +939,11 @@ pub fn open_pester_match_chat(profile_idx: usize) {
     // Verified in `phone_launcher` (`9645f8a2a96c09f2.zmt`): `app_dating` links `exit_app` back
     // to `app_homescreen_view`, so hop cleanly: `exit_app` -> `to_app_text_messenger` -> `to_text_messenger_chatroom`!
     let ok = request_cellphone_transition(TRANS_EXIT_APP);
-    PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(220), Ordering::Release);
-    PENDING_TRANSITION_HASH.store(TRANS_TO_APP_TEXT_MESSENGER, Ordering::Release);
-    PENDING_TRANSITION2_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+    queue_deferred_transition(
+        TRANS_TO_APP_TEXT_MESSENGER,
+        TRANS_TO_TEXT_MESSENGER_CHATROOM,
+        DEFERRED_TRANSITION_STEP_MS,
+    );
     tracing::info!(
         "intimacy/phone: opened Pester WhatUp! chat for '{}' (idx={idx}, near_crib={near_crib}, exit_dating_ok={ok})",
         p.display_name
@@ -808,8 +993,7 @@ fn open_story_male_chat(story_idx: usize, from_contacts: bool) {
     sync_chat_header_props(false, true);
     if from_contacts {
         let ok = request_cellphone_transition(TRANS_TO_APP_TEXT_MESSENGER);
-        PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(160), Ordering::Release);
-        PENDING_TRANSITION_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+        queue_deferred_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM, 0, 160);
         tracing::info!(
             "intimacy/phone: Lucia selected story contact '{}' in Contacts -> transitioning to WhatUp! chatroom (step1_ok={ok})",
             sm.display_name
@@ -863,8 +1047,7 @@ fn open_jason_lucia_chat(from_contacts: bool) {
     sync_chat_header_props(false, true);
     if from_contacts {
         let ok = request_cellphone_transition(TRANS_TO_APP_TEXT_MESSENGER);
-        PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(160), Ordering::Release);
-        PENDING_TRANSITION_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+        queue_deferred_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM, 0, 160);
         tracing::info!(
             "intimacy/phone: Jason selected Lucia in Contacts -> transitioning to WhatUp! chatroom (step1_ok={ok})"
         );
@@ -917,8 +1100,7 @@ fn reset_chat_for_save_switch() {
     MANDY_CHAT_OPEN.store(false, Ordering::Release);
     ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
     LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
-    PENDING_TRANSITION_HASH.store(0, Ordering::Release);
-    PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+    clear_deferred_transitions();
     PENDING_CHAT_REFRESH.store(false, Ordering::Release);
     unsafe {
         let root = &mut *ROOT_DATA.get();
@@ -1485,13 +1667,14 @@ struct MandyRootData {
     story_convs: [MandyConvData; STORY_MALE_COUNT],
     jason_lucia_contact: MandyContactData,
     jason_lucia_conv: MandyConvData,
+    fappages_client_conv: MandyConvData,
 }
 
 #[repr(C, packed)]
 struct MandyRootBlob {
     blob_flags: u8,
     member_count: u16,
-    rel_offsets: [u16; 26],
+    rel_offsets: [u16; 27],
     m_contact: ParMemberStructData,
     m_conv: ParMemberStructData,
     m_chat: ParMemberStructData,
@@ -1508,6 +1691,7 @@ struct MandyRootBlob {
     m_story_convs: [ParMemberStructData; STORY_MALE_COUNT],
     m_jason_lucia_contact: ParMemberStructData,
     m_jason_lucia_conv: ParMemberStructData,
+    m_fappages_client_conv: ParMemberStructData,
 }
 
 impl MandyRootBlob {
@@ -1517,7 +1701,7 @@ impl MandyRootBlob {
         let ps_sz = core::mem::size_of::<ParMemberStructData>();
         Self {
             blob_flags: 0,
-            member_count: 26,
+            member_count: 27,
             rel_offsets: [
                 core::mem::offset_of!(Self, m_contact) as u16,
                 core::mem::offset_of!(Self, m_conv) as u16,
@@ -1545,6 +1729,7 @@ impl MandyRootBlob {
                 (sv_base + 5 * ps_sz) as u16,
                 core::mem::offset_of!(Self, m_jason_lucia_contact) as u16,
                 core::mem::offset_of!(Self, m_jason_lucia_conv) as u16,
+                core::mem::offset_of!(Self, m_fappages_client_conv) as u16,
             ],
             m_contact: ParMemberStructData::new_embedded(HASH_FIELD_CONTACT),
             m_conv: ParMemberStructData::new_embedded(HASH_FIELD_CONV),
@@ -1576,6 +1761,7 @@ impl MandyRootBlob {
             ],
             m_jason_lucia_contact: ParMemberStructData::new_embedded(HASH_FIELD_JASON_LUCIA_CONTACT),
             m_jason_lucia_conv: ParMemberStructData::new_embedded(HASH_FIELD_JASON_LUCIA_CONV),
+            m_fappages_client_conv: ParMemberStructData::new_embedded(HASH_FIELD_FAPPAGES_CLIENT_CONV),
         }
     }
 }
@@ -1746,6 +1932,19 @@ static ROOT_DATA: SyncCell<MandyRootData> = SyncCell::new(MandyRootData {
         show_app_icon: 0,
         _pad1: [0; 6],
     },
+    // Filled in by `post_fappages_client_text` (listed only while a client text is waiting).
+    fappages_client_conv: MandyConvData {
+        object_id: FAPPAGES_CLIENT_OBJ_ID,
+        header_label: TXT_FAPPAGES_CLIENT_NAME,
+        body_label: TXT_FAPPAGES_CLIENT_PREVIEW,
+        _pad0: 0,
+        icon_tex_id: 0,
+        header_raw_text: c"".as_ptr(),
+        body_raw_text: c"".as_ptr(),
+        has_unread: 0,
+        show_app_icon: 0,
+        _pad1: [0; 6],
+    },
 });
 
 static CONTACT_BLOB: SyncCell<MandyContactBlob> = SyncCell::new(MandyContactBlob::new());
@@ -1849,7 +2048,7 @@ static CHAT_STATIC: SyncCell<ParStructureStaticData<9>> = SyncCell::new(ParStruc
     ],
 });
 
-static ROOT_STATIC: SyncCell<ParStructureStaticData<26>> = SyncCell::new(ParStructureStaticData {
+static ROOT_STATIC: SyncCell<ParStructureStaticData<27>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
     blob_ptr: 0,
     struct_name_hash: HASH_ROOT_MANDY,
@@ -1882,6 +2081,7 @@ static ROOT_STATIC: SyncCell<ParStructureStaticData<26>> = SyncCell::new(ParStru
         (core::mem::offset_of!(MandyRootData, story_convs) + 5 * core::mem::size_of::<MandyConvData>()) as u32,
         core::mem::offset_of!(MandyRootData, jason_lucia_contact) as u32,
         core::mem::offset_of!(MandyRootData, jason_lucia_conv) as u32,
+        core::mem::offset_of!(MandyRootData, fappages_client_conv) as u32,
     ],
 });
 
@@ -2118,6 +2318,10 @@ fn ensure_registered_ui_thread() -> bool {
         );
         core::ptr::write_unaligned(
             core::ptr::addr_of_mut!((*rb).m_jason_lucia_conv.structure_ptr),
+            conv_ps as u64,
+        );
+        core::ptr::write_unaligned(
+            core::ptr::addr_of_mut!((*rb).m_fappages_client_conv.structure_ptr),
             conv_ps as u64,
         );
 
@@ -2709,15 +2913,13 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
             IN_REFRESH_HOOK.with(|c| c.set(true));
             unsafe {
                 if expose_lucia {
+                    let mut idx = count_before;
+                    if fappages_client_text_waiting() {
+                        insert_native_ui_item(b, creator, container, HASH_FIELD_FAPPAGES_CLIENT_CONV, 0, idx);
+                        idx += 1;
+                    }
                     for i in 0..STORY_MALE_COUNT {
-                        insert_native_ui_item(
-                            b,
-                            creator,
-                            container,
-                            HASH_FIELD_STORY_CONVS[i],
-                            0,
-                            count_before + i as u32,
-                        );
+                        insert_native_ui_item(b, creator, container, HASH_FIELD_STORY_CONVS[i], 0, idx + i as u32);
                     }
                 } else {
                     let mut idx = count_before;
@@ -2845,13 +3047,17 @@ enum PhoneEventAction {
     OpenMandyChat,
     OpenJasonLuciaChat,
     OpenStoryMaleChat(usize),
+    OpenFappagesClientChat,
     SendMandyInvite,
     ExitMandyChatPassThrough,
 }
 
 #[inline]
 fn is_custom_contact_obj_id(obj_id: u32) -> bool {
-    obj_id == MANDY_OBJ_ID || obj_id == JASON_LUCIA_OBJ_ID || story_male_index_from_obj_id(obj_id).is_some()
+    obj_id == MANDY_OBJ_ID
+        || obj_id == JASON_LUCIA_OBJ_ID
+        || obj_id == FAPPAGES_CLIENT_OBJ_ID
+        || story_male_index_from_obj_id(obj_id).is_some()
 }
 
 fn classify_cellphone_event(
@@ -2902,6 +3108,9 @@ fn classify_cellphone_event(
             if target == JASON_LUCIA_OBJ_ID {
                 return (PhoneEventAction::OpenJasonLuciaChat, None);
             }
+            if target == FAPPAGES_CLIENT_OBJ_ID {
+                return (PhoneEventAction::OpenFappagesClientChat, None);
+            }
             if let Some(idx) = story_male_index_from_obj_id(target) {
                 return (PhoneEventAction::OpenStoryMaleChat(idx), None);
             }
@@ -2926,6 +3135,9 @@ fn classify_cellphone_event(
             }
             if target == JASON_LUCIA_OBJ_ID {
                 return (PhoneEventAction::OpenJasonLuciaChat, None);
+            }
+            if target == FAPPAGES_CLIENT_OBJ_ID {
+                return (PhoneEventAction::OpenFappagesClientChat, None);
             }
             if let Some(idx) = story_male_index_from_obj_id(target) {
                 return (PhoneEventAction::OpenStoryMaleChat(idx), None);
@@ -2961,6 +3173,12 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         call_orig();
         return;
     };
+
+    if PENDING_TRANSITION_HASH.load(Ordering::Acquire) != 0
+        && is_suppressed_during_pending_transition(ev.event_hash, ev.hash_param)
+    {
+        return;
+    }
 
     // Route home screen Fappages & Pester tile + app events cleanly before Mandy's classifier.
     let chat_open = MANDY_CHAT_OPEN.load(Ordering::Acquire);
@@ -3007,8 +3225,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         PhoneEventAction::ExitMandyChatPassThrough => {
             MANDY_CHAT_OPEN.store(false, Ordering::Release);
             PENDING_CHAT_REFRESH.store(false, Ordering::Release);
-            PENDING_TRANSITION_HASH.store(0, Ordering::Release);
-            PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+            clear_deferred_transitions();
             LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
             let was_escort = ACTIVE_ESCORT_IDX.swap(-1, Ordering::AcqRel) >= 0;
             if was_escort {
@@ -3044,8 +3261,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             sync_chat_header_props(state == ChatState::MandyTyping, state != ChatState::MandyTyping);
             if from_contacts {
                 let ok = request_cellphone_transition(TRANS_TO_APP_TEXT_MESSENGER);
-                PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(160), Ordering::Release);
-                PENDING_TRANSITION_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+                queue_deferred_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM, 0, 160);
                 tracing::info!(
                     "intimacy/phone: Mandy selected in Contacts -> transitioning to WhatUp! chatroom (step1_ok={ok})"
                 );
@@ -3061,6 +3277,15 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             IN_EVENT_HOOK.with(|c| c.set(true));
             let from_contacts = IN_CONTACTS_SCREEN.load(Ordering::Acquire);
             open_jason_lucia_chat(from_contacts);
+            IN_EVENT_HOOK.with(|c| c.set(false));
+        }
+        PhoneEventAction::OpenFappagesClientChat => {
+            IN_EVENT_HOOK.with(|c| c.set(true));
+            let idx = FAPPAGES_CLIENT_TEXT_IDX.load(Ordering::Acquire);
+            if idx >= 0 && crate::fappages::is_lucia_client_mode_active() {
+                unsafe { (*ROOT_DATA.get()).fappages_client_conv.has_unread = 0 };
+                open_escort_booking_chat_from(idx as usize, false);
+            }
             IN_EVENT_HOOK.with(|c| c.set(false));
         }
         PhoneEventAction::OpenStoryMaleChat(idx) => {
@@ -3186,7 +3411,7 @@ pub fn tick() {
             }
             ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
             LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
-            PENDING_TRANSITION_HASH.store(0, Ordering::Release);
+            clear_deferred_transitions();
             PENDING_CHAT_REFRESH.store(false, Ordering::Release);
             TYPING_ESCORT_IDX.store(-1, Ordering::Release);
             TYPING_DONE_AT_MS.store(0, Ordering::Release);
@@ -3206,30 +3431,67 @@ pub fn tick() {
         }
         ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
         LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
-        PENDING_TRANSITION_HASH.store(0, Ordering::Release);
-        PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+        clear_deferred_transitions();
         PENDING_CHAT_REFRESH.store(false, Ordering::Release);
     }
 
-    // 3. Fire any queued multi-step cellphone transitions (Contacts -> WhatUp! -> Chatroom, or Fappages -> Home -> WhatUp! -> Chatroom)
+    // 3. Fire any queued multi-step cellphone transitions (Contacts -> WhatUp! -> Chatroom, or Fappages/Pester -> Home -> WhatUp! -> Chatroom)
     let pending_trans = PENDING_TRANSITION_HASH.load(Ordering::Acquire);
     if pending_trans != 0 && now >= PENDING_TRANSITION_AT_MS.load(Ordering::Acquire) {
-        if PENDING_TRANSITION_HASH
-            .compare_exchange(pending_trans, 0, Ordering::AcqRel, Ordering::Relaxed)
-            .is_ok()
-        {
-            if pending_trans == TRANS_TO_TEXT_MESSENGER_CHATROOM {
-                LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
+        if pending_trans == TRANS_TO_TEXT_MESSENGER_CHATROOM {
+            LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
+        }
+        let retries_left = PENDING_TRANSITION_RETRIES.load(Ordering::Acquire);
+        let ok = request_cellphone_transition(pending_trans);
+        // Only advance/retry if nothing cancelled or replaced `pending_trans` concurrently.
+        if PENDING_TRANSITION_HASH.load(Ordering::Acquire) == pending_trans {
+            let next_step = PENDING_TRANSITION2_HASH.load(Ordering::Acquire);
+            match resolve_deferred_transition_step(ok, now, retries_left, next_step) {
+                DeferredStepOutcome::Advanced {
+                    next_hash,
+                    next_at_ms,
+                    next_retries,
+                } => {
+                    if next_hash != 0 {
+                        // Store `next_hash` into `PENDING_TRANSITION_HASH` BEFORE clearing
+                        // `PENDING_TRANSITION2_HASH` so `OnFullRefresh` never sees a zero window.
+                        PENDING_TRANSITION_AT_MS.store(next_at_ms, Ordering::Release);
+                        PENDING_TRANSITION_RETRIES.store(next_retries, Ordering::Release);
+                        PENDING_TRANSITION_HASH.store(next_hash, Ordering::Release);
+                        PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+                    } else {
+                        clear_deferred_transitions();
+                    }
+                    let retries_used = MAX_DEFERRED_TRANSITION_RETRIES.saturating_sub(retries_left);
+                    tracing::info!(
+                        "intimacy/phone: fired deferred cellphone transition {pending_trans:#010x} (ok=true, next={next_hash:#010x}, retries_used={retries_used})"
+                    );
+                }
+                DeferredStepOutcome::Retry {
+                    retry_at_ms,
+                    retries_left: next_retries,
+                } => {
+                    PENDING_TRANSITION_RETRIES.store(next_retries, Ordering::Release);
+                    PENDING_TRANSITION_AT_MS.store(retry_at_ms, Ordering::Release);
+                    if retries_left == MAX_DEFERRED_TRANSITION_RETRIES {
+                        tracing::info!(
+                            "intimacy/phone: deferred cellphone transition {pending_trans:#010x} not ready yet (ok=false), retrying every {DEFERRED_TRANSITION_RETRY_MS}ms (max {MAX_DEFERRED_TRANSITION_RETRIES})"
+                        );
+                    }
+                }
+                DeferredStepOutcome::TimedOut => {
+                    clear_deferred_transitions();
+                    if pending_trans == TRANS_TO_TEXT_MESSENGER_CHATROOM {
+                        MANDY_CHAT_OPEN.store(false, Ordering::Release);
+                        if ACTIVE_ESCORT_IDX.swap(-1, Ordering::AcqRel) >= 0 {
+                            restore_mandy_chat_identity();
+                        }
+                    }
+                    tracing::warn!(
+                        "intimacy/phone: deferred cellphone transition {pending_trans:#010x} timed out after {MAX_DEFERRED_TRANSITION_RETRIES} retries"
+                    );
+                }
             }
-            let ok = request_cellphone_transition(pending_trans);
-            let next_step = PENDING_TRANSITION2_HASH.swap(0, Ordering::AcqRel);
-            if next_step != 0 {
-                PENDING_TRANSITION_AT_MS.store(now.saturating_add(220), Ordering::Release);
-                PENDING_TRANSITION_HASH.store(next_step, Ordering::Release);
-            }
-            tracing::info!(
-                "intimacy/phone: fired deferred cellphone transition {pending_trans:#010x} (ok={ok}, next={next_step:#010x})"
-            );
         }
     }
 
@@ -3245,7 +3507,17 @@ pub fn tick() {
             } else {
                 ACTIVE_ESCORT_IDX.load(Ordering::Acquire)
             };
-            if let Some(partner) = active_partner_info(escort_idx) {
+            // Resolve once. A disappearing card must never fall through to Mandy's invite.
+            let partner = active_partner_info(escort_idx);
+            if (STRANGERS_CHAT_OFFSET..STORY_MALE_CHAT_OFFSET).contains(&escort_idx)
+                && (!crate::strangers::enabled() || crate::pester::is_lucia_mode() || partner.is_none())
+            {
+                CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
+                return;
+            }
+            if let Some(partner) = partner {
+                // The booking is made (`[sounds] escort_accept`).
+                crate::sounds::fire(crate::sounds::Event::EscortAccept);
                 if let Ok(mut slot) = PENDING_COMPANION_INVITE.lock() {
                     *slot = Some(partner.companion_spec);
                 }
@@ -3480,5 +3752,70 @@ mod tests {
             classify_cellphone_event(EV_TYPE_HOTKEY, EV_ACCEPT_CI, JASON_LUCIA_OBJ_ID, false, true),
             (PhoneEventAction::OpenJasonLuciaChat, None)
         );
+    }
+
+    #[test]
+    fn deferred_phone_transitions_retry_until_mounted_and_swallow_stray_launch() {
+        assert_eq!(
+            resolve_deferred_transition_step(false, 1000, MAX_DEFERRED_TRANSITION_RETRIES, 0),
+            DeferredStepOutcome::Retry {
+                retry_at_ms: 1080,
+                retries_left: MAX_DEFERRED_TRANSITION_RETRIES - 1,
+            }
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(false, 3000, 0, 0),
+            DeferredStepOutcome::TimedOut
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(
+                true,
+                1000,
+                MAX_DEFERRED_TRANSITION_RETRIES,
+                TRANS_TO_TEXT_MESSENGER_CHATROOM
+            ),
+            DeferredStepOutcome::Advanced {
+                next_hash: TRANS_TO_TEXT_MESSENGER_CHATROOM,
+                next_at_ms: 1000 + DEFERRED_TRANSITION_STEP_MS,
+                next_retries: MAX_DEFERRED_TRANSITION_RETRIES,
+            }
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(true, 1380, 23, 0),
+            DeferredStepOutcome::Advanced {
+                next_hash: 0,
+                next_at_ms: 0,
+                next_retries: 0,
+            }
+        );
+
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_ITEM_SELECTED,
+            EV_LAUNCH_FOCUSED_CI
+        ));
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_ITEM_SELECTED,
+            EV_LAUNCH_FOCUSED_CS
+        ));
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_ACCEPT_CI
+        ));
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_ACCEPT_CS
+        ));
+        assert!(!is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_EXIT_CI
+        ));
+        assert!(!is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_EXIT_CS
+        ));
+        assert!(!is_suppressed_during_pending_transition(
+            EV_TYPE_ITEM_FOCUSED,
+            MANDY_OBJ_ID
+        ));
     }
 }

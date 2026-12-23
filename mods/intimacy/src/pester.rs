@@ -166,12 +166,19 @@ pub struct PesterProfile {
 }
 
 impl PesterProfile {
-    pub const fn name_label_hash(&self, idx: usize) -> u32 {
-        TXT_PESTER_NAME_BASE + idx as u32
+    /// Row in the label tables. Saved strangers have rows of their own, by photo slot, so a name on
+    /// screen never changes when the app list does.
+    fn label_row(&self, idx: usize) -> u32 {
+        crate::strangers::slot_of_tex(self.portrait_tex_id).map_or(idx as u32, |s| STRANGER_LABEL_ROW + s as u32)
     }
 
-    pub const fn to_companion_spec(&self, idx: usize) -> CompanionSpec {
+    pub fn name_label_hash(&self, idx: usize) -> u32 {
+        TXT_PESTER_NAME_BASE + self.label_row(idx)
+    }
+
+    pub fn to_companion_spec(&self, idx: usize) -> CompanionSpec {
         CompanionSpec {
+            source: crate::bootycall::CompanionSource::Pester,
             display_name: self.display_name,
             model_key: self.model_key,
             outfit_id: self.outfit_id,
@@ -183,6 +190,8 @@ impl PesterProfile {
             rate_usd: 0, // Free Pester dating match!
             nude_profile: self.nude_profile,
             male_nude_profile: None,
+            is_paying_client: false,
+            client_request_kind: None,
         }
     }
 }
@@ -195,7 +204,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Valeria, 24",
         occupation_cstr: c"Fitness Coach  |  Ajax Gym (Vice Beach)",
         bio_cstr: c"Never skip leg day. Looking for a strong Vice City guy who can spot my squats and keep up with my cardio after dark.",
-        matched_cstr: c"You and Valeria matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Valeria matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x34AC_974D_6DDD_663E,
         outfit_id: Some(0x4727_7F21),
         portrait_tex_id: PHOTO_VALERIA,
@@ -214,7 +223,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Imani, 25",
         occupation_cstr: c"Pilates & Glute Coach  |  Venus Fitness",
         bio_cstr: c"Glasses stay on, stress stays off. Swipe right if you know how to drive fast and treat a curvy baddie right.",
-        matched_cstr: c"You and Imani matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Imani matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xD02D_DECB_51E0_265D,
         outfit_id: Some(0x3E27_7AEC),
         portrait_tex_id: PHOTO_IMANI,
@@ -233,7 +242,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Kira, 23",
         occupation_cstr: c"Personal Trainer  |  Zenith Gym",
         bio_cstr: c"Tie-dye sets, iced matcha, and zero small talk. Let's skip the awkward coffee date and go straight to the fun part.",
-        matched_cstr: c"You and Kira matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Kira matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x7145_8D0B_04B4_3BE6,
         outfit_id: Some(0x8EAA_AB96),
         portrait_tex_id: PHOTO_KIRA,
@@ -252,7 +261,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Chloe, 22",
         occupation_cstr: c"Swimwear Model  |  Ocean Beach",
         bio_cstr: c"Sun, saltwater, and terrible decisions in Vice City. Swipe right if you've got AC at your place and strong hands.",
-        matched_cstr: c"You and Chloe matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Chloe matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xAC4B_AF73_C30F_4990,
         outfit_id: Some(0x2656_DF1A),
         portrait_tex_id: PHOTO_CHLOE,
@@ -271,7 +280,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Brianna, 25",
         occupation_cstr: c"Poolside Promoter  |  Vice Beach",
         bio_cstr: c"Gold body chains and sunset vibes. Thick in all the right places and definitely not looking for a pen pal.",
-        matched_cstr: c"You and Brianna matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Brianna matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x21B7_0666_A251_1C22,
         outfit_id: Some(0x327B_71AD),
         portrait_tex_id: PHOTO_BRIANNA,
@@ -290,7 +299,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Camila, 26",
         occupation_cstr: c"Yacht Hostess  |  Vice Marina",
         bio_cstr: c"Off the boat early and looking for trouble. Curves, ink, and zero filter — message me if you can handle it.",
-        matched_cstr: c"You and Camila matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Camila matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x21B7_0666_A251_1C22,
         outfit_id: Some(0xCA18_20E8),
         portrait_tex_id: PHOTO_CAMILA,
@@ -309,7 +318,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Bailey, 24",
         occupation_cstr: c"Yoga & Wellness  |  Venus Fitness",
         bio_cstr: c"Good energy, flexible body, and bad intentions. Always down for a post-workout hangout at your place.",
-        matched_cstr: c"You and Bailey matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Bailey matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x34E7_08A2_3009_DDB6,
         outfit_id: Some(0x3D54_1106),
         portrait_tex_id: PHOTO_BAILEY,
@@ -328,7 +337,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Kat, 25",
         occupation_cstr: c"Spin Instructor  |  Zenith Gym",
         bio_cstr: c"High cadence, loud playlists, and zero patience for boring guys. Swipe right if you like a girl with attitude.",
-        matched_cstr: c"You and Kat matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Kat matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xC109_B0FC_FA93_4AE2,
         outfit_id: Some(0x93AA_80BD),
         portrait_tex_id: PHOTO_KAT,
@@ -347,7 +356,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Andy, 23",
         occupation_cstr: c"Cross-Training  |  Dynamix Fitness",
         bio_cstr: c"Tattoos, heavy lifts, and late-night drives through Vice City. Come see if you can out-lift me.",
-        matched_cstr: c"You and Andy matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Andy matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF2E1_4BD4_FCEB_B54F,
         outfit_id: Some(0x052B_863A),
         portrait_tex_id: PHOTO_ANDY,
@@ -366,7 +375,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Priya, 27",
         occupation_cstr: c"Dance Cardio  |  Dynamix Fitness",
         bio_cstr: c"Leopard print, full curves, and Vice City nightlife energy. Looking for a real man who appreciates thickness.",
-        matched_cstr: c"You and Priya matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Priya matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x2916_A0D4_8994_052D,
         outfit_id: Some(0x5B3B_9255),
         portrait_tex_id: PHOTO_PRIYA,
@@ -385,7 +394,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Mei, 24",
         occupation_cstr: c"Strength Coach  |  Zenith Gym",
         bio_cstr: c"Quiet in the gym, definitely not quiet behind closed doors. Swipe right if you don't waste time.",
-        matched_cstr: c"You and Mei matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Mei matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x5398_651F_C7A6_673A,
         outfit_id: Some(0xAEBB_37D0),
         portrait_tex_id: PHOTO_MEI,
@@ -404,7 +413,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Elena, 24",
         occupation_cstr: c"HIIT Trainer  |  Ajax Gym (Vice Beach)",
         bio_cstr: c"Vice Beach born and raised. Matching sets, gold hoops, and enough stamina to wear you out twice.",
-        matched_cstr: c"You and Elena matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Elena matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x9958_2C97_4D63_C7FF,
         outfit_id: Some(0x6A27_3432),
         portrait_tex_id: PHOTO_ELENA,
@@ -423,7 +432,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Nia, 23",
         occupation_cstr: c"Athletic Model  |  Venus Fitness",
         bio_cstr: c"Thick thighs save lives. Fresh out of Venus Fitness looking for a guy who knows how to unwind properly.",
-        matched_cstr: c"You and Nia matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Nia matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x7145_8D0B_04B4_3BE6,
         outfit_id: Some(0xDF92_C984),
         portrait_tex_id: PHOTO_NIA,
@@ -442,7 +451,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Sofia, 25",
         occupation_cstr: c"Leg-Day Regular  |  Ajax Gym (Vice Beach)",
         bio_cstr: c"Post-workout glow and zero drama. Message me if you've got cold drinks and a comfortable bed.",
-        matched_cstr: c"You and Sofia matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Sofia matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x7145_8D0B_04B4_3BE6,
         outfit_id: Some(0x776B_7E8C),
         portrait_tex_id: PHOTO_SOFIA,
@@ -461,7 +470,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Gabriela, 24",
         occupation_cstr: c"Zumba & Sculpt  |  Venus Fitness",
         bio_cstr: c"Spicy, curvy, and always dressed in neon pink. Let's get a second workout in back at your place.",
-        matched_cstr: c"You and Gabriela matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Gabriela matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x4693_EC1A_4F1D_EA29,
         outfit_id: Some(0x01DC_9805),
         portrait_tex_id: PHOTO_GABRIELA,
@@ -480,7 +489,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Skylar, 23",
         occupation_cstr: c"Beach Yoga  |  Ocean Beach",
         bio_cstr: c"Pink hair, ocean breeze, and ridiculous flexibility. Looking for someone spontaneous tonight.",
-        matched_cstr: c"You and Skylar matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Skylar matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x2018_23EA_D37C_AABA,
         outfit_id: Some(0x5D79_8C88),
         portrait_tex_id: PHOTO_SKYLAR,
@@ -499,7 +508,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Tasha, 24",
         occupation_cstr: c"Bootcamp Coach  |  Dynamix Fitness",
         bio_cstr: c"Curly crown, pearl choker, and serious curves. Swipe right if you can keep up with a real Vice City baddie.",
-        matched_cstr: c"You and Tasha matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Tasha matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x2018_23EA_D37C_AABA,
         outfit_id: Some(0x4A27_24E1),
         portrait_tex_id: PHOTO_TASHA,
@@ -518,7 +527,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Zoe, 23",
         occupation_cstr: c"Streetwear & Fitness  |  Ajax Gym",
         bio_cstr: c"Red curls, gold hoops, and zero chill. Down to ride around Vice City or go straight back to yours.",
-        matched_cstr: c"You and Zoe matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Zoe matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x3E2B_31C1_5C7B_D04D,
         outfit_id: Some(0x8003_9B09),
         portrait_tex_id: PHOTO_ZOE,
@@ -537,7 +546,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Monique, 26",
         occupation_cstr: c"Powerlifting  |  Dynamix Fitness",
         bio_cstr: c"Heavy squats, thick hips, and sweet smile. Looking for a real one who loves curves and late nights.",
-        matched_cstr: c"You and Monique matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Monique matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x5813_0CFE_9073_CD8A,
         outfit_id: Some(0x79B9_6817),
         portrait_tex_id: PHOTO_MONIQUE,
@@ -556,7 +565,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Aanya, 24",
         occupation_cstr: c"Physio & Pilates  |  Zenith Gym",
         bio_cstr: c"Great with my hands and even better company after hours. Swipe right if you need some tension relieved.",
-        matched_cstr: c"You and Aanya matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Aanya matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x5398_651F_C7A6_673A,
         outfit_id: Some(0xD214_FE83),
         portrait_tex_id: PHOTO_AANYA,
@@ -575,7 +584,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Nicky, 25",
         occupation_cstr: c"VIP Coordinator  |  Rico Huxley Hotel",
         bio_cstr: c"Running guest lists at the Rico Huxley all day, looking for a Vice City guy worth sneaking off shift for.",
-        matched_cstr: c"You and Nicky matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Nicky matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x2D01_873C_887F_0976,
         outfit_id: Some(0x91FC_CFA0),
         portrait_tex_id: PHOTO_NICKY,
@@ -594,7 +603,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Tessa, 26",
         occupation_cstr: c"VIP Hostess  |  Rico Huxley Penthouse",
         bio_cstr: c"Thigh-high boots, champagne splits, and zero interest in boring small talk. Swipe right if you can keep up.",
-        matched_cstr: c"You and Tessa matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Tessa matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF78B_B15D_0A04_C78B,
         outfit_id: Some(0x2DF7_A80A),
         portrait_tex_id: PHOTO_TESSA,
@@ -613,7 +622,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Marisol, 24",
         occupation_cstr: c"Poolside Model  |  Rico Huxley",
         bio_cstr: c"Sun visor on, inhibitions off. Looking for a strong Vice City local to take me out of this cabana tonight.",
-        matched_cstr: c"You and Marisol matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Marisol matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x8818_463C_6FCC_6F56,
         outfit_id: Some(0xEF76_E397),
         portrait_tex_id: PHOTO_MARISOL,
@@ -632,7 +641,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Lola, 23",
         occupation_cstr: c"Cabana Bartender  |  Rico Huxley",
         bio_cstr: c"Yellow bikini, cute frames, and stiff Vice City rum punches. Message me if you want the VIP treatment.",
-        matched_cstr: c"You and Lola matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Lola matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x8818_463C_6FCC_6F56,
         outfit_id: Some(0x2C67_EBB2),
         portrait_tex_id: PHOTO_LOLA,
@@ -651,7 +660,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Sienna, 25",
         occupation_cstr: c"Rooftop Promoter  |  Rico Huxley",
         bio_cstr: c"Blonde waves, sheer dresses, and late-night Vice City drives. Skip the dinner reservation and come get me.",
-        matched_cstr: c"You and Sienna matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Sienna matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF78B_B15D_0A04_C78B,
         outfit_id: Some(0xEF8E_1690),
         portrait_tex_id: PHOTO_SIENNA,
@@ -670,7 +679,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Amara, 24",
         occupation_cstr: c"Dayclub DJ  |  Rico Huxley Pool",
         bio_cstr: c"Spinning house sets by the infinity pool all afternoon. Looking for a handsome distraction after my set.",
-        matched_cstr: c"You and Amara matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Amara matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x8818_463C_6FCC_6F56,
         outfit_id: Some(0xDEDF_59D1),
         portrait_tex_id: PHOTO_AMARA,
@@ -689,7 +698,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Hailey, 22",
         occupation_cstr: c"Yacht Crew  |  Rico Huxley Marina",
         bio_cstr: c"Neon swimwear, saltwater hair, and zero filter. Swipe right if you know how to show a blonde a wild night.",
-        matched_cstr: c"You and Hailey matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Hailey matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF78B_B15D_0A04_C78B,
         outfit_id: Some(0x2063_70EE),
         portrait_tex_id: PHOTO_HAILEY,
@@ -708,7 +717,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Naomi, 26",
         occupation_cstr: c"VIP Bottle Host  |  Rico Huxley",
         bio_cstr: c"Gold jewelry, sun-kissed melanin, and white bikinis. Looking for a confident guy who doesn't waste time.",
-        matched_cstr: c"You and Naomi matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Naomi matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF78B_B15D_0A04_C78B,
         outfit_id: Some(0xF858_25E4),
         portrait_tex_id: PHOTO_NAOMI,
@@ -727,7 +736,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Yuki, 23",
         occupation_cstr: c"Swimwear Stylist  |  Rico Huxley",
         bio_cstr: c"Styled a pool shoot all morning and now I'm bored. Come rescue me from these tourists and take me home.",
-        matched_cstr: c"You and Yuki matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Yuki matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x8818_463C_6FCC_6F56,
         outfit_id: Some(0x7571_8503),
         portrait_tex_id: PHOTO_YUKI,
@@ -746,7 +755,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Carmen, 25",
         occupation_cstr: c"Poolside Hostess  |  Rico Huxley",
         bio_cstr: c"Tan lines, white lace swimwear, and Vice City heat. Swipe right if you've got strong hands and a fast car.",
-        matched_cstr: c"You and Carmen matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Carmen matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF78B_B15D_0A04_C78B,
         outfit_id: Some(0xE15D_6B24),
         portrait_tex_id: PHOTO_CARMEN,
@@ -765,7 +774,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Isabella, 26",
         occupation_cstr: c"Charter Hostess  |  Rico Huxley",
         bio_cstr: c"Sun hat on the boat, troublemaker off the boat. Let's ditch the marina crowd and head back to yours.",
-        matched_cstr: c"You and Isabella matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Isabella matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xE81F_045C_EE87_19B0,
         outfit_id: Some(0x1CFC_0749),
         portrait_tex_id: PHOTO_ISABELLA,
@@ -784,7 +793,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Hannah, 24",
         occupation_cstr: c"Luxury Concierge  |  Rico Huxley",
         bio_cstr: c"Smart in glasses, naughty out of them. Swipe right if you want a girl who knows every suite in Vice City.",
-        matched_cstr: c"You and Hannah matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Hannah matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF78B_B15D_0A04_C78B,
         outfit_id: Some(0xBBF9_3053),
         portrait_tex_id: PHOTO_HANNAH,
@@ -803,7 +812,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Hana, 22",
         occupation_cstr: c"Influencer  |  Rico Huxley Rooftop",
         bio_cstr: c"Hot-pink bikini, zero filter, and definitely not looking for a pen pal. Tell me when to come over.",
-        matched_cstr: c"You and Hana matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Hana matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF78B_B15D_0A04_C78B,
         outfit_id: Some(0xB77B_22D7),
         portrait_tex_id: PHOTO_HANA,
@@ -822,7 +831,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Mina, 24",
         occupation_cstr: c"Event Producer  |  Rico Huxley",
         bio_cstr: c"Throwing private VIP parties all week — now I want a private afterparty for two. Message me first.",
-        matched_cstr: c"You and Mina matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Mina matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xF78B_B15D_0A04_C78B,
         outfit_id: Some(0xAD1E_0CA1),
         portrait_tex_id: PHOTO_MINA,
@@ -841,7 +850,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Roxy, 25",
         occupation_cstr: c"Real Dimez  |  Jack of Hearts VIP",
         bio_cstr: c"Loud bass, stacked curves, and VIP tables in Crosstown. Swipe right if you can handle real Vice City energy.",
-        matched_cstr: c"You and Roxy matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Roxy matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x607D_06DA_3E30_8A2C,
         outfit_id: Some(0x0646_CDD4),
         portrait_tex_id: PHOTO_ROXY,
@@ -860,7 +869,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Bae-Luxe, 24",
         occupation_cstr: c"Real Dimez  |  NINE1NINE VIP",
         bio_cstr: c"Metallic dress, thigh-high boots, and all eyes on me. Looking for a real one to spoil me after the club.",
-        matched_cstr: c"You and Bae-Luxe matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Bae-Luxe matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x83B2_F7D6_6155_D398,
         outfit_id: Some(0x184A_4384),
         portrait_tex_id: PHOTO_BAE_LUXE,
@@ -879,7 +888,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Cerise, 26",
         occupation_cstr: c"VIP Host  |  The Vault",
         bio_cstr: c"Long braids, fitted denim, and zero drama. Let's ditch the loud bass at The Vault and go somewhere quieter.",
-        matched_cstr: c"You and Cerise matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Cerise matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x7D47_5B71_31A0_25B2,
         outfit_id: Some(0x4580_13A6),
         portrait_tex_id: PHOTO_CERISE,
@@ -898,7 +907,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Giselle, 25",
         occupation_cstr: c"Bottle Service  |  Doigt d'Or (VYB)",
         bio_cstr: c"All-white fit, thigh-high boots, and Vice Beach nightlife. Swipe right if you know how to treat a queen.",
-        matched_cstr: c"You and Giselle matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Giselle matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xEBC2_6226_A6AC_6C9E,
         outfit_id: Some(0x745D_96BE),
         portrait_tex_id: PHOTO_GISELLE,
@@ -917,7 +926,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Sora, 24",
         occupation_cstr: c"VIP Concierge  |  Shore Club",
         bio_cstr: c"Red leather dress, cute glasses, and bad intentions after midnight. Message me if you're still awake.",
-        matched_cstr: c"You and Sora matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Sora matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x6E4E_EF2F_33F4_1EEB,
         outfit_id: Some(0x775C_458B),
         portrait_tex_id: PHOTO_SORA,
@@ -936,7 +945,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Bianca, 23",
         occupation_cstr: c"VIP Dancer  |  Delights Cabaret",
         bio_cstr: c"Emerald lace, Latin curves, and midnight shifts at Delights. Always down for a private afterparty.",
-        matched_cstr: c"You and Bianca matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Bianca matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xFCEB_0D55_B80D_CC92,
         outfit_id: Some(0x2519_027D),
         portrait_tex_id: PHOTO_BIANCA,
@@ -955,7 +964,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Amber, 24",
         occupation_cstr: c"VIP Entertainer  |  Delights Cabaret",
         bio_cstr: c"Strawberry-blonde waves, neon cyan sets, and zero shyness. Swipe right if you want an unforgettable night.",
-        matched_cstr: c"You and Amber matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Amber matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xFCEB_0D55_B80D_CC92,
         outfit_id: Some(0x125F_61F6),
         portrait_tex_id: PHOTO_AMBER,
@@ -974,7 +983,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Simone, 25",
         occupation_cstr: c"VIP Hostess  |  Jack of Hearts",
         bio_cstr: c"White thigh-highs, velvet booths, and late nights in Crosstown. Message me if you're ready to play.",
-        matched_cstr: c"You and Simone matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Simone matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xFCEB_0D55_B80D_CC92,
         outfit_id: Some(0xDEDC_FAEE),
         portrait_tex_id: PHOTO_SIMONE,
@@ -993,7 +1002,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Raven, 24",
         occupation_cstr: c"Late-Night Host  |  The Vault",
         bio_cstr: c"Jet-black hair, fishnets, and dark neon nights. Looking for a dangerous Vice City guy to keep me up.",
-        matched_cstr: c"You and Raven matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Raven matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xFCEB_0D55_B80D_CC92,
         outfit_id: Some(0x0192_46EF),
         portrait_tex_id: PHOTO_RAVEN,
@@ -1012,7 +1021,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Jade, 25",
         occupation_cstr: c"Nightlife Stylist  |  NINE1NINE",
         bio_cstr: c"Satin mini dress, thigh ink, and VIP wristbands. Let's leave the dance floor and make our own fun.",
-        matched_cstr: c"You and Jade matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Jade matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xD4CB_29AF_7A2C_9401,
         outfit_id: Some(0xC00A_13BA),
         portrait_tex_id: PHOTO_JADE,
@@ -1031,7 +1040,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Kendra, 26",
         occupation_cstr: c"Club Promoter  |  Shore Club",
         bio_cstr: c"Glossy black leather dress and thick curves. Swipe right if you know how to keep a Vice City baddie happy.",
-        matched_cstr: c"You and Kendra matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Kendra matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xD4CB_29AF_7A2C_9401,
         outfit_id: Some(0xD4C0_5EAD),
         portrait_tex_id: PHOTO_KENDRA,
@@ -1050,7 +1059,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Nyla, 23",
         occupation_cstr: c"VIP Party Girl  |  Jack of Hearts",
         bio_cstr: c"Fiery orange waves, loud music, and zero filter. Come scoop me from Crosstown and let's get wild.",
-        matched_cstr: c"You and Nyla matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Nyla matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0xD7BE_F0BF_9AED_C957,
         outfit_id: Some(0x8AF0_8A54),
         portrait_tex_id: PHOTO_NYLA,
@@ -1069,7 +1078,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Paloma, 25",
         occupation_cstr: c"VIP Dancer  |  Jack of Hearts",
         bio_cstr: c"Thigh-high boots, inked curves, and Vice City heat. Swipe right if you want the after-hours experience.",
-        matched_cstr: c"You and Paloma matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Paloma matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x355C_5AF5_D2E8_76C4,
         outfit_id: Some(0xAE54_EED9),
         portrait_tex_id: PHOTO_PALOMA,
@@ -1088,7 +1097,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Celeste, 24",
         occupation_cstr: c"Go-Go Dancer  |  Doigt d'Or (VYB)",
         bio_cstr: c"Crimson thigh-high boots, fishnets, and zero chill. Message me if you can keep up past 3 AM.",
-        matched_cstr: c"You and Celeste matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Celeste matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x355C_5AF5_D2E8_76C4,
         outfit_id: Some(0x4254_241F),
         portrait_tex_id: PHOTO_CELESTE,
@@ -1107,7 +1116,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Chanel, 26",
         occupation_cstr: c"VIP Bottle Girl  |  Doigt d'Or (VYB)",
         bio_cstr: c"Gold choker, thick curves, and Vice Beach bottle service. Ready to ditch this club for a real man.",
-        matched_cstr: c"You and Chanel matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Chanel matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x88A5_307E_98ED_8A22,
         outfit_id: Some(0x45A7_DDC1),
         portrait_tex_id: PHOTO_CHANEL,
@@ -1126,7 +1135,7 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         card_name_cstr: c"Audrey, 24",
         occupation_cstr: c"Lounge Hostess  |  Doigt d'Or (VYB)",
         bio_cstr: c"Classy on the guest list, naughty behind closed doors. Swipe right if you want to skip the line.",
-        matched_cstr: c"You and Audrey matched on Pester! Press A / Enter to message her on WhatUp!",
+        matched_cstr: c"You and Audrey matched on Pester! Press X / A / Enter to message her on WhatUp!",
         model_key: 0x88A5_307E_98ED_8A22,
         outfit_id: Some(0x20E8_151A),
         portrait_tex_id: PHOTO_AUDREY,
@@ -1168,7 +1177,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Mateo, 26",
         occupation_cstr: c"Surf Instructor  |  Ocean Beach",
         bio_cstr: c"Morning waves, sunset drinks, and late-night company. Swipe right if you don't mind saltwater and strong hands.",
-        matched_cstr: c"You and Mateo matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Mateo matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x7138_15A9_15DB_4A0A, // a_m_x_aa_local_swim_mixed_high_00
         outfit_id: Some(0x78E3_6BA3),
         portrait_tex_id: TEX_PESTER_M_MATEO,
@@ -1187,7 +1196,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Devon, 27",
         occupation_cstr: c"Personal Trainer  |  Ajax Gym",
         bio_cstr: c"6'2\" Vice Beach trainer. I'll push you past your limits in the gym and keep you up all night after.",
-        matched_cstr: c"You and Devon matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Devon matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x4554_DD75_44D4_916D, // a_m_x_aa_activewear_sport_mixed_mid_00
         outfit_id: Some(0x1F9D_7095),
         portrait_tex_id: TEX_PESTER_M_DEVON,
@@ -1206,7 +1215,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Luke, 25",
         occupation_cstr: c"Lifeguard  |  South Beach",
         bio_cstr: c"Sun-tanned, laid-back, and off shift at sundown. Looking for a fiery Vice City local to show me around.",
-        matched_cstr: c"You and Luke matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Luke matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x6711_F5AB_D530_E273, // a_m_x_aa_tourist_swim_mixed_high_00
         outfit_id: Some(0xF5A1_57D8),
         portrait_tex_id: TEX_PESTER_M_LUKE,
@@ -1225,7 +1234,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Rafa, 28",
         occupation_cstr: c"Boxing Coach  |  Dynamix Fitness",
         bio_cstr: c"Crosstown boxer with heavy hands and a soft spot for Latina trouble. Let's skip the small talk.",
-        matched_cstr: c"You and Rafa matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Rafa matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x4554_DD75_44D4_916D,
         outfit_id: Some(0xA2A7_F6AC),
         portrait_tex_id: TEX_PESTER_M_RAFA,
@@ -1244,7 +1253,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Darius, 29",
         occupation_cstr: c"Music Producer  |  Downtown",
         bio_cstr: c"Late studio nights, fast cars, and zero drama. Swipe right if you want a real man who knows how to please you.",
-        matched_cstr: c"You and Darius matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Darius matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x5811_C765_9F82_FBAB, // a_m_x_aa_hiphop_nightlife_mixed_mid_00
         outfit_id: Some(0xCEAA_4480),
         portrait_tex_id: TEX_PESTER_M_DARIUS,
@@ -1263,7 +1272,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Kenji, 26",
         occupation_cstr: c"Yacht Captain  |  Vice Beach",
         bio_cstr: c"Spent all day on the bay, now looking for somebody to spend the night with. Good vibes only.",
-        matched_cstr: c"You and Kenji matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Kenji matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x7138_15A9_15DB_4A0A,
         outfit_id: Some(0x239F_C11D),
         portrait_tex_id: TEX_PESTER_M_KENJI,
@@ -1282,7 +1291,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Cole, 27",
         occupation_cstr: c"Jet Ski Guide  |  South Beach",
         bio_cstr: c"Sun, adrenaline, and zero strings attached. Tell me where to meet and I'm there.",
-        matched_cstr: c"You and Cole matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Cole matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x0054_1A38_2367_6E19, // a_m_x_aa_local_swim_mixed_mid_00
         outfit_id: Some(0x95D2_5BB2),
         portrait_tex_id: TEX_PESTER_M_COLE,
@@ -1301,7 +1310,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Santi, 30",
         occupation_cstr: c"Club Promoter  |  Vice Beach",
         bio_cstr: c"VIP tables all night, private afterparties till sunrise. Let's make bad decisions together.",
-        matched_cstr: c"You and Santi matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Santi matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x91D8_F38C_8213_4E06, // a_m_x_aa_tourist_nightlife_mixed_mid_00
         outfit_id: Some(0xD593_3EE5),
         portrait_tex_id: TEX_PESTER_M_SANTI,
@@ -1320,7 +1329,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Marcus, 28",
         occupation_cstr: c"Bartender  |  Crosstown",
         bio_cstr: c"I pour stiff drinks and I don't miss. Swipe right if you want to get spoiled tonight.",
-        matched_cstr: c"You and Marcus matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Marcus matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x5811_C765_9F82_FBAB,
         outfit_id: Some(0xDCF8_E11D),
         portrait_tex_id: TEX_PESTER_M_MARCUS,
@@ -1339,7 +1348,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Nico, 29",
         occupation_cstr: c"Model & Photographer  |  Ocean Beach",
         bio_cstr: c"In Vice City for the week and looking for a gorgeous woman to keep me busy.",
-        matched_cstr: c"You and Nico matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Nico matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x91D8_F38C_8213_4E06,
         outfit_id: Some(0xA3C1_5B42),
         portrait_tex_id: TEX_PESTER_M_NICO,
@@ -1358,7 +1367,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Tariq, 31",
         occupation_cstr: c"Architect  |  Downtown",
         bio_cstr: c"Work hard, lift heavy, play harder. Let's grab a drink or head straight back to your place.",
-        matched_cstr: c"You and Tariq matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Tariq matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x4554_DD75_44D4_916D,
         outfit_id: Some(0x7C45_A9E8),
         portrait_tex_id: TEX_PESTER_M_TARIQ,
@@ -1377,7 +1386,7 @@ pub const PESTER_MALE_PROFILES: [PesterProfile; MALE_PROFILE_COUNT] = [
         card_name_cstr: c"Dylan, 24",
         occupation_cstr: c"Pro Wakeboarder  |  Vice Beach",
         bio_cstr: c"Endless stamina and always down for spontaneous nights. Message me first ;)",
-        matched_cstr: c"You and Dylan matched on Pester! Press A / Enter to message him on WhatUp!",
+        matched_cstr: c"You and Dylan matched on Pester! Press X / A / Enter to message him on WhatUp!",
         model_key: 0x6711_F5AB_D530_E273,
         outfit_id: Some(0x23DD_344F),
         portrait_tex_id: TEX_PESTER_M_DYLAN,
@@ -1407,6 +1416,11 @@ const PESTER_MALE_NUDE_PROFILES: [MaleNudeProfile; MALE_PROFILE_COUNT] = [
 ];
 
 static LUCIA_MODE: AtomicBool = AtomicBool::new(false);
+/// The app was last opened from the Strangers tile: cards and chats come from the saved strangers.
+static STRANGERS_MODE: AtomicBool = AtomicBool::new(false);
+static STRANGERS_TILE_FOCUSED: AtomicBool = AtomicBool::new(false);
+static REMOVE_ARMED_CARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+static REMOVE_ARMED_MS: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
 pub fn is_lucia_mode() -> bool {
@@ -1414,17 +1428,27 @@ pub fn is_lucia_mode() -> bool {
 }
 
 #[inline]
-pub fn active_profiles() -> &'static [PesterProfile] {
+pub fn active_profiles() -> std::sync::Arc<[PesterProfile]> {
+    if !is_lucia_mode() && STRANGERS_MODE.load(Ordering::Acquire) {
+        return crate::strangers::roster();
+    }
+    standard_profiles()
+}
+
+pub fn standard_profiles() -> std::sync::Arc<[PesterProfile]> {
+    use std::sync::{Arc, OnceLock};
+    static MEN: OnceLock<Arc<[PesterProfile]>> = OnceLock::new();
+    static WOMEN: OnceLock<Arc<[PesterProfile]>> = OnceLock::new();
     if is_lucia_mode() {
-        &PESTER_MALE_PROFILES
+        MEN.get_or_init(|| Arc::from(PESTER_MALE_PROFILES)).clone()
     } else {
-        &PESTER_PROFILES
+        WOMEN.get_or_init(|| Arc::from(PESTER_PROFILES)).clone()
     }
 }
 
 pub fn active_profile_to_companion_spec(idx: usize) -> CompanionSpec {
     let lucia = is_lucia_mode();
-    let list = active_profiles();
+    let list = standard_profiles();
     let i = idx.min(list.len() - 1);
     let mut spec = list[i].to_companion_spec(i);
     if lucia {
@@ -1465,6 +1489,13 @@ const HASH_FIELD_DATING: u32 = 0x1AA6_B381; // CS_JOAAT("_dating")
 /// Unique app ID for Pester's home screen tile (`CI_JOAAT("PESTER") = 0xD6DF_6B4A`), disjoint from
 /// Fappages (`0x8E8B_4A97`) and all stock home screen apps.
 pub const PESTER_APP_ID: u32 = 0xD6DF_6B4A;
+/// Home screen id of the Strangers tile: CI_JOAAT("STRANGERS").
+const STRANGERS_APP_ID: u32 = 0xC36F_58B5;
+const HASH_FIELD_STRANGERS_TILE: u32 = 0xF69B_A673; // CS_JOAAT("_strangersTile")
+/// The mod supplies the Strangers artwork for this unused app icon in memory.
+const TEX_APP_ICON_STRANGERS: u64 = 0x7F76_BAFA_77B6_7264;
+const TXT_STRANGERS_APP_NAME: u32 = 0xBEBE_5402;
+const STRANGER_LABEL_ROW: u32 = 128;
 
 // Cellphone `UIScriptEvent` & transition hashes (verified in `d24831fcada6f813.zmt` & `3e82adb79cb1e9d6.zmt`)
 const EV_TYPE_ITEM_FOCUSED: u32 = 0x9847_50E7;
@@ -1740,6 +1771,7 @@ struct DatingAppData {
 struct PesterRootData {
     home_tile: HomeTileData,
     dating: DatingAppData,
+    strangers_tile: HomeTileData,
 }
 
 // --- Packed `parStructure` member blobs ---
@@ -1823,22 +1855,25 @@ impl DatingAppBlob {
 struct PesterRootBlob {
     blob_flags: u8,
     member_count: u16,
-    rel_offsets: [u16; 2],
+    rel_offsets: [u16; 3],
     m_home_tile: ParMemberStructData,
     m_dating: ParMemberStructData,
+    m_strangers_tile: ParMemberStructData,
 }
 
 impl PesterRootBlob {
     const fn new() -> Self {
         Self {
             blob_flags: 0,
-            member_count: 2,
+            member_count: 3,
             rel_offsets: [
                 core::mem::offset_of!(Self, m_home_tile) as u16,
                 core::mem::offset_of!(Self, m_dating) as u16,
+                core::mem::offset_of!(Self, m_strangers_tile) as u16,
             ],
             m_home_tile: ParMemberStructData::new_embedded(HASH_FIELD_PESTER_TILE),
             m_dating: ParMemberStructData::new_embedded(HASH_FIELD_DATING),
+            m_strangers_tile: ParMemberStructData::new_embedded(HASH_FIELD_STRANGERS_TILE),
         }
     }
 }
@@ -1875,6 +1910,14 @@ static ROOT_DATA: SyncCell<PesterRootData> = SyncCell::new(PesterRootData {
         profile_tiled_tex_id: PHOTO_VALERIA,
         front_profile_tiled_tex_id: PHOTO_VALERIA,
         rear_profile_tiled_tex_id: TEX_CONTACT_JASON,
+    },
+    strangers_tile: HomeTileData {
+        cellphone_app_id: STRANGERS_APP_ID,
+        is_app_enabled: 1,
+        app_tiled_tex_id: TEX_APP_ICON_STRANGERS,
+        notification_visible: 0,
+        trigger_pulse_anim: 0,
+        _pad: [0; 6],
     },
 });
 
@@ -1915,7 +1958,7 @@ static DATING_APP_STATIC: SyncCell<ParStructureStaticData<8>> = SyncCell::new(Pa
     ],
 });
 
-static ROOT_STATIC: SyncCell<ParStructureStaticData<2>> = SyncCell::new(ParStructureStaticData {
+static ROOT_STATIC: SyncCell<ParStructureStaticData<3>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
     blob_ptr: 0,
     struct_name_hash: HASH_ROOT_PESTER,
@@ -1924,6 +1967,7 @@ static ROOT_STATIC: SyncCell<ParStructureStaticData<2>> = SyncCell::new(ParStruc
     member_offsets: [
         core::mem::offset_of!(PesterRootData, home_tile) as u32,
         core::mem::offset_of!(PesterRootData, dating) as u32,
+        core::mem::offset_of!(PesterRootData, strangers_tile) as u32,
     ],
 });
 
@@ -1980,6 +2024,37 @@ pub fn active_match_prompt_label() -> Option<String> {
     Some(format!("Message {} on WhatUp!", p.display_name))
 }
 
+pub fn is_strangers_deck_open() -> bool {
+    crate::strangers::enabled() && !is_lucia_mode() && STRANGERS_MODE.load(Ordering::Acquire)
+        && VIEW_STATE.load(Ordering::Acquire) == PesterView::Swiping as u8
+        && is_cellphone_active()
+}
+
+/// Y / Delete on a stranger's card: the first press asks, the second one removes her.
+pub fn on_remove_pressed(now_ms: u64) {
+    let list = active_profiles();
+    let idx = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
+    if list[idx].model_key == 0 {
+        return;
+    }
+    // Second press within 4 s on the same card removes her; then it starts over, so one
+    // confirmation never removes more than one person.
+    let armed = REMOVE_ARMED_MS.swap(now_ms, Ordering::AcqRel);
+    let armed_card = REMOVE_ARMED_CARD.swap(idx, Ordering::AcqRel);
+    if armed == 0 || now_ms.saturating_sub(armed) > 4_000 || armed_card != idx || now_ms.saturating_sub(armed) < 250 {
+        if armed != 0 && now_ms.saturating_sub(armed) < 250 && armed_card == idx {
+            REMOVE_ARMED_MS.store(armed, Ordering::Release); // key repeat: ignore
+            return;
+        }
+        let text = format!("Press it again to remove {}.", list[idx].display_name);
+        crate::undress::request_toast("STRANGERS", &text, 3.5);
+        return;
+    }
+    REMOVE_ARMED_MS.store(0, Ordering::Release);
+    crate::strangers::forget(list[idx].portrait_tex_id);
+    load_profile_into_card(idx.min(active_profiles().len() - 1));
+}
+
 /// Runs safely on the game's script thread under `RVA_NATIVES_LOCK` (`undress.rs::hook_unlock`) to
 /// show/hide the native `"Message <Name> on WhatUp!"` `CUiPrompt` on `SCRN_App_Dating_Match`.
 pub fn pump_prompt_script_thread_locked() {
@@ -2018,27 +2093,33 @@ pub fn step_match_message_input(now_ms: u64, any_held: bool, any_pressed: bool, 
 
 fn sync_roster_for_protagonist(is_lucia: bool) {
     LUCIA_MODE.store(is_lucia, Ordering::Release);
+    STRANGERS_MODE.store(false, Ordering::Release);
     ACTIVE_PROFILE_IDX.store(0, Ordering::Release);
-    let list = if is_lucia { &PESTER_MALE_PROFILES[..] } else { &PESTER_PROFILES[..] };
+    register_profile_labels(if is_lucia { &PESTER_MALE_PROFILES[..] } else { &PESTER_PROFILES[..] });
+    load_profile_into_card(0);
+}
+
+pub fn register_profile_labels(list: &[PesterProfile]) {
     for (i, p) in list.iter().enumerate() {
-        let idx = i as u32;
+        let idx = p.label_row(i);
         bbc_mods::pause_entries::set_label(TXT_PESTER_NAME_BASE + idx, Some(p.display_name_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_CARD_NAME_BASE + idx, Some(p.card_name_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_OCC_BASE + idx, Some(p.occupation_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_BIO_BASE + idx, Some(p.bio_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_MATCHED_BASE + idx, Some(p.matched_cstr));
     }
-    load_profile_into_card(0);
 }
 
 /// Registers all static Pester profile labels via `bbc_mods::pause_entries`.
 pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_PESTER_APP_NAME, Some(c"Pester"));
+    bbc_mods::pause_entries::set_label(TXT_STRANGERS_APP_NAME, Some(c"Strangers"));
     bbc_mods::pause_entries::set_label(TXT_PESTER_BACK, Some(c"Back"));
     sync_roster_for_protagonist(is_lucia_mode());
 }
 
 fn close_pester_state() {
+    REMOVE_ARMED_MS.store(0, Ordering::Release);
     let was_open = VIEW_STATE.swap(PesterView::Closed as u8, Ordering::AcqRel) != PesterView::Closed as u8;
     PENDING_CARD_NOTIFY.store(false, Ordering::Release);
     PENDING_MATCH_NOTIFY.store(false, Ordering::Release);
@@ -2169,6 +2250,7 @@ pub fn ensure_registered_ui_thread() -> bool {
         let rb = ROOT_BLOB.get();
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_home_tile.structure_ptr), tile_ps as u64);
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_dating.structure_ptr), dating_ps as u64);
+        core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_strangers_tile.structure_ptr), tile_ps as u64);
 
         let Some(root_ps) = register_par_structure(b, ROOT_STATIC.get(), rb as *mut u8, rw_attr_ptr) else {
             REGISTERING.store(false, Ordering::Release);
@@ -2224,12 +2306,19 @@ pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize)
     if !should_expose_pester() || !ensure_registered_ui_thread() {
         return;
     }
+    unsafe { inject_tile(b, creator, container, HASH_FIELD_PESTER_TILE) };
+    if !is_lucia_mode() && crate::strangers::enabled() {
+        unsafe { inject_tile(b, creator, container, HASH_FIELD_STRANGERS_TILE) };
+    }
+}
+
+unsafe fn inject_tile(b: usize, creator: usize, container: usize, field: u32) {
     let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
     let mut ctx = PathDataContext {
         vtable: b + RVA_UI_PATH_DATA_CONTEXT_VTABLE,
         refcount: 1,
         _pad: 0,
-        path: UiDataModelPathBuf::pair(HASH_ROOT_PESTER, HASH_FIELD_PESTER_TILE),
+        path: UiDataModelPathBuf::pair(HASH_ROOT_PESTER, field),
     };
     ctx.path.fix_span_ptr();
     let desc = UiItemDesc {
@@ -2244,7 +2333,7 @@ pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize)
         unsafe { core::mem::transmute(b + RVA_UI_ITEM_CREATOR_CREATE_ITEM) };
     unsafe { create_item(creator, container, &desc, count_before) };
     let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-    tracing::info!("intimacy/pester: injected native Pester home screen tile (count {count_before} -> {count_after})");
+    tracing::info!("intimacy/pester: injected native home screen tile {field:#010x} (count {count_before} -> {count_after})");
 }
 
 #[inline]
@@ -2313,18 +2402,25 @@ fn load_profile_into_card(idx: usize) {
     let idx = idx % list.len();
     let p = &list[idx];
     let rear_tex = if is_lucia_mode() { TEX_CONTACT_LUCIA } else { TEX_CONTACT_JASON };
+    if let Some(slot) = crate::strangers::slot_of_tex(p.portrait_tex_id) {
+        if let Some(detail) = crate::strangers::details(slot) {
+            bbc_mods::pause_entries::set_dynamic_label(TXT_PESTER_BIO_BASE + p.label_row(idx), Some(&detail));
+        }
+    }
     ACTIVE_PROFILE_IDX.store(idx as i32, Ordering::Release);
     unsafe {
         let root = &mut *ROOT_DATA.get();
         root.dating.back_prompt_text_label = TXT_PESTER_BACK;
-        root.dating.profile_name_text = TXT_PESTER_CARD_NAME_BASE + idx as u32;
-        root.dating.occupation_text = TXT_PESTER_OCC_BASE + idx as u32;
-        root.dating.bio_text = TXT_PESTER_BIO_BASE + idx as u32;
-        root.dating.matched_text = TXT_PESTER_MATCHED_BASE + idx as u32;
+        let row = p.label_row(idx);
+        root.dating.profile_name_text = TXT_PESTER_CARD_NAME_BASE + row;
+        root.dating.occupation_text = TXT_PESTER_OCC_BASE + row;
+        root.dating.bio_text = TXT_PESTER_BIO_BASE + row;
+        root.dating.matched_text = TXT_PESTER_MATCHED_BASE + row;
         root.dating.profile_tiled_tex_id = p.portrait_tex_id;
         root.dating.front_profile_tiled_tex_id = p.portrait_tex_id;
         root.dating.rear_profile_tiled_tex_id = rear_tex;
     }
+    REMOVE_ARMED_MS.store(0, Ordering::Release);
     PENDING_CARD_NOTIFY.store(true, Ordering::Release);
 }
 
@@ -2349,6 +2445,17 @@ enum SwipeAction {
     Like,
     Dislike,
     Exit,
+}
+
+#[inline]
+pub fn is_own_app(app_id: u32) -> bool {
+    app_id == PESTER_APP_ID || (app_id == STRANGERS_APP_ID && !is_lucia_mode() && crate::strangers::enabled())
+}
+
+/// Pester goes down its list; Strangers goes from the newest person back to the oldest.
+fn next_card(cur: usize, len: usize) -> usize {
+    let step = if STRANGERS_MODE.load(Ordering::Acquire) { len - 1 } else { 1 };
+    (cur + step) % len
 }
 
 /// Pure classifier for `app_dating_main` (`PesterView::Swiping`) events (unit-tested offline).
@@ -2377,10 +2484,16 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
     // 1. Home screen focus & launch for our Pester tile (`PESTER_APP_ID`)
     if view == PesterView::Closed as u8 {
         if event_hash == EV_TYPE_ITEM_FOCUSED {
-            if hash_param == PESTER_APP_ID {
+            if is_own_app(hash_param) {
+                let strangers = hash_param == STRANGERS_APP_ID;
                 crate::fappages::clear_tile_focus();
+                STRANGERS_TILE_FOCUSED.store(strangers, Ordering::Release);
                 TILE_FOCUSED.store(true, Ordering::Release);
-                crate::fappages::set_custom_home_banner(Some(TXT_PESTER_APP_NAME));
+                crate::fappages::set_custom_home_banner(Some(if strangers {
+                    TXT_STRANGERS_APP_NAME
+                } else {
+                    TXT_PESTER_APP_NAME
+                }));
                 tracing::info!("intimacy/pester: home screen tile focused (Pester) -> refreshing native app name banner");
                 return true;
             } else if TILE_FOCUSED.swap(false, Ordering::AcqRel) {
@@ -2395,13 +2508,26 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
             || hash_param == EV_LAUNCH_FOCUSED_CS
             || event_hash == EV_LAUNCH_FOCUSED_CI
             || event_hash == EV_LAUNCH_FOCUSED_CS;
-        let is_direct_click = event_hash == EV_TYPE_ITEM_SELECTED && hash_param == PESTER_APP_ID;
+        let is_direct_click = event_hash == EV_TYPE_ITEM_SELECTED && is_own_app(hash_param);
         if (is_launch && TILE_FOCUSED.load(Ordering::Acquire)) || is_direct_click {
             if ensure_registered_ui_thread() {
                 TILE_FOCUSED.store(false, Ordering::Release);
                 crate::fappages::set_custom_home_banner(None);
+                let strangers = !is_lucia_mode()
+                    && if is_direct_click {
+                        hash_param == STRANGERS_APP_ID
+                    } else {
+                        STRANGERS_TILE_FOCUSED.load(Ordering::Acquire)
+                    };
+                let switched = STRANGERS_MODE.swap(strangers, Ordering::AcqRel) != strangers;
                 let list = active_profiles();
-                let cur = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
+                let cur = if strangers {
+                    list.len() - 1 // newest first
+                } else if switched {
+                    0
+                } else {
+                    ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize
+                };
                 load_profile_into_card(cur);
                 VIEW_STATE.store(PesterView::Swiping as u8, Ordering::Release);
                 let ok = request_cellphone_transition(TRANS_TO_APP_DATING);
@@ -2421,7 +2547,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
         let cur = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
         match classify_swipe_event(event_hash, hash_param) {
             SwipeAction::Dislike => {
-                let next = (cur + 1) % list.len();
+                let next = next_card(cur, list.len());
                 load_profile_into_card(next);
                 tracing::info!(
                     "intimacy/pester: DISLIKE '{}' -> showing profile #{next} '{}'",
@@ -2434,6 +2560,9 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
                 let now = crate::now_ms();
                 if now.saturating_sub(SWIPE_RETURNED_AT_MS.load(Ordering::Acquire)) < 250 {
                     return true;
+                }
+                if list[cur].model_key == 0 {
+                    return true; // "nobody yet" card
                 }
                 load_profile_into_card(cur);
                 PENDING_MATCH_NOTIFY.store(true, Ordering::Release);
@@ -2471,7 +2600,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
             SWIPE_RETURNED_AT_MS.store(crate::now_ms(), Ordering::Release);
             let list = active_profiles();
             let cur = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
-            let next = (cur + 1) % list.len();
+            let next = next_card(cur, list.len());
             load_profile_into_card(next);
             VIEW_STATE.store(PesterView::Swiping as u8, Ordering::Release);
             // Verified in `d24831fcada6f813.zmt`: `app_dating_match`'s LinkMap maps `to_dating_app_match` -> `^` (`app_dating_main`).
@@ -2597,6 +2726,8 @@ mod tests {
         assert_eq!(HASH_FIELD_PESTER_TILE, joaat_cs("_pesterTile"));
         assert_eq!(HASH_FIELD_DATING, joaat_cs("_dating"));
         assert_eq!(PESTER_APP_ID, joaat_ci("PESTER"));
+        assert_eq!(STRANGERS_APP_ID, joaat_ci("STRANGERS"));
+        assert_eq!(HASH_FIELD_STRANGERS_TILE, joaat_cs("_strangersTile"));
         assert_eq!(TRANS_TO_APP_DATING, joaat_ci("to_app_dating"));
         assert_eq!(TRANS_TO_DATING_APP_MATCH, joaat_ci("to_dating_app_match"));
         assert_eq!(TRANS_EXIT_APP, joaat_ci("exit_app"));

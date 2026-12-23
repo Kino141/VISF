@@ -95,6 +95,29 @@ static ACTIVE_GROOMS: [[AtomicUsize; MAX_GROOMS_PER_ACTOR]; 2] = [
 static RESET_GROOMS: [AtomicUsize; MAX_GROOMS_PER_ACTOR * 2] =
     [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_ACTOR * 2];
 static ORAL_MOUTH_OPEN_BITS: AtomicU32 = AtomicU32::new(0);
+/// Finisher tremor on the male (`actor0`) only: peak angle (radians) and frequency (Hz).
+static MALE_TREMOR_AMP_BITS: AtomicU32 = AtomicU32::new(0);
+static MALE_TREMOR_HZ_BITS: AtomicU32 = AtomicU32::new(0);
+/// Real (unscaled) seconds, so the tremor keeps its rate while the scene clock crawls.
+static TREMOR_CLOCK_BITS: AtomicU32 = AtomicU32::new(0);
+
+/// Sets the male's finisher tremor (`amp_rad` <= 0 turns it off). Only `actor0` shakes; the
+/// shared scene clock (and so the female's motion) is untouched.
+pub fn set_male_tremor(amp_rad: f32, hz: f32) {
+    let amp = if amp_rad.is_finite() { amp_rad.clamp(0.0, 0.35) } else { 0.0 };
+    MALE_TREMOR_AMP_BITS.store(amp.to_bits(), Ordering::Relaxed);
+    MALE_TREMOR_HZ_BITS.store(hz.clamp(1.0, 40.0).to_bits(), Ordering::Relaxed);
+}
+
+/// Tremor rotation angles `(about x, about z)` at `clock` seconds: two incommensurate
+/// frequencies so it reads as a shudder rather than a clean wobble.
+fn tremor_angles(amp: f32, hz: f32, clock: f32) -> (f32, f32) {
+    if amp <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let w = std::f32::consts::TAU * hz * clock;
+    (amp * w.sin(), amp * 0.6 * (w * 1.37 + 0.9).sin())
+}
 static ORAL_MOUTH_TARGET_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 static ORAL_MOUTH_TARGET_VALID: AtomicBool = AtomicBool::new(false);
 static ORAL_LOCK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
@@ -284,15 +307,15 @@ const HELPER_RESET_BONES: &[&str] = &[
 
 const SKEL_HEAD_TAG: u32 = 0x34C5_3E77;
 /// Verified `joaat32("SKEL_Pelvis")` (`math.rs`).
-const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
+pub(crate) const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
 /// Verified `bodygenitalsgen_fr1_008` vaginal entrance in `SKEL_Pelvis` local space (`core_restofworld.rpf @ 0xb01010`).
-const FR1_VAGINA_IN_PELVIS: Vec3 = Vec3::new(0.1333, 0.0150, 0.0);
+pub(crate) const FR1_VAGINA_IN_PELVIS: Vec3 = Vec3::new(0.1333, 0.0150, 0.0);
 /// Posterior anal canal entry offset in `SKEL_Pelvis` local space (`ContactMode::Anal`).
-const FR1_ANAL_IN_PELVIS: Vec3 = Vec3::new(0.1200, -0.0250, 0.0);
+pub(crate) const FR1_ANAL_IN_PELVIS: Vec3 = Vec3::new(0.1200, -0.0250, 0.0);
 /// Verified deep pelvic canal target in `SKEL_Pelvis` local space (vaginal canal axis points from entrance -> deep).
 const FR1_CANAL_DEEP_IN_PELVIS: Vec3 = Vec3::new(0.0300, -0.0100, 0.0);
 const FB_JAW_TAG: u32 = 0x067C_5ECA;
-const BM_CHIN_TAG: u32 = 0xFBE4_A1C8;
+pub(crate) const BM_CHIN_TAG: u32 = 0xFBE4_A1C8;
 const BM_L_CHEEK_TAG: u32 = 0x318E_D271;
 const BM_R_CHEEK_TAG: u32 = 0x9C2D_2CC4;
 const FB_TONGUE01_TAG: u32 = 0x3C4C_3546;
@@ -507,6 +530,20 @@ impl ButtSpringSide {
     }
 }
 
+/// Plays the slap sound each time his hips meet hers on a vaginal/anal stage (every thrust).
+fn detect_slap(st: &mut DriverState) {
+    if !st.contact_mode.is_pelvic_penetration() {
+        return;
+    }
+    let (Some(p0), Some(p1)) = (actor_pelvis_world(0), actor_pelvis_world(1)) else { return };
+    let tune = crate::tuning::get();
+    let d = p0.sub(p1).len_sq().sqrt();
+    let dt = st.last_dt_secs.clamp(0.004, 0.05);
+    if let Some(s) = st.butt_phys.slap.step_with(d, dt, st.sim_frame, crate::now_ms(), 0.05, tune.slap_min_gap_ms) {
+        crate::slap::trigger(s);
+    }
+}
+
 /// Tracks inter-pelvis separation to detect crisp thrust bottom-out local minima for
 /// elastic glute slap shockwaves even when the female torso is braced still on a bed/table.
 struct ThrustImpactTracker {
@@ -531,6 +568,19 @@ impl ThrustImpactTracker {
     }
 
     fn step(&mut self, dist: f32, dt: f32, sim_frame: u64, now_ms: u64) -> Option<f32> {
+        self.step_with(dist, dt, sim_frame, now_ms, 0.09, 260)
+    }
+
+    /// [`Self::step`] with an explicit approach-speed threshold (m/s) and minimum gap between hits.
+    fn step_with(
+        &mut self,
+        dist: f32,
+        dt: f32,
+        sim_frame: u64,
+        now_ms: u64,
+        min_peak: f32,
+        min_gap_ms: u64,
+    ) -> Option<f32> {
         if !dist.is_finite() || !(0.05..=0.85).contains(&dist) {
             return None;
         }
@@ -558,8 +608,8 @@ impl ThrustImpactTracker {
         let mut fired = None;
         if smooth_v < -0.04 {
             self.peak_approach = self.peak_approach.max(-smooth_v);
-        } else if self.prev_vel < -0.025 && smooth_v >= -0.015 && self.peak_approach > 0.09 {
-            if now_ms.saturating_sub(self.last_impact_ms) >= 260 {
+        } else if self.prev_vel < -0.025 && smooth_v >= -0.015 && self.peak_approach > min_peak {
+            if now_ms.saturating_sub(self.last_impact_ms) >= min_gap_ms {
                 self.last_impact_ms = now_ms;
                 let strength = ((self.peak_approach - 0.07) / 0.45).clamp(0.45, 1.0);
                 fired = Some(strength);
@@ -574,6 +624,8 @@ impl ThrustImpactTracker {
 struct ButtPhysicsState {
     sides: [ButtSpringSide; 2],
     thrust: ThrustImpactTracker,
+    /// Separate hip-contact detector for the slap sound (runs with butt physics off too).
+    slap: ThrustImpactTracker,
 }
 
 impl ButtPhysicsState {
@@ -581,12 +633,14 @@ impl ButtPhysicsState {
         Self {
             sides: [ButtSpringSide::new(), ButtSpringSide::new()],
             thrust: ThrustImpactTracker::new(),
+            slap: ThrustImpactTracker::new(),
         }
     }
 
     fn reset(&mut self) {
         self.sides = [ButtSpringSide::new(), ButtSpringSide::new()];
         self.thrust = ThrustImpactTracker::new();
+        self.slap = ThrustImpactTracker::new();
     }
 }
 
@@ -2027,7 +2081,8 @@ pub fn set_stage(
         }
     }
     st.blend_duration = if crossfade {
-        (0.35 + max_root_jump * 0.45).clamp(0.35, 0.90)
+        // Near-instant: just enough to hide the pop, a touch longer for big lying<->standing moves.
+        (0.15 + max_root_jump * 0.10).clamp(0.15, 0.25)
     } else {
         0.35
     };
@@ -2081,6 +2136,8 @@ pub fn advance_clock(dt_secs: f32, speed: f32) {
     }
     if let Ok(mut st) = DRIVER.try_lock() {
         st.time_secs += dt_secs * speed;
+        let tc = f32::from_bits(TREMOR_CLOCK_BITS.load(Ordering::Relaxed)) + dt_secs;
+        TREMOR_CLOCK_BITS.store((if tc > 3_600.0 { 0.0 } else { tc }).to_bits(), Ordering::Relaxed);
         st.last_dt_secs = dt_secs.clamp(0.004, 0.05);
         st.sim_frame = st.sim_frame.wrapping_add(1);
         if st.blend < 1.0 {
@@ -2127,6 +2184,32 @@ pub fn nudge_actor(actor_idx: usize, dxyz: Vec3, dyaw: f32, reset: bool) -> (Vec
     (Vec3::ZERO, 0.0)
 }
 
+fn scene_offset_for_move(next: Vec3, free: bool) -> Option<Vec3> {
+    if ![next.x, next.y, next.z].iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    if free {
+        return Some(next);
+    }
+    Some(Vec3::new(
+        next.x.clamp(-4.0, 4.0),
+        next.y.clamp(-4.0, 4.0),
+        next.z.clamp(-0.20, 2.5),
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn free_move_is_optional_and_cannot_inject_invalid_coordinates() {
+    let next = Vec3::new(11.0, -8.0, -0.9);
+    assert_eq!(scene_offset_for_move(next, true).unwrap().dist(next), 0.0);
+    let limited = scene_offset_for_move(next, false).unwrap();
+    assert_eq!((limited.x, limited.y, limited.z), (4.0, -4.0, -0.2));
+    for free in [false, true] {
+        assert!(scene_offset_for_move(Vec3::new(f32::NAN, 0.0, 0.0), free).is_none());
+    }
+}
+
 /// Moves and/or rotates the entire paired scene (both actors together) in world space so players
 /// can position the couple cleanly onto beds, couches, tables, or away from walls.
 /// Returns `(new_anchor, new_anchor_yaw, scene_offset, scene_yaw_offset)`.
@@ -2138,11 +2221,14 @@ pub fn nudge_scene(dxyz_world: Vec3, dyaw: f32, reset: bool) -> Option<(Vec3, f3
     if reset {
         st.scene_offset = Vec3::ZERO;
         st.scene_yaw_offset = 0.0;
+    } else if ![dxyz_world.x, dxyz_world.y, dxyz_world.z, dyaw].iter().all(|x| x.is_finite()) {
+        return None;
     } else {
+        let free = crate::FREE_SCENE_MOVEMENT.load(Ordering::Relaxed);
         // Respect world walls & solid furniture when sliding the scene horizontally (`RB + Stick` / Numpad):
         // probe at waist/hip height with a small clearance margin, falling back to axis-sliding on contact.
         let mut step_xy = Vec3::new(dxyz_world.x, dxyz_world.y, 0.0);
-        if step_xy.x != 0.0 || step_xy.y != 0.0 {
+        if !free && (step_xy.x != 0.0 || step_xy.y != 0.0) {
             let probe_z = st.anchor.z + st.stage_lift_z - 0.25;
             let cur_xy = Vec3::new(st.anchor.x, st.anchor.y, probe_z);
             let blocked = |dx: f32, dy: f32| -> bool {
@@ -2171,12 +2257,7 @@ pub fn nudge_scene(dxyz_world: Vec3, dyaw: f32, reset: bool) -> Option<(Vec3, f3
             }
         }
         let next = st.scene_offset.add(Vec3::new(step_xy.x, step_xy.y, dxyz_world.z));
-        st.scene_offset = Vec3::new(
-            next.x.clamp(-4.0, 4.0),
-            next.y.clamp(-4.0, 4.0),
-            // Floor guard: never let manual nudge push actors underground below `-0.20 m`.
-            next.z.clamp(-0.20, 2.5),
-        );
+        st.scene_offset = scene_offset_for_move(next, free)?;
         let pi = std::f32::consts::PI;
         st.scene_yaw_offset = (st.scene_yaw_offset + dyaw + pi).rem_euclid(2.0 * pi) - pi;
     }
@@ -2207,6 +2288,42 @@ static ACTOR_PELVIS_WORLD: [[AtomicU32; 3]; 2] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
+
+/// Returns the timestamp (`now_ms`) and normalized strength (`0.0..1.0`) of the latest
+/// thrust-impact peak (used by `camera.rs` for subtle SFM POV handheld lunge on hip-to-glute slam).
+pub fn last_thrust_impact() -> (u64, f32) {
+    let ms = LAST_THRUST_IMPACT_MS.load(Ordering::Acquire);
+    let strength = f32::from_bits(LAST_THRUST_IMPACT_STRENGTH_BITS.load(Ordering::Relaxed));
+    (ms, if strength.is_finite() { strength } else { 0.0 })
+}
+
+/// Where the penis is on her right now: her open mouth on a female-oral stage, else her vaginal /
+/// anal entrance on a penetration stage (`true` = mouth). `None` on other stages.
+/// The stage playing now is anal (`pack.json` contact mode).
+pub fn is_anal_stage() -> bool {
+    DRIVER.lock().is_ok_and(|s| s.contact_mode == ContactMode::Anal)
+}
+
+pub fn contact_point_world() -> Option<(Vec3, bool)> {
+    let read = |w: &[AtomicU32; 3]| {
+        let v = Vec3::new(
+            f32::from_bits(w[0].load(Ordering::Relaxed)),
+            f32::from_bits(w[1].load(Ordering::Relaxed)),
+            f32::from_bits(w[2].load(Ordering::Relaxed)),
+        );
+        (v.x.is_finite() && v.y.is_finite() && v.z.is_finite() && (v.x != 0.0 || v.y != 0.0)).then_some(v)
+    };
+    let mouth_open = f32::from_bits(ORAL_MOUTH_OPEN_BITS.load(Ordering::Relaxed)) > 0.005;
+    if mouth_open && ORAL_MOUTH_TARGET_VALID.load(Ordering::Acquire) {
+        if let Some(v) = read(&ORAL_MOUTH_TARGET_W) {
+            return Some((v, true));
+        }
+    }
+    if VAGINAL_TARGET_VALID.load(Ordering::Acquire) {
+        return read(&VAGINAL_ENTRY_W).map(|v| (v, false));
+    }
+    None
+}
 
 /// Returns jitter-free sampled `.panim` pelvis world position for actor `0` or `1`.
 pub fn actor_pelvis_world(idx: usize) -> Option<Vec3> {
@@ -2244,9 +2361,32 @@ pub fn scene_look_center() -> Option<Vec3> {
     }
 }
 
+/// Returns the live 3D world distance (in meters) between both active actors' sampled `.panim`
+/// pelvis positions, used to fire animation-synced thrust/contact haptics on actual body impact.
+pub fn actor_pelvis_distance() -> Option<f32> {
+    if !ACTOR_PELVIS_VALID[0].load(Ordering::Acquire)
+        || !ACTOR_PELVIS_VALID[1].load(Ordering::Acquire)
+    {
+        return None;
+    }
+    let p0 = Vec3::new(
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[0][2].load(Ordering::Relaxed)),
+    );
+    let p1 = Vec3::new(
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[1][2].load(Ordering::Relaxed)),
+    );
+    let d = p0.dist(p1);
+    d.is_finite().then_some(d)
+}
+
 /// Stops overriding poses immediately and releases both actor skeletons back to vanilla animation.
 pub fn clear() {
     ACTIVE.store(false, Ordering::Release);
+    set_male_tremor(0.0, 1.0);
     arm_post_exit_groom_resets();
     BLEND_ACTIVE.store(false, Ordering::Release);
     ACTOR_PELVIS_VALID[0].store(false, Ordering::Release);
@@ -2873,6 +3013,7 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
         // `BakedPlayback` 1:1 with zero runtime pose distortion or shoulder spaghetti!
         let _ = (apply_arm_torso_clearance as unsafe fn(usize, usize, &DriverState, i32), split);
         if idx == 1 {
+            detect_slap(&mut st);
             unsafe { publish_vaginal_target(skel, &st) };
             if st.oral_role.female_gives_oral() {
                 unsafe { publish_oral_mouth_target(skel, &st) };
@@ -3004,6 +3145,18 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     };
     let phase_off = if actor_idx == 0 { 0.0f32 } else { 1.45f32 };
     let breath_rad = (st.time_secs * 1.75 + phase_off).sin() * breath_amp;
+    // Finisher tremor: male only, spread over pelvis -> spine -> neck.
+    let (trem_x, trem_z) = if actor_idx == 0 {
+        tremor_angles(
+            f32::from_bits(MALE_TREMOR_AMP_BITS.load(Ordering::Relaxed)),
+            f32::from_bits(MALE_TREMOR_HZ_BITS.load(Ordering::Relaxed)),
+            f32::from_bits(TREMOR_CLOCK_BITS.load(Ordering::Relaxed)),
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let axis_x = Vec3::new(1.0, 0.0, 0.0);
+    let h_neck = joaat32("SKEL_Neck0");
 
     // Pre-extract SKEL_ROOT's relative motion so SKEL_ROOT stays at vanilla bind pose while
     // SKEL_Pelvis & SKEL_Spine_Root inherit the exact mathematically equivalent world transform.
@@ -3066,6 +3219,29 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             q_final = q_final.mul(Quat::from_axis_angle(axis_z, breath_rad * 0.55)).normalize();
         } else if rb.bone_hash == h_spine3 {
             q_final = q_final.mul(Quat::from_axis_angle(axis_z, breath_rad * 0.45)).normalize();
+        }
+        if trem_x != 0.0 || trem_z != 0.0 {
+            // Share of the tremor per bone: strongest at the hips, a little through the back, a
+            // touch at the neck so the head shudders with it.
+            let share = if rb.bone_hash == h_pelvis {
+                0.55
+            } else if rb.bone_hash == h_spine_root {
+                0.45
+            } else if rb.bone_hash == h_spine2 {
+                0.35
+            } else if rb.bone_hash == h_spine3 {
+                0.3
+            } else if rb.bone_hash == h_neck {
+                0.4
+            } else {
+                0.0
+            };
+            if share > 0.0 {
+                q_final = q_final
+                    .mul(Quat::from_axis_angle(axis_x, trem_x * share))
+                    .mul(Quat::from_axis_angle(axis_z, trem_z * share))
+                    .normalize();
+            }
         }
 
         if rb.bone_hash == h_pelvis && actor_idx < 2 {
@@ -3595,7 +3771,7 @@ unsafe fn capture_external_body_scales(skel: usize, actor_idx: usize) {
             smooth_store(&EXT_M_THIGH_BITS, s[1].max(s[2]), 0.65, 2.20);
         }
     } else if actor_idx == 1 {
-        // Read radial/max axes (`max(s[1], s[2])` / `max(s[0], s[1], s[2])`) so GTA 6 `RIG0`
+        // Read radial/max axes (`max(s[1], s[2])` / `max(s[0], s[1], s[2])`) so `RIG0`
         // presets (`CBBE Curvy`, `Bombshell`, `Thick`, etc.) are captured accurately even when
         // `s[0]` stays ~1.0 or shrinks on `BM_L_Thigh`!
         if let Some(s) = read_scale(SCALE_PROBE_IDX[1].load(Ordering::Acquire)) {
@@ -3644,7 +3820,7 @@ fn live_extended_body_scales() -> (f32, f32, f32, f32, f32) {
 }
 
 /// Computes a smooth world-space clearance separation applied to `actor0` (and straddling vertical
-/// lift on `actor1`) when GTA 6 `RIG0` or `vi_body` enlarges either actor's chest/breasts, hips,
+/// lift on `actor1`) when `RIG0` or `vi_body` enlarges either actor's chest/breasts, hips,
 /// glutes, thighs, waist, or penis — active across ALL modes including Foreplay (prevents chest-in-chest
 /// squishing on Standing Kiss / Standing Face-to-Face and thigh sinking on Cowgirl!).
 fn compute_morph_separation_world(st: &DriverState) -> Vec3 {
@@ -4210,7 +4386,7 @@ unsafe fn publish_oral_mouth_target(skel: usize, st: &DriverState) {
     let ht_r = unsafe { rd::<[f32; 3]>(hp + 0x10) }.unwrap_or([0.0; 3]);
     let hq = Quat::new(hq_r[0], hq_r[1], hq_r[2], hq_r[3]).normalize();
     let ht = Vec3::new(ht_r[0], ht_r[1], ht_r[2]);
-    // Exact real GTA 6 `sixng-core` lip midpoint (`FB_Retargeting_C_LipUpper` + `LipLower` in `SKEL_Head`).
+    // Exact `sixng-core` lip midpoint (`FB_Retargeting_C_LipUpper` + `LipLower` in `SKEL_Head`).
     let mouth_obj = ht.add(hq.rotate_vec(Vec3::new(-0.019, 0.098, 0.0)));
 
     let sblend = smoothstep(st.blend);

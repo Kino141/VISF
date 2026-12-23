@@ -60,6 +60,6 @@ pub(crate) unsafe fn read_slot(addr: usize) -> usize {
 ///
 /// # Safety
 /// `addr` must be a pointer slot inside the mapped executable, written before other threads use it.
-pub(crate) unsafe fn write_slot(addr: usize, value: usize) -> Result<(), String> {
+pub unsafe fn write_slot(addr: usize, value: usize) -> Result<(), String> {
     unsafe { crate::platform::write_protected(addr, &value.to_le_bytes()) }
 }

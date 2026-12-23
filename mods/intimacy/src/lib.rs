@@ -8,7 +8,7 @@
 //! - `F7`: Accept Mandy during the `COM_KBOS_NEIGHB` post-sink bedroom window (replaces vanilla rejection)
 //! - `F8`: Replay / dev trigger with nearby Mandy (or nearest live ped) without replaying the sink minigame
 //! - `]` / `[` (or `PageUp` / `PageDown`): Next / Previous animation stage (0.35 s smooth cross-fade)
-//! - `+` / `-`: Playback speed up / down (`0.4x`..`2.5x`)
+//! - `+` / `-`: Playback speed up / down (`0.4x`..`2.5x` by default; `intimacy-tuning.ini` [scene])
 //! - `F6`: Cycle scene camera (`Game` -> `Free Orbit` -> `Jason POV` -> `Mandy POV` -> `Cinematic Close-Up`)
 //! - `I/J/K/L` + `O/P`: Orbit camera pitch/yaw/zoom
 //! - `F9`: Cycle actor undress level (`Clothed` / `Top Off` / `Full Strip`)
@@ -19,18 +19,24 @@
 mod audio;
 mod bootycall;
 mod camera;
+mod cash_menu;
+mod cheer;
+mod dualsense;
 mod escort;
 mod face;
 mod fappages;
+mod finisher;
 mod female_skin_table;
 mod flirt;
 mod furniture;
 mod furniture_catalog;
 mod gamepad;
+mod haptics;
 mod keybinds;
 mod mandy_sink;
 mod math;
 mod mouse;
+mod npc_sex;
 mod native_ui;
 mod pack;
 mod pester;
@@ -38,10 +44,32 @@ mod phone;
 mod prompt;
 mod rva;
 mod skeleton;
+mod slap;
+mod sounds;
+mod strangers;
+#[cfg(windows)]
+mod strangers_frame;
+/// PengVIn (Linux): no Windows Graphics Capture, so the strangers' phone photo never finds a window.
+#[cfg(not(windows))]
+mod strangers_frame {
+    #[derive(Clone, Copy, PartialEq)]
+    pub struct GameWindow;
+    pub fn foreground() -> Option<GameWindow> {
+        None
+    }
+    pub fn capture(_target: GameWindow) -> Option<Vec<[u8; 3]>> {
+        None
+    }
+}
+mod strangers_photo;
+mod strangers_textures;
 mod strip_club;
+mod tuning;
 mod undress;
+mod voice;
+mod witness;
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -93,6 +121,56 @@ static START_INSTANT: OnceLock<Instant> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static AUTO_UNDRESS: AtomicBool = AtomicBool::new(true);
 static SCENE_TOASTS: AtomicBool = AtomicBool::new(true);
+const HAPTICS_NAMES: &[&str] = &["Off", "Subtle", "Medium", "Strong"];
+const HAPTICS_GAINS: &[f32] = &[0.0, 0.55, 0.90, 1.30];
+const RUMBLE_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
+const RUMBLE_SCALES: &[f32] = &[0.0, 0.32, 0.62, 1.00];
+static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2);
+static PELVIS_IMPACT: Mutex<haptics::PelvisImpactTracker> =
+    Mutex::new(haptics::PelvisImpactTracker::new());
+static LAST_THRUST_RUMBLE_MS: AtomicU64 = AtomicU64::new(0);
+static LOGGED_FIRST_THRUST_RUMBLE: AtomicBool = AtomicBool::new(false);
+static RUMBLE_CHOICE: AtomicUsize = AtomicUsize::new(1); // 0=Off, 1=Low (default), 2=Medium, 3=High
+static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
+
+fn apply_haptics_setting() {
+    let idx = DS_HAPTICS_CHOICE
+        .load(Ordering::Acquire)
+        .min(HAPTICS_GAINS.len() - 1);
+    haptics::set_gain(HAPTICS_GAINS[idx]);
+}
+
+/// Computes standard controller rumble intensity (`0..=255`) for all controllers (wired DualSense,
+/// Bluetooth DualSense, Xbox, DualShock 4) scaled by `RUMBLE_SCALES` (`Off / Low / Medium / High`).
+#[inline]
+fn compute_rumble_intensity(rumble_choice: usize, base_intensity: f32) -> i32 {
+    if rumble_choice == 0 || !base_intensity.is_finite() {
+        return 0;
+    }
+    let scale = RUMBLE_SCALES[rumble_choice.min(RUMBLE_SCALES.len() - 1)];
+    if scale <= 0.001 {
+        return 0;
+    }
+    (base_intensity * scale).round().clamp(0.0, 255.0) as i32
+}
+
+/// Fires native `PAD::SET_CONTROL_SHAKE` rumble on wired DualSense, Bluetooth DualSense, Xbox, and
+/// other controllers scaled by the `intimacy.rumble_level` (`Off / Low / Medium / High`) setting.
+pub(crate) fn trigger_pad_rumble_fallback(duration_ms: i32, base_intensity: f32) -> i32 {
+    let intensity = compute_rumble_intensity(
+        RUMBLE_CHOICE.load(Ordering::Acquire),
+        base_intensity,
+    );
+    if intensity > 0 {
+        rva::set_pad_shake(0, duration_ms, intensity);
+    }
+    intensity
+}
+
+fn mute_dualsense_outputs() {
+    haptics::set_state(false, true, 1.0, 0.0, false);
+    dualsense::update_triggers(rva::base(), dualsense::IntimacyTriggerState::Off);
+}
 static PACKS: OnceLock<Mutex<Vec<AnimPack>>> = OnceLock::new();
 static SELECTED_PACK: AtomicUsize = AtomicUsize::new(0);
 static SELECTED_STAGE: AtomicUsize = AtomicUsize::new(0);
@@ -120,9 +198,23 @@ static ACTIVE_INPUT_KBM: AtomicBool = AtomicBool::new(true);
 /// Keyboard Numpad nudge target: `0` = Actor 0 (Jason), `1` = Actor 1 (Mandy), `2` = Whole Scene (Both).
 static NUDGE_MODE: AtomicU8 = AtomicU8::new(2);
 
-fn scene_toast(title: &str, body: &str, duration_secs: f32) {
+pub(crate) fn scene_toast(title: &str, body: &str, duration_secs: f32) {
     if SCENE_TOASTS.load(Ordering::Relaxed) {
         undress::request_toast(title, body, duration_secs);
+    }
+}
+
+/// Manual whole-scene positioning only. Camera and gameplay collision stay enabled.
+static FREE_SCENE_MOVEMENT: AtomicBool = AtomicBool::new(false);
+static RESET_FREE_MOVE: AtomicBool = AtomicBool::new(false);
+
+/// Speed picked by hand during this scene (`f32` bits, `0` = none): kept across positions and packs.
+static USER_SPEED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+fn chosen_speed(stage_default: f32) -> f32 {
+    match USER_SPEED.load(Ordering::Relaxed) {
+        0 => stage_default,
+        bits => f32::from_bits(bits),
     }
 }
 
@@ -169,7 +261,45 @@ enum OutfitChoice {
     FullNude,
 }
 
+/// A scene the player is in or watching (camera, controls, prompts). Ambient NPC scenes
+/// (`npc_sex.rs`) never set it, so the player keeps full control during them.
 static SCENE_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// An ambient NPC scene is bound (`SESSION.ambient_until_ms != 0`).
+static AMBIENT_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Its two peds (male, female), readable from any thread (`undress::hook_destroy_ped`).
+static AMBIENT_PEDS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+/// Post-press delay after tapping the End Scene combination before stopping the animation.
+const USER_EXIT_DELAY_MS: u64 = 500;
+static PENDING_USER_EXIT_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingExitStep {
+    Idle,
+    Armed { exit_at_ms: u64 },
+    Waiting,
+    Fire,
+}
+
+/// Advances the post-press delayed scene exit countdown:
+/// - When idle (`pending_exit_at_ms == 0`) and `exit_pressed` is true, arms a `USER_EXIT_DELAY_MS`
+///   countdown (`500 ms`).
+/// - While armed, ignores duplicate exit presses and returns `Fire` once `now_ms >= pending_exit_at_ms`.
+#[inline]
+fn step_pending_user_exit(now_ms: u64, pending_exit_at_ms: u64, exit_pressed: bool) -> PendingExitStep {
+    if pending_exit_at_ms != 0 {
+        if now_ms >= pending_exit_at_ms {
+            PendingExitStep::Fire
+        } else {
+            PendingExitStep::Waiting
+        }
+    } else if exit_pressed {
+        PendingExitStep::Armed {
+            exit_at_ms: now_ms.saturating_add(USER_EXIT_DELAY_MS).max(1),
+        }
+    } else {
+        PendingExitStep::Idle
+    }
+}
 
 pub(crate) fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
@@ -177,6 +307,26 @@ pub(crate) fn is_enabled() -> bool {
 
 pub(crate) fn is_scene_active() -> bool {
     SCENE_ACTIVE.load(Ordering::Acquire)
+}
+
+/// An ambient NPC scene is playing (see `npc_sex.rs`).
+pub(crate) fn is_ambient_scene_active() -> bool {
+    AMBIENT_ACTIVE.load(Ordering::Acquire)
+}
+
+/// `ped` is one of the two peds in the ambient NPC scene.
+pub(crate) fn is_ambient_actor(ped: usize) -> bool {
+    ped != 0 && AMBIENT_ACTIVE.load(Ordering::Acquire) && AMBIENT_PEDS.iter().any(|p| p.load(Ordering::Acquire) == ped)
+}
+
+/// The game is deleting a ped of the ambient NPC scene (`undress::hook_destroy_ped`, game thread,
+/// inside `CPed::Destroy`). Unbinds the skeleton at once (atomics only), so no pose hook touches
+/// the freed ped; `tick_ambient` sees it gone on the next frame and stops the scene.
+pub(crate) fn on_ambient_ped_destroyed(ped: usize) {
+    skeleton::clear();
+    for p in &AMBIENT_PEDS {
+        let _ = p.compare_exchange(ped, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
 }
 
 pub(crate) fn is_kbm_input_active() -> bool {
@@ -200,6 +350,10 @@ struct SceneSession {
     stage_idx: usize,
     speed: f32,
     strip_level: StripLevel,
+    /// `now_ms()` when the scene started (rewards need a minimum scene time).
+    started_ms: u64,
+    /// Ambient NPC scene (`npc_sex.rs`): ends by itself at this time. `0` = a player scene.
+    ambient_until_ms: u64,
 }
 
 static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
@@ -219,6 +373,8 @@ static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
     stage_idx: 0,
     speed: 1.0,
     strip_level: StripLevel::None,
+    started_ms: 0,
+    ambient_until_ms: 0,
 });
 
 /// Role-decoupled pairing for VISF scenes:
@@ -436,6 +592,14 @@ fn is_kb_prompt_active(
     kb_now || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) <= 150)
 }
 
+/// Suppresses `ioPad` polling while foreground keyboard/mouse keys are held (plus an 80 ms
+/// release tail) so Vodka's `bindings.ini` KB+M -> GameInput synthesis never double-fires
+/// controller binds or flips `ACTIVE_INPUT_KBM` while using KB+M.
+#[inline]
+fn should_suppress_iopad(foreground: bool, kb_any: bool, now_ms: u64, last_kb_ms: u64) -> bool {
+    foreground && (kb_any || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) < 80))
+}
+
 /// Decides whether the game's native `CUiPrompt` trigger for a crib slot (`0` = Spend Time, `1` = Send Home)
 /// should be accepted on this frame:
 /// - On keyboard (`kb_active`), allow native default `[F]`/`[Space]` only when that slot has no custom KB key.
@@ -488,7 +652,38 @@ fn game_is_foreground() -> bool {
 }
 
 fn packs() -> &'static Mutex<Vec<AnimPack>> {
-    PACKS.get_or_init(|| Mutex::new(pack::load_all_packs()))
+    PACKS.get_or_init(|| {
+        PACKS_FINGERPRINT.store(pack::packs_fingerprint(), Ordering::Relaxed);
+        Mutex::new(pack::load_all_packs())
+    })
+}
+
+/// What the pack folders held when they were last loaded ([`pack::packs_fingerprint`]).
+static PACKS_FINGERPRINT: AtomicU64 = AtomicU64::new(0);
+
+/// Drag-and-drop packs: when a scene is about to start and nothing is playing, reloads the packs
+/// if a `.panim` / `pack.json` was added, removed or replaced since they were loaded. Never while
+/// a scene (or an NPC pair) holds pack / stage indexes.
+fn refresh_packs_if_changed() {
+    if SCENE_ACTIVE.load(Ordering::Acquire) || is_ambient_scene_active() || SESSION.lock().map(|s| s.active).unwrap_or(true) {
+        return;
+    }
+    let lock = packs();
+    let fp = pack::packs_fingerprint();
+    if fp == 0 || fp == PACKS_FINGERPRINT.load(Ordering::Relaxed) {
+        return;
+    }
+    let fresh = pack::load_all_packs();
+    if fresh.is_empty() {
+        return;
+    }
+    let Ok(mut g) = lock.lock() else { return };
+    tracing::info!("intimacy: pack folders changed: reloaded {} pack(s) (was {})", fresh.len(), g.len());
+    if SELECTED_PACK.load(Ordering::Relaxed) >= fresh.len() {
+        SELECTED_PACK.store(0, Ordering::Relaxed);
+    }
+    *g = fresh;
+    PACKS_FINGERPRINT.store(fp, Ordering::Relaxed);
 }
 
 /// Returns true if `pack` belongs to the active anchor filter.
@@ -591,11 +786,17 @@ fn start_scene(
     lock_veh: Option<usize>,
     car_constraint: Option<furniture::CarSceneConstraint>,
 ) -> bool {
+    // The player's scene always wins over an ambient NPC pair.
+    if is_ambient_scene_active() {
+        stop_scene("player scene starting");
+    }
+    refresh_packs_if_changed();
     let preferred_pack = SELECTED_PACK.load(Ordering::Relaxed);
     let manual_pack = PACK_MANUALLY_SELECTED.load(Ordering::Relaxed);
     let (
         pack_idx,
         pack_name,
+        first_person_pack,
         stage_id,
         stage_label,
         stage_total,
@@ -647,6 +848,7 @@ fn start_scene(
         (
             resolved_idx,
             p.name.clone(),
+            p.first_person_pack,
             stage.id.clone(),
             stage.label.clone(),
             p.stages.len(),
@@ -748,6 +950,7 @@ fn start_scene(
         camera::set_pov_labels("Jason POV", &fem_pov);
     }
     camera::set_scene(true, anchor, anchor_yaw, actor0, actor1);
+    camera::on_pack_stage_changed(first_person_pack, contact_mode, oral_role);
     native_ui::dismiss_kitchen_choice_modal();
     if from_mandy_sink {
         mandy_sink::set_mission_paused(true);
@@ -783,11 +986,25 @@ fn start_scene(
             (false, lvl)
         }
     };
+    undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
 
+    let speed = chosen_speed(speed);
     SELECTED_STAGE.store(0, Ordering::Relaxed);
     NUDGE_MODE.store(2, Ordering::Relaxed);
+    PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
+    if let Ok(mut imp) = PELVIS_IMPACT.lock() {
+        imp.reset();
+    }
+    LAST_THRUST_RUMBLE_MS.store(0, Ordering::Release);
     SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
+        // Switching pack/position mid-scene (same pair) keeps the scene clock, so rewards count the
+        // whole encounter.
+        let started_ms = if s.active && s.actor0 == actor0 && s.actor1 == actor1 && s.started_ms != 0 {
+            s.started_ms
+        } else {
+            now_ms()
+        };
         *s = SceneSession {
             active: true,
             from_mandy_sink,
@@ -805,11 +1022,20 @@ fn start_scene(
             stage_idx: 0,
             speed,
             strip_level: applied_strip,
+            started_ms,
+            ambient_until_ms: 0,
         };
     }
 
     let now = now_ms();
+    haptics::ensure_started();
+    haptics::trigger_scene_start();
+    trigger_pad_rumble_fallback(130, 110.0);
+    // Who speaks with which voice (Lucia / Jason / a woman / a man), whatever slot they are in.
+    let cast = voice::set_scene_cast(actor0, actor1);
     audio::start_scene_audio(actor0, actor1, &stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
+    sounds::preload_barks(&cast.voices);
+    sounds::fire(sounds::Event::SceneStart);
     face::start_scene(&stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     DIAG_FOLLOWUP_AT_MS.store(now + 4500, Ordering::Relaxed);
     let outfit_tag = if bikini_mode {
@@ -843,13 +1069,13 @@ fn start_scene(
         })
         .unwrap_or((1, 1));
     let pack_tag = if pack_total > 1 {
-        format!("Pack {pack_pos}/{pack_total} | ")
+        format!("Pack {pack_pos}/{pack_total}: {pack_name} | ")
     } else {
         String::new()
     };
     scene_toast(
         "INTIMACY",
-        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | LB+D-Pad: stage/pack | RB+Stick: move | LB+B: exit"),
+        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | [/]: stage | \\/Ins (L1/LB+X/A): pack | L1/LB+Circle/B: exit"),
         6.0,
     );
     tracing::info!(
@@ -866,73 +1092,17 @@ fn start_scene(
     true
 }
 
-fn switch_pack() {
-    let (
-        actor0,
-        actor1,
-        player_is_actor1,
-        anchor,
-        anchor_yaw,
-        from_mandy_sink,
-        bikini_mode,
-        anchor_filter,
-        car_exit,
-        locked_vehicle,
-        car_constraint,
-        cur_pack,
-    ) = {
-        let Ok(s) = SESSION.lock() else { return };
-        if !s.active {
-            return;
-        }
-        (
-            s.actor0,
-            s.actor1,
-            s.player_is_actor1,
-            s.anchor,
-            s.anchor_yaw,
-            s.from_mandy_sink,
-            s.bikini_mode,
-            s.anchor_filter,
-            s.car_exit,
-            s.locked_vehicle,
-            s.car_constraint,
-            s.pack_idx,
-        )
-    };
-    let next = {
-        let Ok(guard) = packs().lock() else { return };
-        let matching: Vec<usize> = guard
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| pack_matches_anchor(p, anchor_filter).then_some(i))
-            .collect();
-        if matching.len() <= 1 {
-            return;
-        }
-        let pos = matching.iter().position(|&i| i == cur_pack).unwrap_or(0);
-        matching[(pos + 1) % matching.len()]
-    };
-    PACK_MANUALLY_SELECTED.store(true, Ordering::Relaxed);
-    SELECTED_PACK.store(next, Ordering::Relaxed);
-    let (live_anchor, live_yaw) = skeleton::current_scene_anchor().unwrap_or((anchor, anchor_yaw));
-    let choice = if bikini_mode { OutfitChoice::MandyBikini } else { OutfitChoice::Auto };
-    start_scene(
-        actor0,
-        actor1,
-        player_is_actor1,
-        live_anchor,
-        live_yaw,
-        from_mandy_sink,
-        choice,
-        anchor_filter,
-        car_exit,
-        locked_vehicle,
-        car_constraint,
-    );
+// Switching packs in an active scene must preserve the original reset and exit
+// locations. Re-running start_scene here would record the moved poses as home.
+fn jump_to_pack(
+    packs: &[AnimPack], current: usize, anchor: Option<&str>, delta: isize,
+) -> Option<(usize, usize, usize, usize)> {
+    let edge = if delta > 0 { packs.get(current)?.stages.len().checked_sub(1)? } else { 0 };
+    let (next, _, position, total) = step_stage_across_packs(packs, current, edge, anchor, delta)?;
+    (next != current).then_some((next, 0, position, total))
 }
 
-fn switch_stage(delta: isize) {
+fn switch_stage(delta: isize, whole_pack: bool) {
     let (
         actor0,
         actor1,
@@ -968,6 +1138,7 @@ fn switch_stage(delta: isize) {
         pack_pos,
         pack_total,
         pack_name,
+        first_person_pack,
         new_idx,
         stage_total,
         stage_id,
@@ -985,9 +1156,12 @@ fn switch_stage(delta: isize) {
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return };
-        let Some((next_pack, next_stage, p_pos, p_total)) =
+        let selection = if whole_pack {
+            jump_to_pack(&guard, pack_idx, anchor_filter, delta)
+        } else {
             step_stage_across_packs(&guard, pack_idx, cur_stage, anchor_filter, delta)
-        else {
+        };
+        let Some((next_pack, next_stage, p_pos, p_total)) = selection else {
             return;
         };
         let p = &guard[next_pack];
@@ -997,6 +1171,7 @@ fn switch_stage(delta: isize) {
             p_pos,
             p_total,
             p.name.clone(),
+            p.first_person_pack,
             next_stage,
             p.stages.len(),
             st.id.clone(),
@@ -1031,7 +1206,12 @@ fn switch_stage(delta: isize) {
         car_constraint,
         true,
     ) {
+        camera::recenter_pov();
+        let speed = chosen_speed(speed);
         let crossed_pack = new_pack_idx != pack_idx;
+        if whole_pack {
+            PACK_MANUALLY_SELECTED.store(true, Ordering::Relaxed);
+        }
         if crossed_pack {
             SELECTED_PACK.store(new_pack_idx, Ordering::Relaxed);
         }
@@ -1052,6 +1232,8 @@ fn switch_stage(delta: isize) {
             undress::request_strip(actor0, effective_strip, false);
             undress::request_strip(actor1, effective_strip, true);
         }
+        camera::on_pack_stage_changed(first_person_pack, contact_mode, oral_role);
+        undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
         if let Ok(mut s) = SESSION.lock() {
             s.pack_idx = new_pack_idx;
             s.stage_idx = new_idx;
@@ -1069,7 +1251,10 @@ fn switch_stage(delta: isize) {
         };
         scene_toast("INTIMACY", &toast_body, if crossed_pack { 4.5 } else { 3.5 });
         let now = now_ms();
+        haptics::trigger_stage_pulse();
+        trigger_pad_rumble_fallback(75, 95.0);
         audio::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
+        sounds::fire(sounds::Event::StageChange);
         face::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
         if crossed_pack {
             tracing::info!(
@@ -1085,12 +1270,25 @@ fn switch_stage(delta: isize) {
 
 fn stop_scene(reason: &str) {
     SCENE_ACTIVE.store(false, Ordering::Release);
-    let (was_active, was_from_mandy_sink, a0, a1) = {
+    GETUP_UNTIL_MS.store(0, Ordering::Release);
+    // A finisher cut short by anything else (despawn, mod disabled, ...) earns nothing.
+    let finisher_was_running = finisher::is_running();
+    finisher::cancel();
+    PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
+    if let Ok(mut imp) = PELVIS_IMPACT.lock() {
+        imp.reset();
+    }
+    mute_dualsense_outputs();
+    let (was_active, was_from_mandy_sink, a0, a1, started_ms, player_is_lucia, was_ambient) = {
         let Ok(mut s) = SESSION.lock() else { return };
+        let ambient = s.ambient_until_ms != 0;
+        s.ambient_until_ms = 0;
         let a = s.active;
         let ms = s.from_mandy_sink;
         let p0 = s.actor0;
         let p1 = s.actor1;
+        let started = s.started_ms;
+        let lucia = s.player_is_actor1;
         s.active = false;
         s.from_mandy_sink = false;
         s.bikini_mode = false;
@@ -1098,19 +1296,61 @@ fn stop_scene(reason: &str) {
         s.car_exit = None;
         s.locked_vehicle = None;
         s.car_constraint = None;
-        (a, ms, p0, p1)
+        (a, ms, p0, p1, started, lucia, ambient)
     };
+    AMBIENT_ACTIVE.store(false, Ordering::Release);
+    AMBIENT_PEDS[0].store(0, Ordering::Release);
+    AMBIENT_PEDS[1].store(0, Ordering::Release);
     if !was_active {
         return;
+    }
+    if was_ambient {
+        stop_ambient_scene(a0, a1, reason);
+        return;
+    }
+    RESET_FREE_MOVE.store(false, Ordering::Release);
+    USER_SPEED.store(0, Ordering::Relaxed);
+    sounds::fire(sounds::Event::SceneEnd);
+    let completed = reason == "user exit";
+    // Ask before their `on_scene_stopped` hooks clear the state below.
+    let paid_or_mission = was_from_mandy_sink
+        || bootycall::in_paid_scene()
+        || escort::in_paid_scene()
+        || strip_club::in_paid_scene();
+    let companion = bootycall::scene_companion_source();
+    let arranged = finisher::take_arranged(a0, a1);
+    let quick_start = finisher::take_quick_start(a0, a1);
+    let npc_asked = finisher::take_npc_asked(a0, a1);
+    // Arranged scenes don't include the player, so ask who is playing instead of the actor roles.
+    let player_is_jason = match rva::active_protagonist() {
+        Some(rva::ActiveProtagonist::Jason) => true,
+        Some(rva::ActiveProtagonist::Lucia) => false,
+        None => !player_is_lucia,
+    };
+    if finisher_was_running && !completed {
+        tracing::info!("intimacy[finisher]: interrupted ({reason})");
     }
     skeleton::clear();
     face::clear();
     audio::request_stop_scene_audio();
+    voice::clear_scene_cast();
     camera::set_scene(false, Vec3::ZERO, 0.0, 0, 0);
     // Queue clothing restoration BEFORE unlocking so `request_unlock_all` sees pending restore
     // batches and holds `EntityCmd::Unlock` until clothes re-apply (~220 ms), preventing
     // `CEventShockingSeenNaked` flee triggers on companion peds right after scene exit.
-    undress::request_restore_all();
+    // After Jason finishes a Quick Start scene she keeps her clothes off (`[quick_start]`); Lucia
+    // always gets hers back.
+    let keep_nude = if completed
+        && quick_start
+        && player_is_jason
+        && !rva::is_lucia_ped(a1)
+        && tuning::get().quick_female_stays_nude
+    {
+        a1
+    } else {
+        0
+    };
+    undress::request_restore_all_keep_nude(keep_nude);
     undress::request_unlock_all();
     undress::request_restore_hidden_props();
     let now = now_ms();
@@ -1129,6 +1369,381 @@ fn stop_scene(reason: &str) {
     strip_club::on_scene_stopped(reason == "user exit");
     scene_toast("INTIMACY", "Scene ended - outfits & controls restored", 3.0);
     tracing::info!("intimacy: scene STOPPED ({reason}); outfits & camera restored");
+    let random_partner = finisher::take_random_partner();
+    if completed && player_is_jason && random_partner != 0 && (random_partner == a0 || random_partner == a1) {
+        finisher::queue_panic(now);
+    }
+    if completed {
+        finisher::on_scene_completed(
+            finisher::Completion {
+                scene_ms: finisher::scene_time_ms(started_ms, now),
+                player_is_jason,
+                paid_or_mission,
+                jason_and_lucia: rva::is_jason_ped(a0) && rva::is_lucia_ped(a1),
+                companion,
+                arranged,
+                quick_start,
+                npc_asked,
+            },
+            now,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ambient NPC scenes (`npc_sex.rs`)
+
+/// Runs `f` over the loaded packs (`None` if the pack list is poisoned).
+pub(crate) fn with_packs<R>(f: impl FnOnce(&[AnimPack]) -> R) -> Option<R> {
+    packs().lock().ok().map(|guard| f(&guard))
+}
+
+/// Packs usable for a free-standing ambient scene: general/bed packs, not first person and not
+/// Lucia's own (`lucia_*`, posed for her body).
+pub(crate) fn is_ambient_pack(p: &AnimPack) -> bool {
+    pack_matches_anchor(p, None) && !p.first_person_pack && !p.id.starts_with("lucia_")
+}
+
+/// Starts an ambient scene between two NPCs at `spot` (a clear place near `female`, standing height): `male` is actor0, `female`
+/// actor1, playing stage `stage_idx` of pack `pack_idx` until `until_ms`. Unlike `start_scene` it
+/// leaves the camera, controls, prompts, rumble, toasts, `[sounds]` and rewards alone; the player
+/// keeps playing. Only when no other scene is bound. Frame thread (same as `start_scene`).
+pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, stage_idx: usize, spot: Vec3, until_ms: u64) -> bool {
+    let busy = if SCENE_ACTIVE.load(Ordering::Acquire) {
+        Some("a player scene is running")
+    } else if is_ambient_scene_active() {
+        Some("another NPC scene is running")
+    } else if !is_ped_live(male) || !is_ped_live(female) {
+        Some("one of them is gone")
+    } else if SESSION.lock().map(|s| s.active).unwrap_or(true) {
+        Some("a session is active")
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        tracing::info!("intimacy[npc_sex]: scene not started: {why}");
+        return false;
+    }
+    let picked = with_packs(|packs| {
+        let p = packs.get(pack_idx)?;
+        let st = p.stages.get(stage_idx)?;
+        Some((
+            p.name.clone(),
+            st.id.clone(),
+            st.label.clone(),
+            st.clip.fps,
+            st.clip.frame_count,
+            st.clip.looping,
+            st.default_speed,
+            st.penis_bend_deg,
+            st.oral_mouth_open,
+            st.oral_role,
+            st.contact_mode,
+            st.depth_limit_m,
+            st.clip.actors.clone(),
+        ))
+    })
+    .flatten();
+    let Some((pack_name, stage_id, label, fps, fc, looping, speed, bend, mouth, oral_role, contact, depth, clips)) = picked
+    else {
+        tracing::info!("intimacy[npc_sex]: scene not started: stage {pack_idx}/{stage_idx} not loaded");
+        return false;
+    };
+    let Some(fpos) = entity_world_pos(female) else {
+        tracing::info!("intimacy[npc_sex]: scene not started: her position is unreadable");
+        return false;
+    };
+    AMBIENT_PEDS[0].store(male, Ordering::Release);
+    AMBIENT_PEDS[1].store(female, Ordering::Release);
+    let yaw = entity_yaw(female);
+    // `spot` passed `npc_sex`'s area check (flat, nothing within the pose's reach); the usual
+    // boundary pass only snaps it to the floor and nudges it from anything it still touches.
+    let anchor = rva::adjust_anchor_for_boundaries(spot, yaw);
+    let male_pre = (entity_world_pos(male).unwrap_or(anchor), entity_yaw(male));
+    if !skeleton::set_stage(anchor, yaw, [male, female], fps, fc, looping, &clips, bend, mouth, oral_role, contact, depth, None, false) {
+        tracing::warn!("intimacy[npc_sex]: could not bind {male:#x} + {female:#x}");
+        return false;
+    }
+    let (_, pos0, yaw0) = skeleton::actor_world_transform(0).unwrap_or((male, anchor, yaw));
+    let (_, pos1, yaw1) = skeleton::actor_world_transform(1).unwrap_or((female, anchor, yaw));
+    // He steps back to where he stood when he asked; she stays where she was.
+    undress::request_lock_actors(male, pos0, yaw0, female, pos1, yaw1, Some(male_pre), Some((fpos, yaw)), true);
+    undress::request_strip(male, StripLevel::Full, false);
+    undress::request_strip(female, StripLevel::Full, true);
+    let now = now_ms();
+    if let Ok(mut s) = SESSION.lock() {
+        *s = SceneSession {
+            active: true,
+            from_mandy_sink: false,
+            bikini_mode: false,
+            player_is_actor1: false,
+            anchor_filter: None,
+            car_exit: None,
+            locked_vehicle: None,
+            car_constraint: None,
+            actor0: male,
+            actor1: female,
+            anchor,
+            anchor_yaw: yaw,
+            pack_idx,
+            stage_idx,
+            speed,
+            strip_level: StripLevel::Full,
+            started_ms: now,
+            ambient_until_ms: until_ms.max(1),
+        };
+    }
+    AMBIENT_ACTIVE.store(true, Ordering::Release);
+    AMBIENT_SENT_SPEED_BITS.store(0, Ordering::Relaxed);
+    voice::set_scene_cast(male, female);
+    audio::start_scene_audio(male, female, &stage_id, &label, mouth, oral_role, speed, now);
+    face::start_scene(&stage_id, &label, mouth, oral_role, speed, now);
+    tracing::info!(
+        "intimacy[npc_sex]: scene STARTED {male:#x} + {female:#x}, '{pack_name}' / '{label}', {} ms",
+        until_ms.saturating_sub(now)
+    );
+    true
+}
+
+static TEST_STRIP_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// LT+Y: strips the nearest woman (or dresses her again), for testing nude NPCs.
+fn test_strip_nearest_woman() {
+    let Some(player) = local_player_ped() else { return };
+    let Some(ppos) = entity_world_pos(player) else { return };
+    let mut best: Option<(usize, f32)> = None;
+    rva::for_each_live_ped(player, |ped, pos, _| {
+        let d = pos.dist(ppos);
+        if ped != player && d <= 10.0 && rva::is_ped_female_human(ped) && !rva::is_ped_dead_or_dying(ped) && best.is_none_or(|b| d < b.1) {
+            best = Some((ped, d));
+        }
+    });
+    let Some((ped, d)) = best else {
+        undress::request_toast("INTIMACY", "No woman within 10 m", 2.5);
+        return;
+    };
+    let stripping = undress::toggle_test_nude(ped);
+    tracing::info!("intimacy[test_strip]: ped={ped:#x} ({d:.1} m) -> {}", if stripping { "stripped" } else { "dressed again" });
+    undress::request_toast("INTIMACY", if stripping { "Test strip: she's nude" } else { "Test strip: dressed again" }, 2.5);
+}
+
+/// Playing Lucia, she accepted a man who asked her (`npc_sex.rs`): a normal VISF scene with full
+/// controls where she stands, and he pays her when it is finished (`[npc_sex] lucia_pay_*`).
+pub(crate) fn start_npc_asked_scene(male: usize) -> bool {
+    let Some(player) = local_player_ped() else { return false };
+    if !rva::is_lucia_ped(player) || !is_ped_live(male) {
+        return false;
+    }
+    let Some(ppos) = entity_world_pos(player) else { return false };
+    let yaw = entity_yaw(player);
+    let anchor = rva::adjust_anchor_for_boundaries(ppos, yaw);
+    let roles = resolve_scene_roles_for(player, male, true);
+    if start_scene(roles.actor0, roles.actor1, true, anchor, yaw, false, OutfitChoice::Auto, None, None, None, None)
+        && is_scene_active()
+    {
+        finisher::mark_npc_asked(roles.actor0, roles.actor1);
+        return true;
+    }
+    false
+}
+
+/// `stop_scene`'s ambient half: releases both NPCs without touching the player's camera or
+/// controls, and pays nothing. Both get back what the scene took off (she was nude below before,
+/// so she stays nude); women left nude earlier by the player stay outfit-locked.
+fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
+    skeleton::clear();
+    face::clear();
+    audio::request_stop_scene_audio();
+    voice::clear_scene_cast();
+    undress::request_restore_all_keeping_locks(0);
+    undress::request_unlock_all();
+    npc_sex::on_ambient_scene_ended(male, female, reason == "ambient done");
+    tracing::info!("intimacy[npc_sex]: scene STOPPED ({reason})");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Get-up after the finisher
+
+/// `now_ms()` at which the get-up ends and the scene stops (`0` = not getting up).
+static GETUP_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// Get-up playback speed (`[getup] speed`), as `f32` bits.
+static GETUP_SPEED_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+
+/// Optional override of the embedded get-up clip, inside the packs folder (a folder without a
+/// `pack.json`, so the pack loader skips it).
+const GETUP_OVERRIDE_REL: &str = "after-finisher/getup.panim";
+
+/// The get-up clip (`tools/intimacy/build_getup_from_mocap.py`, from mocap): actor0 (male) rises
+/// from a kneel, actor1 (female) from lying on her back. `packs/after-finisher/getup.panim` is
+/// used when present and valid, otherwise the copy embedded in the DLL.
+fn getup_clip() -> Option<&'static pack::PanimClip> {
+    static CLIP: OnceLock<Option<pack::PanimClip>> = OnceLock::new();
+    CLIP.get_or_init(|| {
+        if let Some(path) = pack::packs_dir().map(|d| d.join(GETUP_OVERRIDE_REL)) {
+            if path.is_file() {
+                match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| pack::parse_panim(&b)) {
+                    Ok(c) if c.actors.len() >= 2 => {
+                        tracing::info!("intimacy[getup]: using {} ({:.2} s)", path.display(), c.duration);
+                        return Some(c);
+                    }
+                    Ok(_) => tracing::warn!(
+                        "intimacy[getup]: {} has fewer than 2 actors; using the built-in clip",
+                        path.display()
+                    ),
+                    Err(e) => tracing::warn!(
+                        "intimacy[getup]: {} unreadable ({e}); using the built-in clip",
+                        path.display()
+                    ),
+                }
+            }
+        }
+        match pack::parse_panim(include_bytes!("../assets/getup.panim")) {
+            Ok(c) if c.actors.len() >= 2 => Some(c),
+            Ok(_) => {
+                tracing::warn!("intimacy[getup]: built-in clip has fewer than 2 actors; get-up disabled");
+                None
+            }
+            Err(e) => {
+                tracing::warn!("intimacy[getup]: built-in clip unreadable ({e}); get-up disabled");
+                None
+            }
+        }
+    })
+    .as_ref()
+}
+
+fn getup_running() -> bool {
+    GETUP_UNTIL_MS.load(Ordering::Acquire) != 0
+}
+
+/// After the finisher: cross-fades both actors into the get-up clip (he gets up from a kneel, she
+/// from lying on her back). `false` when off (`[getup] enabled = 0`), in a car seat or on a hood/trunk,
+/// or the clip could not start; the caller then ends the scene at once.
+fn try_start_getup(now: u64) -> bool {
+    let t = tuning::get();
+    if !t.getup {
+        return false;
+    }
+    if finisher::game_getup_configured() {
+        tracing::info!("intimacy[getup]: built-in clip skipped (the [getup] game animation plays after the scene)");
+        return false;
+    }
+    let Some(clip) = getup_clip() else { return false };
+    let (active, a0, a1, anchor, anchor_yaw, car_constraint) = {
+        let Ok(s) = SESSION.lock() else { return false };
+        (s.active, s.actor0, s.actor1, s.anchor, s.anchor_yaw, s.car_constraint)
+    };
+    if !active {
+        return false;
+    }
+    if matches!(
+        car_constraint,
+        Some(furniture::CarSceneConstraint::Cabin(_) | furniture::CarSceneConstraint::Hood(_))
+    ) {
+        tracing::info!("intimacy[getup]: skipped (car seat / hood scene)");
+        return false;
+    }
+    if !skeleton::set_stage(
+        anchor,
+        anchor_yaw,
+        [a0, a1],
+        clip.fps,
+        clip.frame_count,
+        false,
+        &clip.actors,
+        0.0,
+        0.0,
+        pack::OralRole::None,
+        pack::ContactMode::None,
+        0.12,
+        car_constraint,
+        true,
+    ) {
+        tracing::warn!("intimacy[getup]: set_stage failed; ending the scene");
+        return false;
+    }
+    if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
+        undress::update_locked_target(ped0, pos0, yaw0);
+    }
+    if let Some((ped1, pos1, yaw1)) = skeleton::actor_world_transform(1) {
+        undress::update_locked_target(ped1, pos1, yaw1);
+    }
+    audio::request_stop_scene_audio();
+    let speed = t.getup_speed;
+    GETUP_SPEED_BITS.store(speed.to_bits(), Ordering::Relaxed);
+    // A short hold on the last (standing) frame so the hand-off to the game is not mid-motion.
+    let ms = (clip.duration / speed * 1000.0) as u64 + 250;
+    GETUP_UNTIL_MS.store(now.saturating_add(ms).max(1), Ordering::Release);
+    tracing::info!("intimacy[getup]: started ({ms} ms at {speed:.2}x)");
+    true
+}
+
+/// Arrange hotkey: with the other protagonist nearby, starts a scene between them and a third ped
+/// while the player watches. Playing Jason: Lucia with the nearest man. Playing Lucia: Jason with
+/// the nearest woman. The player is paid after the finished scene (`finisher::scene_money`).
+fn try_arrange_scene() {
+    let toast = |body: &str| undress::request_toast("ARRANGE", body, 3.5);
+    let Some(player) = local_player_ped() else { return };
+    let Some(ppos) = entity_world_pos(player) else { return };
+    let player_is_jason = match rva::active_protagonist() {
+        Some(rva::ActiveProtagonist::Jason) => true,
+        Some(rva::ActiveProtagonist::Lucia) => false,
+        None => {
+            toast("Only Jason or Lucia can arrange a scene");
+            return;
+        }
+    };
+    let radius = tuning::get().arrange_radius_m;
+    let usable = |ped: usize| {
+        ped != player && is_ped_live(ped) && !rva::is_ped_dead_or_dying(ped) && rva::ped_current_vehicle(ped).is_none()
+    };
+    let nearest = |origin: Vec3, pick: &dyn Fn(usize) -> bool| {
+        let mut best: Option<(usize, Vec3, f32)> = None;
+        rva::for_each_live_ped(player, |ped, pos, _| {
+            let d = pos.dist(origin);
+            if d <= radius && usable(ped) && pick(ped) && best.is_none_or(|b| d < b.2) {
+                best = Some((ped, pos, d));
+            }
+        });
+        best.map(|(p, pos, _)| (p, pos))
+    };
+    let (other_name, client_word) = if player_is_jason { ("Lucia", "man") } else { ("Jason", "woman") };
+    let other = if player_is_jason {
+        nearest(ppos, &|p| rva::is_lucia_ped(p))
+    } else {
+        nearest(ppos, &|p| rva::is_jason_ped(p))
+    };
+    let Some((other, other_pos)) = other else {
+        toast(&format!("{other_name} must be within {radius:.0} m"));
+        tracing::info!("intimacy[arrange]: no {other_name} within {radius} m");
+        return;
+    };
+    let client = if player_is_jason {
+        nearest(other_pos, &|p| p != other && !rva::is_jason_ped(p) && rva::is_ped_male_human(p))
+    } else {
+        nearest(other_pos, &|p| p != other && !rva::is_lucia_ped(p) && rva::is_ped_female_human(p))
+    };
+    let Some((client, _)) = client else {
+        toast(&format!("No {client_word} near {other_name}"));
+        tracing::info!("intimacy[arrange]: no {client_word} within {radius} m of {other_name}");
+        return;
+    };
+    // actor0 is always the male, actor1 the female.
+    let (actor0, actor1, kind) = if player_is_jason {
+        (client, other, finisher::ArrangeKind::JasonGivesLucia)
+    } else {
+        (other, client, finisher::ArrangeKind::LuciaOffersGirl)
+    };
+    let yaw = entity_yaw(actor1);
+    let anchor = rva::adjust_anchor_for_boundaries(entity_world_pos(actor1).unwrap_or(other_pos), yaw);
+    // Pack choice follows the female: Lucia's packs when she is in it.
+    let lucia_in_it = rva::is_lucia_ped(actor1);
+    if start_scene(actor0, actor1, lucia_in_it, anchor, yaw, false, OutfitChoice::Auto, None, None, None, None)
+        && is_scene_active()
+    {
+        finisher::mark_arranged(kind, actor0, actor1);
+        tracing::info!("intimacy[arrange]: {kind:?} scene started (actor0 {actor0:#x}, actor1 {actor1:#x})");
+    }
 }
 
 /// Launches VISF's native scene for Lucia's Street Escort loop once the male client has parked at a
@@ -1215,6 +1830,83 @@ pub(crate) fn start_escort_scene(
     ok
 }
 
+/// NPC pair speed `elapsed_ms` into the scene: `start_speed`, eased (smoothstep) up to
+/// `high_speed` over `ramp_seconds`, then held.
+fn npc_sex_speed(elapsed_ms: u64, t: &tuning::Tuning) -> f32 {
+    let ramp_ms = (t.npc_sex_ramp_secs * 1_000.0).max(1.0);
+    let x = (elapsed_ms as f32 / ramp_ms).clamp(0.0, 1.0);
+    let e = x * x * (3.0 - 2.0 * x);
+    t.npc_sex_start_speed + (t.npc_sex_high_speed - t.npc_sex_start_speed) * e
+}
+
+/// Last speed sent to the voices and face for an NPC pair (bits of an `f32`; 0 = none yet).
+static AMBIENT_SENT_SPEED_BITS: AtomicU32 = AtomicU32::new(0);
+
+/// One frame of an ambient NPC scene. Returns `true` when the scene was stopped this frame.
+fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1: usize, ambient_until: u64) -> bool {
+    // A deleted actor's slot can be reused within a frame, so `is_ped_live` alone is not enough.
+    let deleted = AMBIENT_PEDS[0].load(Ordering::Acquire) != actor0 || AMBIENT_PEDS[1].load(Ordering::Acquire) != actor1;
+    if deleted || !is_ped_live(actor0) || !is_ped_live(actor1) {
+        stop_scene("actor despawned");
+        return true;
+    }
+    let getup_until = GETUP_UNTIL_MS.load(Ordering::Acquire);
+    if finisher::is_running() {
+        if finisher::tick(now, false) && !try_start_getup(now) {
+            finisher::queue_after_scene_anims(now, actor0, actor1, true);
+            stop_scene("ambient done");
+            return true;
+        }
+    } else if getup_until != 0 {
+        if now >= getup_until {
+            tracing::info!("intimacy[getup]: done (NPC pair)");
+            finisher::queue_after_scene_anims(now, actor0, actor1, false);
+            stop_scene("ambient done");
+            return true;
+        }
+    } else if now >= ambient_until && !finisher::begin_quiet(now, actor0, actor1, speed) {
+        // Finishers switched off: the scene just ends, as the player's does.
+        finisher::queue_after_scene_anims(now, actor0, actor1, false);
+        stop_scene("ambient done");
+        return true;
+    }
+    match finisher::male_tremor(now) {
+        Some((amp, hz)) => skeleton::set_male_tremor(amp, hz),
+        None => skeleton::set_male_tremor(0.0, 1.0),
+    }
+    let speed = match finisher::speed_override(now) {
+        Some(fs) => {
+            audio::update_speed(fs);
+            face::update_speed(fs);
+            fs
+        }
+        None if GETUP_UNTIL_MS.load(Ordering::Acquire) != 0 => f32::from_bits(GETUP_SPEED_BITS.load(Ordering::Relaxed)),
+        None => {
+            // The ramp: voices and face follow in 0.05 steps, not every frame.
+            let sent = f32::from_bits(AMBIENT_SENT_SPEED_BITS.load(Ordering::Relaxed));
+            if (speed - sent).abs() >= 0.05 {
+                AMBIENT_SENT_SPEED_BITS.store(speed.to_bits(), Ordering::Relaxed);
+                audio::update_speed(speed);
+                face::update_speed(speed);
+            }
+            speed
+        }
+    };
+    skeleton::advance_clock(dt, speed);
+    if skeleton::take_cabin_auto_dirty() {
+        for i in 0..2 {
+            if let Some((ped, pos, yaw)) = skeleton::actor_world_transform(i) {
+                undress::update_locked_target(ped, pos, yaw);
+            }
+        }
+    }
+    if now.saturating_sub(LAST_REFRESH_MS.load(Ordering::Relaxed)) >= 1000 {
+        LAST_REFRESH_MS.store(now, Ordering::Relaxed);
+        skeleton::refresh_attached_bones();
+    }
+    false
+}
+
 /// Runs once per frame from the `PropagateFrame` camera tick.
 fn tick_frame() {
     let now = now_ms();
@@ -1230,22 +1922,67 @@ fn tick_frame() {
         return;
     }
 
+    tuning::poll();
+    sounds::tick(now_ms());
     phone::tick();
     fappages::tick();
     pester::tick();
+    npc_sex::tick_frame(now);
 
     // Validate live actors while scene is running.
-    let (active, speed, actor0, actor1) = {
+    let (active, speed, actor0, actor1, ambient_until, started_ms) = {
         let Ok(s) = SESSION.lock() else { return };
-        (s.active, s.speed, s.actor0, s.actor1)
+        (s.active, s.speed, s.actor0, s.actor1, s.ambient_until_ms, s.started_ms)
     };
+    // Ambient NPC scene: when its time is up he finishes and they get up exactly as in the
+    // player's scenes (finisher, get-up clip, `[getup]` / `[hurt_anim]` game animations), then it
+    // ends. The player's camera, controls and prompts carry on as if no scene were running.
+    // NPC pairs start slow and quickly build to a high pace (`[npc_sex] start_speed / high_speed /
+    // ramp_seconds`) instead of playing the stage's own speed.
+    let speed = if ambient_until != 0 { npc_sex_speed(now.saturating_sub(started_ms), &tuning::get()) } else { speed };
+    if active && ambient_until != 0 && tick_ambient(now, dt, speed, actor0, actor1, ambient_until) {
+        return;
+    }
+    let active = active && ambient_until == 0;
     if active {
         if !is_ped_live(actor0) || !is_ped_live(actor1) {
             stop_scene("actor despawned");
             return;
         }
+        if RESET_FREE_MOVE.swap(false, Ordering::AcqRel) {
+            apply_scene_nudge(Vec3::ZERO, 0.0, true, true);
+        }
+        if finisher::is_running() && finisher::tick(now, false) {
+            if !try_start_getup(now) {
+                // No built-in get-up: the game's get-up (if set) and hurt animations play after the scene.
+                finisher::queue_after_scene_anims(now, actor0, actor1, true);
+                stop_scene("user exit");
+                return;
+            }
+        }
+        let getup_until = GETUP_UNTIL_MS.load(Ordering::Acquire);
+        if getup_until != 0 && now >= getup_until {
+            tracing::info!("intimacy[getup]: done");
+            finisher::queue_after_scene_anims(now, actor0, actor1, false);
+            stop_scene("user exit");
+            return;
+        }
+        match finisher::male_tremor(now) {
+            Some((amp, hz)) => skeleton::set_male_tremor(amp, hz),
+            None => skeleton::set_male_tremor(0.0, 1.0),
+        }
+        let speed = match finisher::speed_override(now) {
+            Some(fs) => {
+                audio::update_speed(fs);
+                face::update_speed(fs);
+                fs
+            }
+            None if getup_until != 0 => f32::from_bits(GETUP_SPEED_BITS.load(Ordering::Relaxed)),
+            None => speed,
+        };
         skeleton::advance_clock(dt, speed);
         camera::update_collision_probe();
+        undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
         if skeleton::take_cabin_auto_dirty() {
             if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
                 undress::update_locked_target(ped0, pos0, yaw0);
@@ -1273,46 +2010,63 @@ fn tick_frame() {
         }
     }
 
-    if !game_is_foreground() {
+    let foreground = game_is_foreground();
+    let game_paused = rva::is_game_paused();
+    let binds = keybinds::current();
+    let (wheel_delta, mouse_active) = if foreground {
+        (mouse::take_bind_wheel(), mouse::take_mouse_activity())
+    } else {
         mouse::set_capture(false);
         let _ = mouse::take_bind_wheel();
         let _ = mouse::take_mouse_activity();
-        if let Ok(mut keys) = KEYS.lock() {
-            keys.clear();
-        }
-        bootycall::tick_frame(false, false, false, false, false);
-        strip_club::tick_frame(false, false, active);
-        escort::tick_frame(false, false, active, false);
-        flirt::tick_frame(false, false, active);
-        return;
-    }
-
-    let game_paused = rva::is_game_paused();
-    let binds = keybinds::current();
-    let wheel_delta = mouse::take_bind_wheel();
-    let mouse_active = mouse::take_mouse_activity();
+        (0, false)
+    };
 
     let Ok(mut keys) = KEYS.lock() else { return };
     let Ok(mut pad) = PAD.lock() else { return };
-    keys.poll_frame(wheel_delta);
-    pad.poll();
-
-    let kb_any = keys.any_keyboard_key_held();
-    let pad_any = pad.any_input_active();
-    if pad_any {
-        ACTIVE_INPUT_KBM.store(false, Ordering::Relaxed);
-    } else if kb_any || mouse_active {
-        ACTIVE_INPUT_KBM.store(true, Ordering::Relaxed);
+    if foreground {
+        keys.poll_frame(wheel_delta);
+    } else {
+        keys.clear();
     }
 
-    let kb_move_held = active && !game_paused && keys.action_held(&binds, keybinds::Action::MoveMod);
-    let pole_cam_orbit =
-        !active && !game_paused && !native_ui::is_modal_open() && escort::is_pole_cam_active();
-    let want_mouse = (active
+    let kb_any = foreground && keys.any_keyboard_key_held();
+    let stamp = now.max(1);
+    if kb_any {
+        LAST_KB_KEY_MS.store(stamp, Ordering::Relaxed);
+    }
+    let suppress_iopad = should_suppress_iopad(
+        foreground,
+        kb_any,
+        stamp,
+        LAST_KB_KEY_MS.load(Ordering::Relaxed),
+    );
+    pad.poll(suppress_iopad, foreground);
+
+    let pad_any = pad.any_input_active();
+    if kb_any || mouse_active {
+        ACTIVE_INPUT_KBM.store(true, Ordering::Relaxed);
+    } else if pad_any {
+        ACTIVE_INPUT_KBM.store(false, Ordering::Relaxed);
+    }
+
+    let kb_move_held = foreground && active && !game_paused && keys.action_held(&binds, keybinds::Action::MoveMod);
+    let pole_cam_orbit = foreground
+        && !active
         && !game_paused
-        && ((camera::enabled() && camera::mode() == camera::CamMode::Orbit) || kb_move_held))
+        && !native_ui::is_modal_open()
+        && escort::is_pole_cam_active();
+    let want_mouse = (foreground
+        && active
+        && !game_paused
+        && ((camera::enabled() && camera::mode() != camera::CamMode::Game) || kb_move_held))
         || pole_cam_orbit;
     mouse::set_capture(want_mouse);
+
+    if foreground && !active && !game_paused && pester::is_strangers_deck_open()
+        && (pad.pressed(gamepad::BTN_Y) || keys.pressed(0x2E)) {
+        pester::on_remove_pressed(now);
+    }
 
     let fappages_book_visible = !active && !game_paused && fappages::wants_book_prompt();
     let pester_match_visible = !active && !game_paused && pester::wants_match_message_prompt();
@@ -1377,12 +2131,8 @@ fn tick_frame() {
         && ((dismiss_kb_is_combo && dismiss_kb_pressed) || (dismiss_p.modifier != 0 && dismiss_pad_pressed));
     let pad_now = pad.any_button_held();
     let pad_prev = pad.prev_any_button_held();
-    let stamp = now.max(1);
     if pad_now || pad_prev {
         LAST_PAD_BTN_MS.store(stamp, Ordering::Relaxed);
-    }
-    if kb_any {
-        LAST_KB_KEY_MS.store(stamp, Ordering::Relaxed);
     }
     let kb_active = is_kb_prompt_active(
         stamp,
@@ -1558,6 +2308,46 @@ fn tick_frame() {
             return;
         }
 
+        // Relationship menu (D-pad Right / Ctrl+F6): Jason and Lucia give each other cash. While it is
+        // open, RT / LT / A / B (PageUp / PageDown / Home / Backspace) reach only the menu.
+        {
+            let partner = local_player_ped().and_then(|player| {
+                let ppos = entity_world_pos(player)?;
+                let ped = bootycall::live_partner_protag_ped()?;
+                let pos = entity_world_pos(ped)?;
+                (ppos.dist(pos) <= tuning::get().cash_radius_m).then_some(ped)
+            });
+            let on_foot = local_player_ped().is_some_and(|p| rva::ped_current_vehicle(p).is_none());
+            let allowed = foreground
+                && !game_paused
+                && !native_ui::is_modal_open()
+                && on_foot
+                && escort::is_pole_dancing().is_none()
+                && !strip_club::is_lap_dancing()
+                && !prompt::has_visible_escort_prompts();
+            // Only D-pad Right alone: with LB / RB / LT / RT held it belongs to other combos and to
+            // the game's own lock-on interactions (give weapon, give food, ...).
+            let open_exclude = freeroam_mods | gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_LT | gamepad::BTN_RT;
+            let menu_open = cash_menu::is_open();
+            let pad_toggle = if menu_open {
+                let pb = binds.get_pad(keybinds::PadAction::CashMenu);
+                pad.bind_pressed_ex(pb.modifier, pb.button, 0)
+            } else {
+                pad_act_ex(keybinds::PadAction::CashMenu, open_exclude)
+            };
+            let input = cash_menu::MenuInput {
+                toggle: pad_toggle || kb_act_ex(keybinds::Action::CashMenu, &freeroam_kb_mods),
+                give_held: menu_open && (pad.held(gamepad::BTN_RT) || keys.held(0x21)), // PageUp
+                take_held: menu_open && (pad.held(gamepad::BTN_LT) || keys.held(0x22)), // PageDown
+                give_all: menu_open && (pad.bind_pressed_ex(0, gamepad::BTN_A, 0) || keys.pressed(0x24)), // Home
+                close: menu_open && (pad.bind_pressed_ex(0, gamepad::BTN_B, 0) || keys.pressed(0x08)), // Backspace
+            };
+            if cash_menu::step(now, input, partner, allowed) {
+                mute_dualsense_outputs();
+                return;
+            }
+        }
+
         // While the native in-game choice dialog is open, let the game's native modal UI own all input.
         if native_ui::is_modal_open() {
             return;
@@ -1661,16 +2451,32 @@ fn tick_frame() {
                 }
             }
         }
+        // Test strip (Controller LT+Y, Mod Settings "Test Strip Button"): the nearest woman within
+        // 10 m (not the player) is stripped, or dressed again if this button stripped her.
+        if TEST_STRIP_ENABLED.load(Ordering::Relaxed)
+            && !game_paused
+            && pad.bind_pressed_ex(gamepad::BTN_LT, gamepad::BTN_Y, freeroam_mods | gamepad::BTN_LB | gamepad::BTN_RB)
+        {
+            test_strip_nearest_woman();
+            return;
+        }
         // Quick Start (KB default F8, Controller default LB+DpadUp): Instant start / replay near Mandy or partner
+        if kb_act_ex(keybinds::Action::Arrange, &freeroam_kb_mods)
+            || pad_act_ex(keybinds::PadAction::Arrange, freeroam_mods)
+        {
+            try_arrange_scene();
+            return;
+        }
         let quick_start = kb_act_ex(keybinds::Action::QuickStart, &freeroam_kb_mods)
             || pad_act_ex(keybinds::PadAction::QuickStart, freeroam_mods);
         if quick_start {
             if let Some(player) = local_player_ped() {
                 if let Some(ppos) = entity_world_pos(player) {
-                    let partner = bootycall::active_scene_partner_ped()
+                    let known = bootycall::active_scene_partner_ped()
                         .and_then(|ped| entity_world_pos(ped).map(|pos| (ped, pos)))
-                        .or_else(|| find_mandy_near(player, ppos, 14.0))
-                        .or_else(|| find_nearest_ped(player, ppos, 8.0));
+                        .or_else(|| find_mandy_near(player, ppos, 14.0));
+                    let is_random = known.is_none();
+                    let partner = known.or_else(|| find_nearest_ped(player, ppos, 8.0));
                     if let Some((ped, _pos)) = partner {
                         // Anchor directly where player is standing, refined via native WorldProbe against
                         // floor surface height and nearby walls/furniture.
@@ -1692,6 +2498,11 @@ fn tick_frame() {
                             None,
                             None,
                         );
+                        let stranger = is_random && !rva::is_jason_ped(ped) && !rva::is_lucia_ped(ped);
+                        finisher::mark_random_partner(if stranger && is_scene_active() { ped } else { 0 });
+                        if is_scene_active() {
+                            finisher::mark_quick_start(roles.actor0, roles.actor1);
+                        }
                     } else {
                         undress::request_toast("INTIMACY", "No partner NPC nearby (within 8m)", 3.0);
                         tracing::info!("intimacy: quick-start pressed but no nearby partner ped found within 8 m");
@@ -1699,12 +2510,17 @@ fn tick_frame() {
                 }
             }
         }
+        mute_dualsense_outputs();
         return;
     }
 
-    // Active scene controls (Keyboard + Mouse + XInput Controller — all customizable via intimacy-keys.ini).
+    if cash_menu::is_open() {
+        cash_menu::close("scene started");
+    }
+    // Active scene controls (Keyboard + Mouse + XInput / DualSense Controller — all customizable via intimacy-keys.ini).
     // Yield completely while the game's Pause Menu / Mod Settings is open so menu navigation never triggers scene binds.
     if game_paused {
+        mute_dualsense_outputs();
         return;
     }
     let mut wheel_consumed = false;
@@ -1715,31 +2531,79 @@ fn tick_frame() {
         }
         hit
     };
-    if check_kb_scene(keybinds::Action::EndScene, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::EndScene, scene_mods)
-    {
-        stop_scene("user exit");
+    let exit_pressed = check_kb_scene(keybinds::Action::EndScene, &mut wheel_consumed)
+        || pad_act_ex(keybinds::PadAction::EndScene, scene_mods);
+    if exit_pressed && PENDING_USER_EXIT_AT_MS.load(Ordering::Acquire) == 0 {
+        if getup_running() {
+            // End Scene during the get-up: skip the rest of it.
+            let (a0, a1) = SESSION.lock().map_or((0, 0), |s| (s.actor0, s.actor1));
+            finisher::queue_after_scene_anims(now_ms(), a0, a1, false);
+            stop_scene("user exit");
+            return;
+        }
+        if finisher::is_running() {
+            // Second press: skip to the end of the finisher.
+            finisher::tick(now_ms(), true);
+            let (a0, a1) = SESSION.lock().map_or((0, 0), |s| (s.actor0, s.actor1));
+            finisher::queue_after_scene_anims(now_ms(), a0, a1, true);
+            stop_scene("user exit");
+            return;
+        }
+        let (male, female, speed) = SESSION.lock().map_or((0, 0, 1.0), |s| (s.actor0, s.actor1, s.speed));
+        if finisher::begin(now_ms(), male, female, speed) {
+            scene_toast("INTIMACY", "Finishing... (End Scene again to skip)", 3.0);
+            return;
+        }
+    }
+    // Finishers off: upstream's short delayed exit.
+    match step_pending_user_exit(
+        now,
+        PENDING_USER_EXIT_AT_MS.load(Ordering::Acquire),
+        exit_pressed && !finisher::is_running(),
+    ) {
+        PendingExitStep::Fire => {
+            PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
+            stop_scene("user exit");
+            return;
+        }
+        PendingExitStep::Armed { exit_at_ms } => {
+            PENDING_USER_EXIT_AT_MS.store(exit_at_ms, Ordering::Release);
+            scene_toast("INTIMACY", "Ending scene...", 0.6);
+            tracing::info!(
+                "intimacy: user exit requested -> ending scene in {USER_EXIT_DELAY_MS}ms"
+            );
+        }
+        PendingExitStep::Waiting | PendingExitStep::Idle => {}
+    }
+    // The finisher and the get-up play out on their own: no stage, speed or pack changes meanwhile.
+    if finisher::is_running() || getup_running() {
         return;
     }
     if check_kb_scene(keybinds::Action::NextStage, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::NextStage, scene_mods)
     {
-        switch_stage(1);
+        switch_stage(1, false);
     } else if check_kb_scene(keybinds::Action::PrevStage, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::PrevStage, scene_mods)
     {
-        switch_stage(-1);
+        switch_stage(-1, false);
     }
     if check_kb_scene(keybinds::Action::NextPack, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::NextPack, scene_mods)
     {
-        switch_pack();
+        switch_stage(1, true);
+    } else if check_kb_scene(keybinds::Action::PrevPack, &mut wheel_consumed)
+        || pad_act_ex(keybinds::PadAction::PrevPack, scene_mods)
+    {
+        switch_stage(-1, true);
     }
     if check_kb_scene(keybinds::Action::SpeedUp, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::SpeedUp, scene_mods)
     {
         if let Ok(mut s) = SESSION.lock() {
-            s.speed = (s.speed + 0.2).clamp(0.4, 2.5);
+            let t = tuning::get();
+            s.speed = (s.speed + t.speed_step).clamp(t.min_speed, t.max_speed);
+            USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
             audio::update_speed(s.speed);
             face::update_speed(s.speed);
             scene_toast("INTIMACY", &format!("Speed: {:.1}x", s.speed), 2.0);
@@ -1749,7 +2613,9 @@ fn tick_frame() {
         || pad_act_ex(keybinds::PadAction::SpeedDown, scene_mods)
     {
         if let Ok(mut s) = SESSION.lock() {
-            s.speed = (s.speed - 0.2).clamp(0.4, 2.5);
+            let t = tuning::get();
+            s.speed = (s.speed - t.speed_step).clamp(t.min_speed, t.max_speed);
+            USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
             audio::update_speed(s.speed);
             face::update_speed(s.speed);
             scene_toast("INTIMACY", &format!("Speed: {:.1}x", s.speed), 2.0);
@@ -1808,16 +2674,19 @@ fn tick_frame() {
     // Drain raw mouse deltas once so orbit camera & optional `kb_move_mod` never fight over them.
     let (mdx, mdy, mwheel) = if want_mouse { mouse::take_deltas() } else { (0, 0, 0) };
 
-    // Orbit camera: Mouse move + Mouse Wheel zoom, I/J/K/L + O/P keys, and Controller Right Stick + LT/RT
+    // Scene cameras (orbit, both POVs, close-up): Mouse move + Mouse Wheel zoom, I/J/K/L + O/P keys, and Controller Right Stick + LT/RT
     let mut dyaw = 0.0f32;
     let mut dpitch = 0.0f32;
     let mut ddist = 0.0f32;
-    if want_mouse && !kb_move_held && camera::enabled() && camera::mode() == camera::CamMode::Orbit {
+    let mut mouse_yaw = 0.0f32;
+    let mut mouse_pitch = 0.0f32;
+    let cam_mode = camera::mode();
+    if want_mouse && !kb_move_held && camera::enabled() && cam_mode != camera::CamMode::Game {
         if mdx != 0 {
-            dyaw += (mdx as f32) * 0.0045;
+            mouse_yaw = (mdx as f32) * 0.0045;
         }
         if mdy != 0 {
-            dpitch += (mdy as f32) * 0.0038;
+            mouse_pitch = (mdy as f32) * 0.0038;
         }
         if mwheel != 0 && !wheel_consumed {
             // Scroll up (+120) zooms in (-dist), scroll down (-120) zooms out (+dist).
@@ -1834,7 +2703,7 @@ fn tick_frame() {
     }
     if pad.connected()
         && !binds.any_action_mod_held(&pad)
-        && camera::mode() == camera::CamMode::Orbit
+        && cam_mode != camera::CamMode::Game
     {
         let (rx, ry) = pad.right_stick();
         let (lt, rt) = pad.triggers();
@@ -1842,8 +2711,8 @@ fn tick_frame() {
         dpitch += ry * 1.4 * dt;
         ddist += (lt - rt) * 1.6 * dt;
     }
-    if dyaw != 0.0 || dpitch != 0.0 || ddist != 0.0 {
-        camera::adjust_orbit(dyaw, dpitch, ddist);
+    if camera::enabled() {
+        camera::adjust_view(cam_mode, dyaw, dpitch, ddist, mouse_yaw, mouse_pitch);
     }
 
     // Whole-scene positioning on KB+M: Hold `kb_move_mod` + WASD (move), E/Space (up), Q/C (down), Mouse X (rotate).
@@ -2010,6 +2879,74 @@ fn tick_frame() {
             );
         }
     }
+
+    // Drive DualSense USB HD Haptics & Adaptive Triggers synced to live scene state.
+    let (cur_speed, cur_pack_idx, cur_stage_idx) = SESSION
+        .lock()
+        .map(|s| (s.speed, s.pack_idx, s.stage_idx))
+        .unwrap_or((1.0, 0, 0));
+    let stage_total = packs()
+        .lock()
+        .ok()
+        .and_then(|g| g.get(cur_pack_idx).map(|p| p.stages.len().max(1)))
+        .unwrap_or(1);
+    let intensity = ((cur_stage_idx + 1) as f32 / stage_total as f32).clamp(0.25, 1.0);
+    let blending = skeleton::is_blending();
+    let orbit_zoom_active = camera::enabled()
+        && camera::mode() == camera::CamMode::Orbit
+        && pad.connected()
+        && !binds.any_action_mod_held(&pad)
+        && {
+            let (lt, rt) = pad.triggers();
+            lt > 0.05 || rt > 0.05
+        };
+    if !blending {
+        let pelvis_dist = skeleton::actor_pelvis_distance();
+        let mut fired_impact = false;
+        if let Some(dist) = pelvis_dist {
+            if let Ok(mut imp) = PELVIS_IMPACT.lock() {
+                if let Some(strength) = imp.step(dist, dt, now) {
+                    fired_impact = true;
+                    LAST_THRUST_RUMBLE_MS.store(now, Ordering::Release);
+                    haptics::trigger_impact_pulse(strength);
+                    let rumble = trigger_pad_rumble_fallback(125, 110.0 + 135.0 * strength);
+                    if !LOGGED_FIRST_THRUST_RUMBLE.swap(true, Ordering::AcqRel) {
+                        tracing::info!(
+                            "intimacy[rumble]: first thrust rumble fired (source=pelvis, dist={dist:.3}m, strength={strength:.2}, rumble={rumble})"
+                        );
+                    }
+                }
+            }
+        }
+        // Rhythmic fallback for poses where pelvises move together or stay close (e.g. oral/grinding):
+        // ensures a steady speed-synced beat pulse if no discrete pelvis bottom-out fired recently.
+        if !fired_impact {
+            let cadence_ms = ((820.0 / cur_speed.clamp(0.4, 2.5)) as u64).clamp(280, 1400);
+            let last_ms = LAST_THRUST_RUMBLE_MS.load(Ordering::Acquire);
+            if last_ms == 0 || now.saturating_sub(last_ms) >= cadence_ms {
+                LAST_THRUST_RUMBLE_MS.store(now, Ordering::Release);
+                let beat_strength = (0.45 + 0.40 * intensity).clamp(0.45, 0.90);
+                haptics::trigger_impact_pulse(beat_strength);
+                let rumble = trigger_pad_rumble_fallback(105, 95.0 + 115.0 * intensity);
+                if !LOGGED_FIRST_THRUST_RUMBLE.swap(true, Ordering::AcqRel) {
+                    tracing::info!(
+                        "intimacy[rumble]: first thrust rumble fired (source=rhythm, dist={pelvis_dist:?}, intensity={intensity:.2}, rumble={rumble})"
+                    );
+                }
+            }
+        }
+    }
+    haptics::set_state(true, false, cur_speed, intensity, blending);
+    let trig_state = dualsense::classify_trigger_state(
+        true,
+        false,
+        DS_TRIGGERS_ON.load(Ordering::Acquire),
+        orbit_zoom_active,
+        blending,
+        cur_speed,
+        intensity,
+    );
+    dualsense::update_triggers(rva::base(), trig_state);
 }
 
 extern "win64" fn hook_propagate_frame_with_tick(frame: usize) {
@@ -2045,6 +2982,38 @@ fn register_switches() {
     });
     register(Switch {
         group: "Intimacy",
+        key: "intimacy.nude_witness",
+        label: "Bystanders Notice Nudity",
+        help: "People who can see a nude person turn and stare, and some walk away from you ([witness] in intimacy-tuning.ini).",
+        get: witness::enabled,
+        set: witness::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.sex_crowd",
+        label: "Crowd Cheers at Sex",
+        help: "People who can see a scene (yours or an NPC pair's) come over, stand around and cheer until it ends ([sex_crowd] in intimacy-tuning.ini).",
+        get: cheer::enabled,
+        set: cheer::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.npc_sex",
+        label: "NPCs Ask Nude Women",
+        help: "Men walk up to a nude woman and ask her for sex; if she says yes they have sex for a few seconds, then he walks away ([npc_sex] in intimacy-tuning.ini).",
+        get: npc_sex::enabled,
+        set: npc_sex::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.test_strip",
+        label: "Test Strip Button (LT+Y)",
+        help: "LT+Y strips the nearest woman within 10 m; press it on her again to dress her. For testing nude NPCs.",
+        get: || TEST_STRIP_ENABLED.load(Ordering::Relaxed),
+        set: |on| TEST_STRIP_ENABLED.store(on, Ordering::Relaxed),
+    });
+    register(Switch {
+        group: "Intimacy",
         key: "intimacy.escort_dance",
         label: "Pole Dance & Street Twerk (Lucia)",
         help: "Let Lucia/Mandy/Vicki dance on real stripper poles ([Y/E]) and twerk anywhere on foot (T / LB+D-Pad Down).",
@@ -2067,6 +3036,18 @@ fn register_switches() {
         get: strip_club::enabled,
         set: strip_club::set_enabled,
     });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.lucia_fappages_mode",
+        label: "Lucia Fappages Mode",
+        help: "Choose whether Lucia's Fappages app lists her as an escort/dancer taking paying apartment incall clients (earn cash + 3D tips) or hires male escorts (pay cash).",
+        values: || vec![
+            "Take Paying Clients (Earn Cash)".to_owned(),
+            "Hire Male Escorts (Pay Cash)".to_owned(),
+        ],
+        get: fappages::lucia_fappages_mode_choice,
+        set: fappages::set_lucia_fappages_mode_choice,
+    });
     register(Switch {
         group: "Intimacy",
         key: "intimacy.mandy_sink",
@@ -2082,6 +3063,26 @@ fn register_switches() {
         help: "Add Mandy to Jason's native Contacts & WhatUp! apps after Pipework (COM_KBOS_NEIGHB) so you can text her anytime in free-roam.",
         get: phone::enabled,
         set: phone::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.free_scene_movement",
+        label: "Free Scene Movement",
+        help: "Allow whole-scene movement through walls, furniture and floors. Use Reset Position to return. Off by default.",
+        get: || FREE_SCENE_MOVEMENT.load(Ordering::Relaxed),
+        set: |on| {
+            if FREE_SCENE_MOVEMENT.swap(on, Ordering::AcqRel) && !on && SCENE_ACTIVE.load(Ordering::Acquire) {
+                RESET_FREE_MOVE.store(true, Ordering::Release);
+            }
+        },
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.partner_prompts",
+        label: "Jason & Lucia Prompts",
+        help: "Show Spend Time, furniture, wall and car prompts between Jason and Lucia. Turning this off keeps Send Home, manual shortcuts and other contacts available.",
+        get: bootycall::partner_prompts_enabled,
+        set: bootycall::set_partner_prompts_enabled,
     });
     register(Switch {
         group: "Intimacy",
@@ -2135,7 +3136,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.scene_camera",
         label: "Scene Orbit & POV Camera",
-        help: "Allow F6 / LB+RB to cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes.",
+        help: "Allow F6 / L1+R1 / LB+RB to cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes.",
         get: camera::enabled,
         set: camera::set_enabled,
     });
@@ -2151,10 +3152,36 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.vocal_intensity",
         label: "Vocal Intensity",
-        help: "Soft = moans only. Normal = the game's native screams & whimpers build up as scenes heat up. Wild = frequent screams & grunts.",
+        help: "Soft keeps the original voices. Normal adds occasional screams and grunts as scenes heat up. Wild adds them early and more often.",
         values: || audio::VocalIntensity::labels().iter().map(|&s| s.to_owned()).collect(),
         get: audio::vocal_intensity_idx,
         set: audio::set_vocal_intensity_idx,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.finishers",
+        label: "Scene Finishers",
+        help: "End Scene plays a short finish: the rhythm builds, he climaxes, and the pair settle before the scene ends. Press End Scene again to skip. Off = End Scene stops at once.",
+        get: finisher::finishers_enabled,
+        set: finisher::set_finishers_enabled,
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.jason_pay",
+        label: "Jason's Cut",
+        help: "Cash Jason makes from a finished free encounter (scenes of 30 s or more; more for longer scenes). Bootycalls, escort jobs, club VIPs and mission scenes keep their own payouts.",
+        values: finisher::PayTier::labels,
+        get: finisher::pay_tier_idx,
+        set: finisher::set_pay_tier_idx,
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.afterglow",
+        label: "Afterglow",
+        help: "After a finished scene (30 s or more), the player is invincible for a while. Never clears invincibility a mission or another mod set.",
+        values: finisher::Afterglow::labels,
+        get: finisher::afterglow_idx,
+        set: finisher::set_afterglow_idx,
     });
     register(Switch {
         group: "Intimacy",
@@ -2164,6 +3191,14 @@ fn register_switches() {
         get: || flirt::is_enabled(),
         set: |on| flirt::set_enabled(on),
     });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.strangers",
+        label: "Strangers (Jason's Phone)",
+        help: "Save contacts after Jason flirts. Takes one portrait from the game window only. Stored on this PC. Turn off to hide the app and stop saving.",
+        get: strangers::enabled,
+        set: strangers::set_enabled,
+    });
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.flirt_difficulty",
@@ -2172,6 +3207,15 @@ fn register_switches() {
         values: || flirt::FlirtDifficulty::labels().iter().map(|&s| s.to_owned()).collect(),
         get: || flirt::difficulty_idx(),
         set: |i| flirt::set_difficulty_idx(i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.rumble_level",
+        label: "Controller Rumble",
+        help: "Vibration strength (Off / Low / Medium / High) for thrust impacts, scene start, stage switches, and Flirt accepts across DualSense, Xbox, and Bluetooth controllers.",
+        values: || RUMBLE_NAMES.iter().map(|&s| s.to_owned()).collect(),
+        get: || RUMBLE_CHOICE.load(Ordering::Acquire),
+        set: |i| RUMBLE_CHOICE.store(i.min(RUMBLE_NAMES.len() - 1), Ordering::Release),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -2189,6 +3233,31 @@ fn register_switches() {
                     stop_scene("dismiss all followers");
                 }
                 bootycall::request_dismiss_all_followers();
+            }
+        },
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.ds_haptics",
+        label: "DualSense HD Haptics",
+        help: "Strength of 48 kHz DualSense USB voice-coil haptic feedback synced to scene rhythm and stage transitions.",
+        values: || HAPTICS_NAMES.iter().map(|&s| s.to_owned()).collect(),
+        get: || DS_HAPTICS_CHOICE.load(Ordering::Acquire),
+        set: |i| {
+            DS_HAPTICS_CHOICE.store(i.min(HAPTICS_NAMES.len() - 1), Ordering::Release);
+            apply_haptics_setting();
+        },
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.ds_triggers",
+        label: "DualSense Adaptive Triggers",
+        help: "Drives L2/R2 adaptive trigger feedback during active Intimacy scenes on PlayStation DualSense controllers.",
+        get: || DS_TRIGGERS_ON.load(Ordering::Acquire),
+        set: |on| {
+            DS_TRIGGERS_ON.store(on, Ordering::Release);
+            if !on {
+                dualsense::update_triggers(rva::base(), dualsense::IntimacyTriggerState::Off);
             }
         },
     });
@@ -2238,10 +3307,10 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.controller_swap",
         label: "Controller Preset",
-        help: "Switch all VISF controller binds at once (Standard LB Actions / RB Move, Swapped RB Actions / LB Move, or Custom in BBC Mod Manager).",
+        help: "Switch all VISF controller binds at once (Standard L1/LB Actions & R1/RB Move, Swapped R1/RB Actions & L1/LB Move, or Custom in BBC Mod Manager). Supports Xbox and PlayStation DualSense.",
         values: || vec![
-            "Standard (LB Actions / RB Move)".to_owned(),
-            "Swapped (RB Actions / LB Move)".to_owned(),
+            "Standard (L1/LB Actions / R1/RB Move)".to_owned(),
+            "Swapped (R1/RB Actions / L1/LB Move)".to_owned(),
             "Custom (intimacy-keys.ini)".to_owned(),
         ],
         get: || match keybinds::current().detect_pad_preset() {
@@ -2281,6 +3350,15 @@ fn register_switches() {
         values: || keybinds::pad_choice_values(keybinds::PadAction::QuickStart),
         get: || keybinds::pad_choice_get(keybinds::PadAction::QuickStart),
         set: |i| keybinds::pad_choice_set(keybinds::PadAction::QuickStart, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_arrange",
+        label: "Pad: Arrange Scene",
+        help: "Controller combo: playing Jason, give Lucia to the nearest man; playing Lucia, offer the nearest woman to Jason. You watch and get paid ([arrange] in intimacy-tuning.ini).",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::Arrange),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::Arrange),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::Arrange, i),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -2357,11 +3435,20 @@ fn register_switches() {
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.pad_next_pack",
-        label: "Pad: Switch Pack",
-        help: "Controller combo to switch animation packs mid-scene.",
+        label: "Pad: Next Pack",
+        help: "Controller combo to jump to the next animation pack mid-scene.",
         values: || keybinds::pad_choice_values(keybinds::PadAction::NextPack),
         get: || keybinds::pad_choice_get(keybinds::PadAction::NextPack),
         set: |i| keybinds::pad_choice_set(keybinds::PadAction::NextPack, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_prev_pack",
+        label: "Pad: Previous Pack",
+        help: "Controller combo to jump to the previous animation pack mid-scene.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::PrevPack),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::PrevPack),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::PrevPack, i),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -2392,12 +3479,39 @@ fn register_switches() {
     });
     register_choice(Choice {
         group: "Intimacy",
+        key: "intimacy.pad_cash_menu",
+        label: "Pad: Relationship Menu (Cash)",
+        help: "Controller button for the Relationship menu: with Jason or Lucia close by, give or take cash (RT give, LT take, A give all, B close). Opens only with no LB/RB/LT/RT held ([cash_menu] in intimacy-tuning.ini).",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::CashMenu),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::CashMenu),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::CashMenu, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
         key: "intimacy.key_quick_start",
         label: "KB+M: Quick Start",
         help: "KB+M key, combo, or mouse button to quick-start or replay a scene near Mandy or an escort (saved in intimacy-keys.ini).",
         values: || keybinds::choice_values(keybinds::Action::QuickStart),
         get: || keybinds::choice_get(keybinds::Action::QuickStart),
         set: |i| keybinds::choice_set(keybinds::Action::QuickStart, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.key_arrange",
+        label: "KB+M: Arrange Scene",
+        help: "KB+M key: playing Jason, give Lucia to the nearest man; playing Lucia, offer the nearest woman to Jason. You watch and get paid ([arrange] in intimacy-tuning.ini).",
+        values: || keybinds::choice_values(keybinds::Action::Arrange),
+        get: || keybinds::choice_get(keybinds::Action::Arrange),
+        set: |i| keybinds::choice_set(keybinds::Action::Arrange, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.key_cash_menu",
+        label: "KB+M: Relationship Menu (Cash)",
+        help: "KB+M key for the Relationship menu: with Jason or Lucia close by, PageUp gives cash, PageDown takes it back, Home gives everything, Backspace closes ([cash_menu] in intimacy-tuning.ini).",
+        values: || keybinds::choice_values(keybinds::Action::CashMenu),
+        get: || keybinds::choice_get(keybinds::Action::CashMenu),
+        set: |i| keybinds::choice_set(keybinds::Action::CashMenu, i),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -2474,11 +3588,20 @@ fn register_switches() {
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.key_next_pack",
-        label: "KB+M: Switch Pack",
-        help: "KB+M key, combo, or mouse button to switch animation packs mid-scene.",
+        label: "KB+M: Next Pack",
+        help: "KB+M key, combo, or mouse button to jump to the next animation pack mid-scene.",
         values: || keybinds::choice_values(keybinds::Action::NextPack),
         get: || keybinds::choice_get(keybinds::Action::NextPack),
         set: |i| keybinds::choice_set(keybinds::Action::NextPack, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.key_prev_pack",
+        label: "KB+M: Previous Pack",
+        help: "KB+M key, combo, or mouse button to jump to the previous animation pack mid-scene.",
+        values: || keybinds::choice_values(keybinds::Action::PrevPack),
+        get: || keybinds::choice_get(keybinds::Action::PrevPack),
+        set: |i| keybinds::choice_set(keybinds::Action::PrevPack, i),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -2529,6 +3652,7 @@ pub fn feed_mouse(buttons: u8, dx: i32, dy: i32, wheel_notches: i32) {
 pub fn install(base: usize) {
     let _ = START_INSTANT.set(Instant::now());
     keybinds::init();
+    tuning::init();
     if env_on("BBC_MOD_INTIMACY") == Some(false) {
         tracing::info!("intimacy: disabled by BBC_MOD_INTIMACY=0 (no hooks placed)");
         return;
@@ -2898,17 +4022,22 @@ pub fn install(base: usize) {
     pester::register_labels();
     let pack_count = packs().lock().map(|g| g.len()).unwrap_or(0);
     mouse::start();
+    let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
+    strangers_textures::install(base);
     register_switches();
+    apply_haptics_setting();
     let _ = Duration::from_millis(0);
     let ini_display = bbc_mods::switches::resolved_ini_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "<none>".into());
     tracing::info!(
-        "intimacy: {placed}/{total_hooks} hooks placed ({pack_count} animation pack(s) ready, enabled={}, phone={}, fappages={}, pester={}, ini={ini_display})",
+        "intimacy: {placed}/{total_hooks} hooks placed + pad={pad_ok} ds_trig={ds_trig_ok} ({pack_count} animation pack(s) ready, enabled={}, phone={}, fappages={}, pester={}, ds_haptics={}, ds_triggers={}, ini={ini_display})",
         is_enabled(),
         phone::enabled(),
         fappages::is_enabled(),
         pester::is_enabled(),
+        HAPTICS_NAMES[DS_HAPTICS_CHOICE.load(Ordering::Acquire)],
+        DS_TRIGGERS_ON.load(Ordering::Acquire),
     );
 }
 
@@ -2921,6 +4050,7 @@ mod anchor_filter_tests {
             id: id.into(),
             name: id.into(),
             anchor_type: anchor_type.into(),
+            first_person_pack: false,
             stages: Vec::new(),
         }
     }
@@ -2992,6 +4122,9 @@ mod anchor_filter_tests {
             stub_with_stages("crib_couch", "couch", 10),
             stub_with_stages("lucia_femdom_riding", "bed", 12),
         ];
+        assert_eq!(jump_to_pack(&multi, 1, None, 1), Some((3, 0, 3, 3)));
+        assert_eq!(jump_to_pack(&multi, 0, None, -1), Some((3, 0, 3, 3)));
+        assert_eq!(jump_to_pack(&multi, 2, Some("couch"), 1), None);
         // Within `lucia_pleasure_bed` (idx 1, bed pack 2/3)
         assert_eq!(step_stage_across_packs(&multi, 1, 0, None, 1), Some((1, 1, 2, 3)));
         // Past last stage of `lucia_pleasure_bed` -> seamlessly enters `lucia_femdom_riding` (idx 3, stage 0)
@@ -3003,6 +4136,17 @@ mod anchor_filter_tests {
         // Single matching couch pack wraps within itself
         assert_eq!(step_stage_across_packs(&multi, 2, 9, Some("couch"), 1), Some((2, 0, 1, 1)));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn speed_override_tracks_positions_until_scene_end() {
+    assert_eq!(chosen_speed(0.8), 0.8);
+    USER_SPEED.store(1.6_f32.to_bits(), Ordering::Relaxed);
+    assert_eq!(chosen_speed(0.8), 1.6);
+    assert_eq!(chosen_speed(1.1), 1.6);
+    USER_SPEED.store(0, Ordering::Relaxed);
+    assert_eq!(chosen_speed(1.1), 1.1);
 }
 
 #[cfg(test)]
@@ -3024,11 +4168,64 @@ mod device_view_tests {
 }
 
 #[cfg(test)]
+mod getup_tests {
+    #[test]
+    fn built_in_getup_clip_parses() {
+        let clip = crate::pack::parse_panim(include_bytes!("../assets/getup.panim")).expect("assets/getup.panim parses");
+        assert!(!clip.looping, "plays once, holds the last (standing) frame");
+        assert!((3.0..9.0).contains(&clip.duration), "{}", clip.duration);
+        assert_eq!(clip.actors.len(), 2);
+        assert_eq!((clip.actors[0].rig_kind, clip.actors[1].rig_kind), (0, 1), "male actor0, female actor1");
+        let root = crate::math::joaat32("SKEL_ROOT");
+        for a in &clip.actors {
+            assert!(a.tracks.len() >= 70, "full body");
+            let r = a.tracks.iter().find(|t| t.bone_hash == root).expect("ROOT track");
+            let trans = r.trans.as_ref().expect("ROOT translation");
+            // Starts low (kneeling / lying), ends standing (ped origin ~1 m above the feet).
+            assert!(trans[0].z < -0.4, "start {:?}", trans[0]);
+            assert!(trans.last().unwrap().z > -0.25, "end {:?}", trans.last());
+        }
+    }
+}
+
+#[cfg(test)]
+mod npc_speed_tests {
+    use super::*;
+
+    #[test]
+    fn npc_pace_starts_slow_builds_to_high_and_holds() {
+        let t = tuning::Tuning::DEFAULT;
+        assert!((npc_sex_speed(0, &t) - t.npc_sex_start_speed).abs() < 1e-4);
+        let ramp = (t.npc_sex_ramp_secs * 1_000.0) as u64;
+        let mid = npc_sex_speed(ramp / 2, &t);
+        assert!(mid > t.npc_sex_start_speed && mid < t.npc_sex_high_speed);
+        assert!((npc_sex_speed(ramp, &t) - t.npc_sex_high_speed).abs() < 1e-4);
+        assert!((npc_sex_speed(ramp * 10, &t) - t.npc_sex_high_speed).abs() < 1e-4, "held, never top speed");
+        assert!(t.npc_sex_high_speed < t.max_speed, "high, not the top");
+        let mut prev = 0.0;
+        for ms in (0..=ramp).step_by(100) {
+            let s = npc_sex_speed(ms, &t);
+            assert!(s >= prev - 1e-5, "never slows while building");
+            prev = s;
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::{is_kb_prompt_active, should_allow_native_crib_slot};
+    use super::{is_kb_prompt_active, should_allow_native_crib_slot, should_suppress_iopad};
     use crate::gamepad::{BTN_LB, BTN_LT, BTN_X, BTN_Y, PadState};
     use crate::keybinds::PadBind;
     use crate::prompt::slots_share_physical_button;
+
+    #[test]
+    fn unfocused_window_keeps_iopad_live_while_foreground_kbm_suppresses_it() {
+        assert!(!should_suppress_iopad(false, false, 1000, 995));
+        assert!(!should_suppress_iopad(false, true, 1000, 1000));
+        assert!(should_suppress_iopad(true, true, 1000, 1000));
+        assert!(should_suppress_iopad(true, false, 1050, 1000));
+        assert!(!should_suppress_iopad(true, false, 1080, 1000));
+    }
 
     #[test]
     fn kb_prompt_active_never_fires_on_controller_release_frame() {
@@ -3151,5 +4348,55 @@ mod tests {
         let k_w = KeyLatch::from_test_state(&[], &[], 120);
         assert!(k_w.chord_pressed_ex(bare_wheel, &mods));
         assert!(!k_w.chord_pressed_ex(ctrl_wheel, &mods));
+    }
+
+    #[test]
+    fn user_exit_waits_for_post_press_delay_before_stopping() {
+        use super::{PendingExitStep, USER_EXIT_DELAY_MS, step_pending_user_exit};
+
+        assert_eq!(step_pending_user_exit(1000, 0, false), PendingExitStep::Idle);
+        let armed = step_pending_user_exit(1000, 0, true);
+        assert_eq!(
+            armed,
+            PendingExitStep::Armed {
+                exit_at_ms: 1000 + USER_EXIT_DELAY_MS,
+            }
+        );
+        let exit_at = 1000 + USER_EXIT_DELAY_MS;
+        // Mid-countdown frames wait and ignore duplicate presses without extending the timer.
+        assert_eq!(
+            step_pending_user_exit(1000 + USER_EXIT_DELAY_MS / 3, exit_at, false),
+            PendingExitStep::Waiting
+        );
+        assert_eq!(
+            step_pending_user_exit(1000 + (USER_EXIT_DELAY_MS * 2) / 3, exit_at, true),
+            PendingExitStep::Waiting
+        );
+        assert_eq!(
+            step_pending_user_exit(exit_at - 1, exit_at, false),
+            PendingExitStep::Waiting
+        );
+        // Once the delay elapses, exit fires cleanly.
+        assert_eq!(step_pending_user_exit(exit_at, exit_at, false), PendingExitStep::Fire);
+        assert_eq!(
+            step_pending_user_exit(exit_at + 40, exit_at, false),
+            PendingExitStep::Fire
+        );
+    }
+
+    #[test]
+    fn standard_rumble_scales_for_all_controllers_and_respects_toggle() {
+        use super::compute_rumble_intensity;
+
+        // Off (0) stays silent.
+        assert_eq!(compute_rumble_intensity(0, 240.0), 0);
+        // Low (1) < Medium (2) < High (3) with clear spacing and safe 0..=255 clamp.
+        let low = compute_rumble_intensity(1, 220.0);
+        let med = compute_rumble_intensity(2, 220.0);
+        let high = compute_rumble_intensity(3, 220.0);
+        assert!(low > 0 && low < 90, "expected gentle low rumble, got {low}");
+        assert!(med > low + 40 && med < 170, "expected balanced medium rumble, got {med}");
+        assert_eq!(high, 220);
+        assert_eq!(compute_rumble_intensity(3, 300.0), 255);
     }
 }

@@ -1,6 +1,6 @@
 # VISF — VI Sex Framework (WIP)
 
-> **Work In Progress (WIP):** VISF is under active development. The current release supports **BOTH playable protagonists (Jason & Lucia — including Jason ↔ Lucia mutual intimacy & Character-Swapped Mandy & Vicki)**, the **Native Jack of Hearts Strip Club Job** (clock-in, solid stage unlock, real brass pole snapping with 9 grounded pole moves, off-stage tipping patrons, and fade-to-black 2F VIP booth private dances + VISF happy endings), **Club & Street Flirting ("Rizz")** with native rejection odds, **Real Crib Furniture** across **15 safehouses** (beds, couches, chairs, tables, and kitchen counters), **Public & Alley Walls** anywhere in Leonida, **Parked Car Sex & Open Pickup Truck Beds**, **Pester** (**50 women** with AI portraits for Jason / 12 men for Lucia), **Fappages** (10 female escorts for Jason / 10 male escorts for Lucia), **Contacts & WhatUp!** (Mandy & Lucia for Jason / 6 story males for Lucia), and **135 paired animations across 14 drop-in `.panim` packs**. **More partners, story hooks, animation packs, and customization options will be added in future updates.**
+> **Work In Progress (WIP):** VISF is under active development. The current release supports **BOTH playable protagonists (Jason & Lucia — including Jason ↔ Lucia mutual intimacy & Character-Swapped Mandy & Vicki)**, the **Native Jack of Hearts Strip Club Job** (clock-in, solid stage unlock, real brass pole snapping with 9 grounded pole moves, off-stage tipping patrons, and fade-to-black 2F VIP booth private dances + VISF happy endings), **Club & Street Flirting ("Rizz")** with native rejection odds, **Real Crib Furniture** across **15 safehouses** (beds, couches, chairs, tables, and kitchen counters), **Public & Alley Walls** anywhere in Leonida, **Parked Car Sex & Open Pickup Truck Beds**, **Pester** (**50 women** with AI portraits for Jason / 12 men for Lucia), **Fappages** (10 female escorts for Jason / 10 male escorts for Lucia), **Contacts & WhatUp!** (Mandy & Lucia for Jason / 6 story males for Lucia), and **142 paired animations across 15 drop-in `.panim` packs**. **More partners, story hooks, animation packs, and customization options will be added in future updates.**
 >
 > **Compatibility Warning:** While VISF is in WIP, running it alongside other mods may potentially cause bugs or conflicts. If you run into unexpected behavior, test VISF standalone or disable other mods in **Pause Menu → Mod Settings**.
 
@@ -11,7 +11,27 @@
 
 ---
 
-## Current Features (v0.1.19-wip)
+## Current Features (v0.1.25-wip)
+
+**Movable cameras** — During a scene, tap **LB + RB** or **F6** to cycle to either POV or Cinematic Close-Up. Release the bumpers, then look around with the **right stick** and zoom with **LT / RT**. On PC, use the mouse and scroll wheel.
+
+**Free Scene Movement** is off by default. Enable it under **Pause → Mod Settings → Intimacy** to move the whole scene through walls, furniture and floors. With **Whole Scene** selected, press **RB + left stick click** or **Numpad 5** to reset.
+
+[See all changes in this update](CHANGELOG.md)
+
+**Partner prompts** — Turn off **Jason & Lucia Prompts** in **Pause → Mod Settings → Intimacy** to hide **Spend Time** and partner prompts at furniture, by walls, and inside or near parked cars. The switch defaults to on. You can still send an invited partner home, use manual shortcuts and interact with other contacts.
+
+- **NEW — Dedicated SFM First-Person POV Pack (`sfm_pov_pack`, 7 Positions) & Whole-Pack Skipping Hotkeys:**
+  - Adds a standalone **7-stage First-Person POV pack** (*SFM Doggy POV, Kneeling Blowjob POV, Mating Press POV, Cowgirl Ride POV, Reverse Cowgirl POV, Prone Bone POV, Standing Rear POV*) alongside all **14 existing 3rd-person packs** (untouched).
+  - **Scoped Auto-POV Camera:** Entering `sfm_pov_pack` saves your current 3rd-person camera mode, activates pose-aware **SFM First-Person POV** + automatic upper-body & chest-hair hiding (`BODYUPPERS` + chest/body hair hidden cleanly with zero obstruction), stays active while swiping through all 7 POV stages, and immediately restores your 3rd-person camera and upper body upon leaving the pack or exiting the scene.
+  - **Instant Whole-Pack Skipping:** Jump whole packs anytime mid-scene with **`\` / `Insert`** (Next Pack) & **`Delete`** (Previous Pack) on keyboard, or **`LB + X` / `L1 + Square`** (Next Pack) & **`LB + A` / `L1 + Cross`** (Previous Pack) on controller (all customizable via `intimacy-keys.ini` & Pause Menu → Mod Settings).
+
+- **Lucia Reversed Escort / Stripper Incall App & Apartment Client Shows (Lucia, Mandy & Vicki):**
+  - **Reversed Fappages Listing & Client Requests:** Play as Lucia (or Character-Swapped Mandy/Vicki) and open **Fappages** to manage your own live incall listing (**Row 0:** Standard `$250–$450`, VIP High-Roller `$400–$750`, or Paused) and accept any of **9 paying male clients** via reversed **WhatUp!** chat (with ambient incoming client phone alerts; switch back to legacy `Hire Male Escorts` anytime under **Pause Menu → Mod Settings → Intimacy → Lucia Fappages Mode**).
+  - **Apartment Pole Shows + Live 3D Cash Tips:** Approach your Crosstown apartment stripper pole with a paying client (`[Y / E] Dance on Pole for Client`) — he plays `makeitrain`, tosses live 3D `anm_paper` flying dollar bills, tips real Wallet cash (`+$25–$75`), and pays his full booking rate on completion (`>= 8s`).
+  - **Private Floor / Twerk & Strip Shows (Works Without a Pole in Any Safehouse):** Press **`[Y / E] Entertain <Name> (Dance / VIP)`** (or **`T`** / **`LB + D-Pad Down`**) in any apartment or house to perform a private twerk & strip show for live 3D cash tips and full payout — no stripper pole required.
+  - **Apartment Couch / Chair Lap Dances & Full VIP Upsell:** Use any safehouse couch or chair with a paying client to launch a native paired `1m_1f` **Private Lap Dance** (`[Y / E]` Next Move, `[X / G]` VIP Happy Ending `+$250` / Strip, `[B]` Finish & Collect Cash) or jump straight into a **Full VIP VISF Session** for real persisted Wallet cash (zero deduction on **Send Home**).
+- **DualSense Support, Thrust-Impact Haptics & 4-Level Controller Rumble:** Native DualSense input/adaptive triggers/haptics and 4-level Controller Rumble (`Off / Low / Medium / High`) across Xbox & PlayStation controllers.
 
 - **Native Jack of Hearts Strip Club Job (Lucia, Mandy & Vicki):**
   - **Clock-In & Outfit Choice:** Walk inside **Jack of Hearts** as Lucia (including Character-Swapped Mandy & Vicki) to clock in via a native 3-choice modal (**Put on Work Outfit** / **Keep Current Outfit** / **Not Now**), automatically clearing ambient stage pole dancers for your shift and restoring your original outfit cleanly on clock-out.
@@ -32,7 +52,8 @@
 
 - **Lucia Street Escort, Stripper Pole Dancing & Street Twerk (Lucia, Mandy & Vicki):**
   - **Native Stripper Pole Dancing:** Walk up to real stripper poles (including Jack of Hearts stage poles on shift and Lucia's apartment pole) for native `CUiPrompt` controls (`[Y / E]` Dance / Next Move, `[X / G]` Strip Top / Strip Naked / Restore, `[B]` Stop) with VI CBBE & jiggle physics.
-  - **Street Twerk & Paid Client Pickups:** Press **`T`** (KB) or **`LB + D-Pad Down`** (Controller) outdoors to twerk and attract a male driver. He pulls over, exits, walks up to negotiate (**`$200`** Keep Outfit / **`$350`** Nude via the game's native choice modal), waits for you to board passenger via **`[Y / E]`**, and drives you to a secluded spot (or pull over early via **`[X / G]`** *Tell Client to Park Here*).
+  - **Street Twerk & Paid Client Pickups (Works on ANY Outdoor Street in Leonida):** Stand **on foot outdoors** as Lucia (or Character-Swapped Mandy/Vicki) with **no active companion** and nearby road traffic or a parked car (`~10–48 m`), then press **`T`** on keyboard *(release `Shift` / `Ctrl` / `Alt`)* or **`LB + D-Pad Down`** on controller *(if also running **VI OBody**, rebind OBody in Mod Settings since it defaults to `LB + D-Pad Down`)*. Note: this is separate from the **Lucia Emotes** wheel (`EMOTES` tab plays solo emotes only — use **`T`** / **`LB + D-Pad Down`** to solicit paid street clients).
+  - **Client Flow & Controls:** While twerking, use **`[Y / E]`** *Next Twerk Style*, **`[X / G]`** *Strip Top / Naked / Restore*, or **`[B]`** *Stop Twerking*. When a male driver spots you, he pulls over, gets out, and walks up — press **`[Y / E]`** to negotiate (**`$200`** Keep Outfit / **`$350`** Nude via the game's native choice modal) or **`[X / G]`** to wave him off, then **`[Y / E]`** to board the passenger seat as he drives to a secluded spot (or press **`[X / G]`** *Tell Client to Park Here* anytime).
   - **Secluded-Spot Car, Hood, Wall & Street Sessions + Real Payout:** Once parked at the secluded spot, start inside the car (**`[X / G]`** Front Seat, **`[B]`** Backseat / Truck Bed) **or** step out of the car so he follows you on foot (`CPedGroup`) for paid **Car Hood / Trunk / Truck Bed / Side**, **Wall**, or open **Street** scenes (`[Y / E]`), crediting real persisted cash (`+$200` / `+$350`) on completion.
 
 - **Playable Lucia Protagonist Support (Including Character-Swapped Mandy & Vicki):**
@@ -51,7 +72,8 @@
   - **Scene Orbit & POV Camera** (`Game`, `Free Orbit`, `Jason POV`, `Partner POV`, `Cinematic Close-Up`) with non-invasive raw mouse sharing (compatible with both LARP and VODKA's aiming thread).
   - **Whole-Scene Positioning & Clean HUD:** Move, lift, and rotate both actors together cleanly out of furniture/walls on controller (`RB` + sticks/D-Pad) or keyboard (`Numpad`), automatic `WorldProbe` floor/wall boundary clearance & lying-stage floor lift, stabilized SMH/SecMo hair physics, plus a **Scene Status Notifications** toggle in **Mod Settings → Intimacy** for a clean HUD.
   - **Atomic outfit stripping & restoration** — strips actors cleanly for scenes and restores every worn piece atomically on exit.
-  - **14 Included Drop-In `.panim` Animation Packs (135 Positions):**
+  - **15 Included Drop-In `.panim` Animation Packs (142 Positions):**
+    - `sfm_pov_pack` — 7 dedicated First-Person SFM POV positions (Doggy POV, Kneeling Blowjob POV, Mating Press POV, Cowgirl Ride POV, Reverse Cowgirl POV, Prone Bone POV, Standing Rear POV) with automatic scoped SFM POV camera & upper-body/chest-hair hiding
     - `lucia_pleasure_bed` — 14 female-pleasure bed positions (Kiss & Breast Caress, Clit/Nipple Foreplay, Fingering, Cunnilingus, Facesitting, Cowgirl, Missionary, Spooning, Carry)
     - `lucia_femdom_riding` — 12 femdom & riding bed positions (Facesitting series, Dominant 69, Femdom Cowgirl, Reverse Cowgirl, Amazon)
     - `lucia_furniture_pleasure` — 8 couch & chair pleasure positions (Couch Cunnilingus, Femdom Riding, Reverse Cowgirl, Chair Lap Riding)
@@ -90,6 +112,14 @@
 
 ---
 
+## Strangers on Jason’s phone
+
+Strangers is included in the normal mod DLL for stock VODKA and LARP. It needs no separate setup or texture patch. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason)** on to meet new contacts.
+
+After a successful flirt, open Strangers on Jason's phone. Like a card to message the contact through WhatUp! and invite her back in her saved outfit. Press **Y** or **Delete** twice on a card to remove it. Restart to reuse a deleted slot.
+
+Up to 31 contacts and their portraits stay in the local `strangers` folder beside the runner. A portrait uses one frame from the focused game window only. If Windows blocks capture or the game loses focus, the contact stays saved without a new photo.
+
 ## One-Time Texture Patches (1-Click — Zero Game Files Redistributed)
 
 Both texture patches modify **only** specific unused/target chunks inside your own local the Xbox title files, automatically save a `.bbc-orig` backup, and can be restored to 100% stock in 1 click at any time.
@@ -122,11 +152,11 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 
 ### Option 2: Standalone Manual Install (VISF Only — Zero Other Mods)
 
-1. Download **`VISF-v0.1.19-wip.zip`**, **`Pester-UI-Patcher.exe`**, and **`Mandy-Areola-Patcher.exe`** from **[VISF Releases](../../releases)**.
-2. Extract **`VISF-v0.1.19-wip.zip`** into your compatibility layer folder:
+1. Download **`VISF-v0.1.25-wip.zip`** from **[VISF Releases](../../releases)**. The ZIP includes everything needed for Strangers.
+2. Extract **`VISF-v0.1.25-wip.zip`** into your compatibility layer folder:
    - **VODKA (flat layout):** place `xinput1_4.dll` and `bbc_mods.dll` next to `vodka.exe` in your VODKA root folder, and keep `mods\intimacy\packs\...` in the VODKA root folder (or use **BBC Mod Manager** to install automatically).
    - **LARP:** extract directly into your LARP root folder (`bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `mods\intimacy\packs\...` — never replaces `bin\larp.exe`).
-3. Run **`Pester-UI-Patcher.exe`** once (for Pester's 50 AI portraits + custom Pester & Fappages phone icons) and **`Mandy-Areola-Patcher.exe`** once (for Mandy's matching chest areolas).
+3. Optional for other features — download and run **`Pester-UI-Patcher.exe`** for Pester portraits and Pester & Fappages icons, or **`Mandy-Areola-Patcher.exe`** for Mandy's skin texture.
 4. Launch the Xbox title, open **Pause Menu → Mod Settings → Intimacy**, and toggle **Intimacy Framework** ON (or set `intimacy.enabled=1` in `mods.ini`).
 
 ### Option 3: PengVIn (Native Linux — WIP, Untested In-Game)
@@ -146,9 +176,9 @@ Full details, file locations and known gaps: **[pengvin/README.md](pengvin/READM
 | Action | Keyboard | Controller |
 | --- | --- | --- |
 | Jack of Hearts Strip Club Shift (Clock In / Stage Pole / Private Dance / VIP Booth) | Native `CUiPrompt` (`E` / `G` / `B`) & Choice Modal | Native `CUiPrompt` (`Y` / `X` / `B`) & Choice Modal |
-| Lucia Street Twerk (Attract Client) | `T` (on foot as Lucia/Mandy/Vicki) | `LB + D-Pad Down` |
+| Lucia Street Twerk & Solicitation (Any Outdoor Street) | `T` *(on foot outdoors as Lucia/Mandy/Vicki, no Shift/Ctrl/Alt, no active companion)* | `LB + D-Pad Down` *(rebind VI OBody if using both)* |
 | Stripper Pole / Street Client Prompts | Native `CUiPrompt` (`E` / `G` / `B`) | Native `CUiPrompt` (`Y` / `X` / `B`) |
-| Open Pester / Fappages / WhatUp! | Phone controls (`Up` → select tile) | Phone controls (`D-Pad Up` → select tile) |
+| Open Strangers / Pester / Fappages / WhatUp! | Phone controls (`Up` → select tile) | Phone controls (`D-Pad Up` → select tile) |
 | Pester Swipe (Like / Dislike / Back) | Native on-screen hotkeys (`Enter` / `Backspace` / arrows) | Native on-screen buttons (`A` / `X` / `B`) |
 | Start with Partner at Safehouse / Crib Furniture / Public Wall | Prompt key (`E` / `F` per `controls.ini`) | `Y` (on foot near partner/furniture/wall) |
 | Parked Car — Front Seat / Hood / Trunk / Truck Bed / Side | Prompt key (`G` / `B` per `controls.ini`) | `X` (inside parked car or beside exterior) |
@@ -157,6 +187,7 @@ Full details, file locations and known gaps: **[pengvin/README.md](pengvin/READM
 | Accept Mandy after *Pipework* Sink | Native Choice Modal / `F7` | Native Choice Modal |
 | Quick Replay Trigger (nearby partner/NPC) | `F8` | `LB + D-Pad Up` |
 | Next / Previous Animation Stage | `]` / `[` or `PgUp` / `PgDn` | `LB + D-Pad Right / Left` |
+| Next / Previous Whole Animation Pack | `\` or `Insert` (Next) / `Delete` (Prev) | `LB + X` / `L1 + Square` (Next), `LB + A` / `L1 + Cross` (Prev) |
 | Speed Up / Slow Down | `+` / `-` | `LB + D-Pad Up / Down` |
 | Cycle Scene Camera (Orbit / POV / Close-Up) | `F6` | `LB + RB` |
 | Orbit Camera Pitch / Yaw / Zoom | Mouse or `I/J/K/L` + `O/P` | Right Stick + `LT`/`RT` |
@@ -167,6 +198,8 @@ Full details, file locations and known gaps: **[pengvin/README.md](pengvin/READM
 | End Scene Cleanly | `Backspace` (recommended on VODKA) or `F10` | `LB + B` |
 
 > **VODKA note:** VODKA binds `F7` (First Person) and `F10` (Overlay) natively — use the native in-game prompt/modal to start scenes and **`Backspace`** (or controller **`LB + B`**) to exit cleanly on VODKA.
+>
+> **Street Solicitation note:** Street Twerk & Solicitation works on **any outdoor street across Leonida** (it is not limited to a single street) — stand on foot outdoors near road traffic or a parked car (`~10–48 m`) with no active companion and press **`T`** (KB, without holding `Shift`/`Ctrl`/`Alt`) or **`LB + D-Pad Down`** (Controller). Using the `EMOTES` radial wheel plays solo animations only and does not attract street clients.
 
 ---
 

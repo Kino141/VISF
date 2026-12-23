@@ -7,7 +7,7 @@
 #   pengvin-mod = { path = "/path/to/PengVIn/crates/pengvin-mod" }
 [package]
 name = "visf-pengvin"
-version = "0.1.19"
+version = "0.1.31"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "VISF (VI Sex Framework - WIP) as a native PengVIn mod (Linux .so)"

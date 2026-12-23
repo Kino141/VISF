@@ -32,6 +32,36 @@ mods/intimacy/packs/
    ```
 6. Add the stage entry to `pack.json` and test in-game! Use the live alignment nudge controls (`Numpad 4/6/8/2/7/9` or Mod Settings) to fine-tune actor offsets without reopening Blender.
 
+## Building the Post-Finisher Get-Up From Mocap
+
+The get-up that plays after a finisher comes from two single-actor mocap `.glb` files (Mixamo-style
+bone names: `Hips`, `Spine`, `LeftUpLeg`, `LeftHandIndex1`, ...), retargeted onto the `SKEL_*` rigs:
+
+```powershell
+python tools\intimacy\build_getup_from_mocap.py --report
+#   --male   tools\Glb-clean\male-getup.glb     (default)
+#   --female tools\Glb-clean\female-getup.glb   (default)
+# writes mods\intimacy\assets\getup.panim (embedded in the DLL)
+#    and packs\after-finisher\getup.panim  (loaded instead when present: no rebuild needed)
+cargo build --release --manifest-path payload\Cargo.toml
+```
+
+- **Starting poses:** the male clip should start kneeling. The female clip should start lying down: her head is pointed away from him.
+- **Length:** the shorter clip holds its last frame until the longer one ends.
+- **Why `compile_pack.py` gave empty files:** it keeps only `SKEL_*` / `FB_*` / `PH_*` bones, so these rigs need this script.
+
+## Rebuilding the Old Pose-Blend Get-Up Clip (superseded)
+
+The get-up that plays after a finisher (male: kneel -> one knee -> stand; female: prone -> all fours ->
+kneel -> one knee -> stand) is generated from poses in `packs/` and embedded in the DLL:
+
+```powershell
+python tools\intimacy\build_getup_clip.py --report   # writes mods\intimacy\assets\getup.panim
+cargo build --release --manifest-path payload\Cargo.toml
+```
+
+Key poses, their timing and the floor height are at the top of `keyframes()` in the script.
+
 ## Generating the Built-in Verification Pack
 
 ```powershell

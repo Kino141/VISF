@@ -1,5 +1,5 @@
 name = "VISF (VI Sex Framework - WIP)"
-version = "0.1.19"
+version = "0.1.31"
 author = "VISF"
 description = "Native paired-animation and intimacy framework: crib furniture, walls, cars, Pester, Fappages, strip club job and 14 drop-in .panim packs."
 library = "libvisf.so"

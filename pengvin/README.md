@@ -10,6 +10,10 @@
 
 ## Build and install
 
+**From Windows (WSL):** run `.\VISF-packager-linux.ps1 -Label <name>` in the repo root. It checks WSL, Rust and the C compiler, runs the tests, builds `libvisf.so` inside WSL Ubuntu, and writes `dist\linux\VISF-<version>-<label>\visf\` plus a `.zip` to unzip into `title.mods`.
+
+**On Linux:**
+
 ```sh
 # Build libvisf.so and assemble dist/visf/
 sh pengvin/package.sh

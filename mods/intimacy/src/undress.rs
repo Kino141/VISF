@@ -26,7 +26,7 @@ use crate::rva::{
     RVA_COMP_MUL, RVA_COMP_POOL, RVA_COMP_TABLE, RVA_LOCK, RVA_NATIVES_LOCK, RVA_PED_COMP_IS_REQ_MODE, RVA_PED_POOL,
     RVA_UNLOCK, base, clear_ped_tasks_immediately_locked, dismiss_modal_dialog_locked, entity_world_pos,
     for_each_live_object, freeze_entity_locked, freeze_vehicle_locked, is_jason_ped, is_lucia_ped, is_mandy_ped, is_object_live,
-    is_ped_live, is_valid_ptr, item_def_exists, ped_model_number, post_feed_toast_locked, post_modal_dialog_locked,
+    is_ped_live, is_valid_ptr, item_def_exists, ped_model_number, dismiss_feed_toast_locked, post_feed_toast_locked, post_modal_dialog_locked,
     preload_male_nude_files, preload_mandy_nude_files, rd, set_entity_collision_locked, set_entity_coords_locked,
     set_object_visible_locked,
 };
@@ -104,6 +104,57 @@ static BLOCKED_DESTROY_VEHICLE: AtomicU64 = AtomicU64::new(0);
 /// tank top + denim shorts + necklace onto stripped NPC Lucia every ~300 ms) are rejected cleanly
 /// while our own `put_pieces_atomic_locked` requests (`OUR_CLOTH_REQS` -> `hook_req_apply`) pass.
 static OUTFIT_LOCKED_PEDS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+/// Women stripped with the test button (`lib.rs`, LT+Y): scene ends never dress them again; only
+/// pressing the button on them again does.
+static TEST_NUDE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+const TEST_NUDE_MAX: usize = 8;
+
+/// Test button: strips `ped` (a woman) fully, or dresses her again if the button stripped her.
+/// Returns `true` when she is being stripped. Frame or script thread (only queues the change).
+pub fn toggle_test_nude(ped: usize) -> bool {
+    let was = {
+        let mut list = TEST_NUDE.lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|&p| is_ped_live(p));
+        match list.iter().position(|&p| p == ped) {
+            Some(i) => {
+                list.remove(i);
+                true
+            }
+            None => {
+                if list.len() >= TEST_NUDE_MAX {
+                    list.remove(0);
+                }
+                list.push(ped);
+                false
+            }
+        }
+    };
+    if was {
+        request_restore_ped(ped);
+    } else {
+        request_strip(ped, StripLevel::Full, true);
+    }
+    !was
+}
+
+/// Puts `ped` (already nude) on the test button's list, so the button dresses her again and scene
+/// ends leave her as she is. Returns `false` when she already was on it.
+fn mark_test_nude(ped: usize) -> bool {
+    let mut list = TEST_NUDE.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|&p| is_ped_live(p));
+    if list.contains(&ped) {
+        return false;
+    }
+    if list.len() >= TEST_NUDE_MAX {
+        list.remove(0);
+    }
+    list.push(ped);
+    true
+}
+
+fn is_test_nude(ped: usize) -> bool {
+    TEST_NUDE.lock().is_ok_and(|l| l.contains(&ped))
+}
 static BLOCKED_OUTFIT_APPLIES: AtomicU64 = AtomicU64::new(0);
 static OUR_CLOTH_REQS: Mutex<Vec<(usize, u32, u64)>> = Mutex::new(Vec::new());
 
@@ -787,7 +838,28 @@ struct DressState {
     hidden_objects: Vec<usize>,
     toasts: VecDeque<ToastMsg>,
     modal_cmds: VecDeque<ModalCmd>,
+    /// Temporarily hidden upper-body pieces (`BODYUPPERS`, nipples, upper body hair) on actor0
+    /// ONLY while inside a first-person POV pack (`sfm_pov_pack`) in `Actor0Pov`, always restored
+    /// immediately on leaving the pack, switching cameras, or exiting the scene.
+    pov_hidden_upper: Option<(usize, Vec<Piece>)>,
 }
+
+/// Verified native upper-body & chest/arm hair slots temporarily hidden on actor0 ONLY
+/// during first-person POV pack playback (never touches `BODYLOWERS` `0x44925BFD`,
+/// `MALE_GENITALS` `0x2A7A13A4`, or `GENITALHAIR` `0x8C8F5410`).
+const POV_UPPER_HIDE_SLOTS: &[u32] = &[
+    0x3817_131D, // bodyuppers (`hand_mr1_000_nude_cull`)
+    0x560B_FB65, // bodynipples
+    0x0458_B227, // areolas
+    0xAAC3_C8C0, // joaat("areolas")
+    0x13CF_4B00, // armpithair
+    0xA228_CC57, // bodyhair (Jason's torso/chest/arm hair!)
+    0x7751_84B7, // chesthair
+    0xFF24_3619, // bodyhairchest
+    0x1598_1F15, // bodyhairtorso
+    0x84A0_A61B, // bodyhairarms
+    0x781E_392C, // bodyhairback
+];
 
 static STATE: Mutex<DressState> = Mutex::new(DressState {
     atomic_batches: VecDeque::new(),
@@ -801,6 +873,7 @@ static STATE: Mutex<DressState> = Mutex::new(DressState {
     hidden_objects: Vec::new(),
     toasts: VecDeque::new(),
     modal_cmds: VecDeque::new(),
+    pov_hidden_upper: None,
 });
 
 /// Reads all worn clothing/body pieces on `ped` (works for both player and NPC peds).
@@ -836,6 +909,42 @@ pub fn worn_pieces(ped: usize) -> Vec<Piece> {
     out
 }
 
+/// Nude below the waist: nothing worn in the pants / skirt / underwear slots and the genitals piece
+/// showing. Jason's own body has no separate genitals piece, so for him bare is enough. Requiring
+/// the piece for everyone else keeps dresses and one-piece outfits from counting as nude.
+fn worn_is_nude(worn: &[Piece], is_jason: bool) -> bool {
+    !worn.is_empty()
+        && !worn.iter().any(|p| BOTTOMS_ONLY_SLOTS.contains(&p.slot))
+        && (is_jason || worn.iter().any(|p| p.slot == SLOT_FEMALE_GENITALS || p.slot == SLOT_MALE_GENITALS))
+}
+
+/// True if `ped` is nude (see [`worn_is_nude`]).
+pub fn is_ped_nude(ped: usize) -> bool {
+    worn_is_nude(&worn_pieces(ped), is_jason_ped(ped))
+}
+
+/// Variant as clothing requests want it (`0` means the base variant).
+pub fn wear_variant(variant: u32) -> u32 {
+    if variant == 0 { BASE_VARIANT } else { variant }
+}
+
+/// True while a scene is changing this ped's clothes.
+pub fn is_outfit_in_use(ped: usize) -> bool {
+    STATE.lock().is_ok_and(|st| {
+        st.saved.iter().any(|(p, _)| *p == ped)
+            || st.added_nude.iter().any(|(p, _)| *p == ped)
+            || st.targets.iter().any(|t| t.ped == ped)
+    })
+}
+
+/// Called under the natives lock immediately after validating the companion handle.
+/// The contact job owns retries so each attempt can revalidate the entity.
+pub unsafe fn apply_contact_outfit_locked(ped: usize, off: &[Piece], on: &[Piece]) -> Result<(), u8> {
+    let mut steps: Vec<(u32, u32, bool)> = off.iter().map(|p| (p.item, p.variant, false)).collect();
+    steps.extend(on.iter().map(|p| (p.item, wear_variant(p.variant), true)));
+    unsafe { put_pieces_atomic_locked(ped, &steps) }
+}
+
 fn piece_should_strip_for(p: Piece, level: StripLevel, is_mandy: bool) -> bool {
     match level {
         StripLevel::None => false,
@@ -866,6 +975,34 @@ fn piece_should_strip_for(p: Piece, level: StripLevel, is_mandy: bool) -> bool {
         StripLevel::Top => TOP_SLOTS.contains(&p.slot),
         StripLevel::Full => TOP_SLOTS.contains(&p.slot) || FULL_EXTRA_SLOTS.contains(&p.slot),
     }
+}
+
+/// Jewellery and small worn accessories: necklaces, watches, bracelets, glasses, bandanas, rings,
+/// hats, scarves, belts, gloves (all from `TOP_SLOTS` / `FULL_EXTRA_SLOTS`).
+const ACCESSORY_SLOTS: &[u32] = &[
+    0x284F_1925, 0x7FE8_4E9E, 0xE42F_A6F7, 0xD49A_5421, 0xB8F8_D0AE, 0x7939_AA29, 0x9925_C067, 0x2A22_B906,
+    0xA6D1_34C6, 0xEABE_0032,
+];
+/// Shoes / boots / socks.
+const SHOE_SLOTS: &[u32] = &[0xD7C6_BADD, 0x777E_C6EF, 0x7B42_0F92];
+
+/// A woman keeps this on when stripped to `Top` / `Full` (`[strip] keep_accessories` / `keep_shoes`):
+/// only her tops and bottoms (and underwear) come off. Stage and bikini outfits are left as they are.
+fn woman_keeps(slot: u32, level: StripLevel, keep_accessories: bool, keep_shoes: bool) -> bool {
+    matches!(level, StripLevel::Top | StripLevel::Full)
+        && ((keep_accessories && ACCESSORY_SLOTS.contains(&slot)) || (keep_shoes && SHOE_SLOTS.contains(&slot)))
+}
+
+/// [`piece_should_strip_for`], plus [`woman_keeps`] for women.
+fn piece_should_strip_ped(p: Piece, level: StripLevel, is_female: bool, is_mandy: bool) -> bool {
+    if !piece_should_strip_for(p, level, is_female && is_mandy) {
+        return false;
+    }
+    if !is_female {
+        return true;
+    }
+    let t = crate::tuning::get();
+    !woman_keeps(p.slot, level, t.strip_keep_accessories, t.strip_keep_shoes)
 }
 
 fn piece_should_strip(p: Piece, level: StripLevel) -> bool {
@@ -1022,7 +1159,7 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     let mut to_remove: Vec<Piece> = pieces
         .iter()
         .copied()
-        .filter(|&p| piece_should_strip_for(p, level, is_female && profile.is_mandy))
+        .filter(|&p| piece_should_strip_ped(p, level, is_female, profile.is_mandy))
         .collect();
 
     let mut to_add = Vec::new();
@@ -1055,7 +1192,7 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
 
     let Ok(mut st) = STATE.lock() else { return };
     let st = &mut *st;
-    st.atomic_batches.retain(|b| b.ped != ped);
+    st.atomic_batches.retain(|b| b.ped != ped || b.label == "pov_restore_upper");
     if let Some(t) = st.targets.iter_mut().find(|t| t.ped == ped) {
         t.level = level;
         t.is_female = is_female;
@@ -1387,9 +1524,8 @@ pub fn request_toast(title: &str, body: &str, duration_secs: f32) {
     let Ok(t) = CString::new(title.replace('\0', "")) else { return };
     let Ok(b) = CString::new(body.replace('\0', "")) else { return };
     let Ok(mut st) = STATE.lock() else { return };
-    if st.toasts.len() >= 4 {
-        st.toasts.pop_front();
-    }
+    // Keep only the newest pending VISF notification. Modal choices have their own queue.
+    st.toasts.clear();
     st.toasts.push_back(ToastMsg { title: t, body: b, duration: duration_secs });
     HAS_WORK.store(true, Ordering::Release);
 }
@@ -1411,6 +1547,109 @@ pub fn request_dismiss_modal(handle: u32) {
     HAS_WORK.store(true, Ordering::Release);
 }
 
+static LAST_POV_HIDE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Temporarily hides or restores actor0's `BODYUPPERS` + upper body-hair pieces ONLY while inside
+/// a first-person POV pack (`sfm_pov_pack`) in `Actor0Pov`, keeping his hips (`BODYLOWERS`) and
+/// entire erect penis (`MALE_GENITALS`) 100% visible while preventing chest/arm mesh blocking.
+///
+/// Race-proof against initial `strip`: waits until any queued batch on `ped` finishes AND until
+/// `strip`'s async callback commits, and re-verifies every 350 ms while active so a late `strip`
+/// callback can never leave chest hair on screen. Restores immediately when `hide == false`.
+pub fn sync_pov_hide_upper(ped: usize, hide: bool) {
+    if ped == 0 {
+        return;
+    }
+    if hide {
+        if !is_ped_live(ped) {
+            return;
+        }
+        let now = crate::now_ms();
+        let already_hidden = {
+            let Ok(st) = STATE.lock() else { return };
+            if st.atomic_batches.iter().any(|b| b.ped == ped) {
+                return;
+            }
+            st.pov_hidden_upper.as_ref().is_some_and(|(p, _)| *p == ped)
+        };
+        if already_hidden {
+            let prev = LAST_POV_HIDE_CHECK_MS.load(Ordering::Relaxed);
+            if now.saturating_sub(prev) < 350 {
+                return;
+            }
+            LAST_POV_HIDE_CHECK_MS.store(now, Ordering::Relaxed);
+        }
+        let worn = worn_pieces(ped);
+        if !already_hidden && worn.iter().any(|&p| piece_should_strip(p, StripLevel::Full)) {
+            return;
+        }
+        let to_hide: Vec<Piece> = worn
+            .into_iter()
+            .filter(|p| POV_UPPER_HIDE_SLOTS.contains(&p.slot))
+            .collect();
+        if to_hide.is_empty() {
+            return;
+        }
+        LAST_POV_HIDE_CHECK_MS.store(now, Ordering::Relaxed);
+        let desc: Vec<String> = to_hide
+            .iter()
+            .map(|p| format!("{:#x}:{:#x}", p.slot, p.item))
+            .collect();
+        tracing::info!(
+            "intimacy/pov: {} {} upper-body piece(s) on ped={ped:#x} [{}]",
+            if already_hidden { "re-hiding" } else { "hiding" },
+            to_hide.len(),
+            desc.join(", ")
+        );
+        let steps: Vec<(u32, u32, bool)> = to_hide.iter().map(|p| (p.item, p.variant, false)).collect();
+        if let Ok(mut st) = STATE.lock() {
+            match st.pov_hidden_upper.as_mut() {
+                Some((p, saved_list)) if *p == ped => {
+                    for pc in to_hide {
+                        if !saved_list.contains(&pc) {
+                            saved_list.push(pc);
+                        }
+                    }
+                }
+                _ => {
+                    st.pov_hidden_upper = Some((ped, to_hide));
+                }
+            }
+            st.atomic_batches.push_back(AtomicClothBatch {
+                ped,
+                steps,
+                retries: 0,
+                label: "pov_hide_upper",
+            });
+            HAS_WORK.store(true, Ordering::Release);
+        }
+    } else if let Ok(mut st) = STATE.lock() {
+        LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
+        if let Some((saved_ped, pieces)) = st.pov_hidden_upper.take() {
+            if !pieces.is_empty() && is_ped_live(saved_ped) {
+                tracing::info!(
+                    "intimacy/pov: restoring {} upper-body piece(s) on ped={saved_ped:#x}",
+                    pieces.len()
+                );
+                let steps: Vec<(u32, u32, bool)> = pieces
+                    .iter()
+                    .map(|p| {
+                        let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
+                        (p.item, var, true)
+                    })
+                    .collect();
+                st.atomic_batches.push_back(AtomicClothBatch {
+                    ped: saved_ped,
+                    steps,
+                    retries: 0,
+                    label: "pov_restore_upper",
+                });
+                HAS_WORK.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
 /// Queues restoring only one actor's stripped pieces & removing any injected nude pieces on them
 /// via ONE atomic clothing request (`put_pieces_atomic_locked`).
 #[allow(dead_code)]
@@ -1420,6 +1659,16 @@ pub fn request_restore_ped(ped: usize) {
     st.atomic_batches.retain(|b| b.ped != ped);
     st.targets.retain(|t| t.ped != ped);
     let mut steps: Vec<(u32, u32, bool)> = Vec::new();
+    if let Some((hp, pieces)) = st.pov_hidden_upper.take() {
+        if hp == ped {
+            for p in pieces {
+                let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
+                steps.push((p.item, var, true));
+            }
+        } else {
+            st.pov_hidden_upper = Some((hp, pieces));
+        }
+    }
     if let Some(pos) = st.added_nude.iter().position(|(p, _)| *p == ped) {
         let (_, pieces) = st.added_nude.remove(pos);
         for p in pieces {
@@ -1439,6 +1688,50 @@ pub fn request_restore_ped(ped: usize) {
     }
 }
 
+/// [`request_restore_all`] for everyone but `keep_nude`, who stays as the scene left her: her
+/// injected nude pieces stay on and her outfit stays locked so the game does not dress her again.
+/// She goes on the test button's list (LT+Y), which keeps the record of her clothes, so the button
+/// dresses her again later. `0` = restore everyone.
+pub fn request_restore_all_keep_nude(keep_nude: usize) {
+    if keep_nude != 0 {
+        if let Ok(mut st) = STATE.lock() {
+            // Tops hidden for the first-person camera belong to her clothes record too.
+            if st.pov_hidden_upper.as_ref().is_some_and(|(p, _)| *p == keep_nude) {
+                if let Some((_, upper)) = st.pov_hidden_upper.take() {
+                    match st.saved.iter_mut().find(|(p, _)| *p == keep_nude) {
+                        Some((_, list)) => {
+                            for u in upper {
+                                if !list.contains(&u) {
+                                    list.push(u);
+                                }
+                            }
+                        }
+                        None => st.saved.push((keep_nude, upper)),
+                    }
+                }
+            }
+        }
+        mark_test_nude(keep_nude);
+    }
+    request_restore_all();
+    if keep_nude != 0 {
+        add_outfit_locked_ped(keep_nude);
+        tracing::info!("intimacy: ped={keep_nude:#x} stays nude after the scene (LT+Y near her dresses her)");
+    }
+}
+
+/// After an ambient NPC scene: like [`request_restore_all_keep_nude`] (`0` = keep nobody nude), but women the player left
+/// nude earlier (outfit-locked, e.g. after a Quick Start) stay locked, so the game does not dress them.
+pub fn request_restore_all_keeping_locks(keep_nude: usize) {
+    let kept = [OUTFIT_LOCKED_PEDS[0].load(Ordering::Acquire), OUTFIT_LOCKED_PEDS[1].load(Ordering::Acquire)];
+    request_restore_all_keep_nude(keep_nude);
+    for ped in kept {
+        if ped != 0 && ped != keep_nude && is_ped_live(ped) {
+            add_outfit_locked_ped(ped);
+        }
+    }
+}
+
 /// Queues removing any injected nude pieces and putting back every clothing piece removed during the scene
 /// using ONE atomic game clothing request per ped (`put_pieces_atomic_locked`), retrying cleanly if `flags_busy`.
 pub fn request_restore_all() {
@@ -1448,8 +1741,23 @@ pub fn request_restore_all() {
     let Ok(mut st) = STATE.lock() else { return };
     st.atomic_batches.clear();
     st.targets.clear();
-    let added = std::mem::take(&mut st.added_nude);
-    let saved = std::mem::take(&mut st.saved);
+    // Test-button women stay as they are (their records stay, so the button can dress them later).
+    let (keep_added, added): (Vec<_>, Vec<_>) = std::mem::take(&mut st.added_nude).into_iter().partition(|(p, _)| is_test_nude(*p));
+    let (keep_saved, mut saved): (Vec<_>, Vec<_>) = std::mem::take(&mut st.saved).into_iter().partition(|(p, _)| is_test_nude(*p));
+    st.added_nude = keep_added;
+    st.saved = keep_saved;
+    LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
+    if let Some((hp, upper_pieces)) = st.pov_hidden_upper.take() {
+        if let Some((_, list)) = saved.iter_mut().find(|(p, _)| *p == hp) {
+            for up in upper_pieces {
+                if !list.contains(&up) {
+                    list.push(up);
+                }
+            }
+        } else {
+            saved.push((hp, upper_pieces));
+        }
+    }
 
     // Collect distinct peds in order (Jason + Mandy) and build one atomic batch per ped:
     // all injected-nude removals first, then all saved original clothing additions.
@@ -1736,7 +2044,7 @@ fn enforce_keep_stripped(now_ms: u64) {
         let mut re_strip: Vec<Piece> = cur
             .iter()
             .copied()
-            .filter(|&p| piece_should_strip_for(p, t.level, t.is_female && t.profile.is_mandy))
+            .filter(|&p| piece_should_strip_ped(p, t.level, t.is_female, t.profile.is_mandy))
             .collect();
         let mut re_add = Vec::new();
         let mut stage_complete = false;
@@ -2118,9 +2426,31 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     }
 
     // 2) Drain queued the Xbox title native Type 1 feed toasts and Channel 7 native modal choice dialogs.
+    // Every notification carries the chosen character names and the player character's name
+    // (`intimacy-tuning.ini` [names]).
+    let (names, player) = if toasts.is_empty() {
+        (crate::tuning::Names::default(), None)
+    } else {
+        let player = crate::rva::active_protagonist().map(|p| match p {
+            crate::rva::ActiveProtagonist::Jason => crate::tuning::Protagonist::Jason,
+            crate::rva::ActiveProtagonist::Lucia => crate::tuning::Protagonist::Lucia,
+        });
+        (crate::tuning::names(), player)
+    };
     for msg in toasts {
-        let ok = unsafe { post_feed_toast_locked(&msg.title, &msg.body, msg.duration) };
-        if !ok {
+        // Only cancel our own previous Type 1 toast while it could still be live.
+        static LAST_TOAST: std::sync::Mutex<Option<(u32, u64)>> = std::sync::Mutex::new(None);
+        let last = LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((old, _)) = last.filter(|&(_, until)| now_ms < until) {
+            unsafe { dismiss_feed_toast_locked(old) };
+        }
+        let (title, body) = names.personalize(player, &msg.title.to_string_lossy(), &msg.body.to_string_lossy());
+        let (Ok(title), Ok(body)) = (CString::new(title), CString::new(body)) else { continue };
+        let handle = unsafe { post_feed_toast_locked(&title, &body, msg.duration) };
+        if handle != 0 {
+            let until = now_ms.saturating_add((msg.duration.clamp(1.5, 15.0) * 1000.0) as u64);
+            *LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((handle, until));
+        } else {
             tracing::debug!("intimacy: feed toast skipped (feed system not initialized yet)");
         }
     }
@@ -2471,13 +2801,53 @@ pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
     }
 }
 
+/// A ped in an ambient NPC scene that the game is deleting (`hook_destroy_ped`): drops every
+/// reference this module holds to it (protection, position/outfit locks, frozen tasks, queued
+/// clothing and entity commands), so nothing reads or writes it once it is freed. Runs on the
+/// game's thread inside `CPed::Destroy`: atomics and a `try_lock` only, never blocks.
+fn forget_destroyed_ped(ped: usize) {
+    if let Ok(mut l) = TEST_NUDE.lock() {
+        l.retain(|&p| p != ped);
+    }
+    clear_protected_scene_ped(ped);
+    clear_locked_pos_ped(ped);
+    clear_outfit_locked_ped(ped);
+    crate::mandy_sink::clear_frozen_task_ped(ped);
+    let Ok(mut st) = STATE.try_lock() else {
+        tracing::warn!("intimacy[npc_sex]: clothing state busy while ped={ped:#x} is deleted; its queued work stays");
+        return;
+    };
+    st.locked.retain(|l| l.ped != ped);
+    st.saved.retain(|(p, _)| *p != ped);
+    st.added_nude.retain(|(p, _)| *p != ped);
+    st.targets.retain(|t| t.ped != ped);
+    st.atomic_batches.retain(|b| b.ped != ped);
+    st.entity_cmds.retain(|c| match c {
+        EntityCmd::FreezeInPlace { ped: p }
+        | EntityCmd::Lock { ped: p, .. }
+        | EntityCmd::Move { ped: p, .. }
+        | EntityCmd::Unlock { ped: p, .. } => *p != ped,
+        EntityCmd::LockVehicle { .. } | EntityCmd::UnlockVehicle { .. } => true,
+    });
+}
+
 /// Detour of `CPed::Destroy(CPed* ped, u8 flag) -> u8` (`0x14124D700`).
 /// Single engine funnel for ALL 10 ped destruction sites — including the game's population/area
 /// cleanup sweep (`0x141AA60E0`) which bypasses `CEntity::QueueDestroy` (`0x1409EA7E0`) for
 /// `kind == 3` peds and previously deleted locked ambient car-sex clients 52ms into a scene.
 /// Returns `0` (native no-op/failed return handled cleanly by both `0x14138BBC5` and `0x141AA60E0`).
+///
+/// Exception: a ped in an *ambient* NPC scene (`npc_sex.rs`, random pedestrians) is let through.
+/// Not every caller handles the `0` (a `flag = 1` delete 50 ms into an NPC scene was followed by a
+/// null read crash), and nothing depends on keeping a random passer-by. VISF lets go of the ped
+/// first (`forget_destroyed_ped`, `crate::on_ambient_ped_destroyed`), then the game deletes it and
+/// the scene ends on the next frame.
 pub extern "win64" fn hook_destroy_ped(ped: usize, flag: u8) -> u8 {
-    if is_protected_scene_ped(ped) {
+    if is_protected_scene_ped(ped) && crate::is_ambient_actor(ped) {
+        crate::on_ambient_ped_destroyed(ped);
+        forget_destroyed_ped(ped);
+        tracing::info!("intimacy[npc_sex]: game deletes NPC scene ped={ped:#x} (flag={flag}); scene ends");
+    } else if is_protected_scene_ped(ped) {
         let n = BLOCKED_DESTROY_PED.fetch_add(1, Ordering::Relaxed);
         if n < 4 {
             tracing::info!(
@@ -2591,6 +2961,12 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
         let escort_work = crate::escort::has_script_work();
         let flirt_work = crate::flirt::has_script_work();
         let strip_club_work = crate::strip_club::has_script_work();
+        let finisher_work = crate::finisher::has_script_work();
+        let strangers_work = crate::strangers::has_script_work();
+        let cash_menu_work = crate::cash_menu::has_script_work();
+        let witness_work = crate::witness::has_script_work();
+        let cheer_work = crate::cheer::has_script_work();
+        let npc_sex_work = crate::npc_sex::has_script_work();
         if undress_work
             || bootycall_work
             || fappages_prompt_work
@@ -2598,6 +2974,12 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
             || escort_work
             || flirt_work
             || strip_club_work
+            || finisher_work
+            || strangers_work
+            || cash_menu_work
+            || witness_work
+            || cheer_work
+            || npc_sex_work
         {
             let entered = IN_HOOK.with(|f| {
                 if f.get() {
@@ -2629,6 +3011,26 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 if strip_club_work {
                     unsafe { crate::strip_club::pump_script_thread_locked(crate::now_ms()) };
                 }
+                if finisher_work {
+                    unsafe { crate::finisher::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if strangers_work {
+                    crate::strangers::pump_script_thread_locked(crate::now_ms());
+                }
+                if cash_menu_work {
+                    unsafe { crate::cash_menu::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if witness_work {
+                    unsafe { crate::witness::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if cheer_work {
+                    // SAFETY: script thread, natives lock held (this hook).
+                    unsafe { crate::cheer::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if npc_sex_work {
+                    // SAFETY: script thread, natives lock held (this hook).
+                    unsafe { crate::npc_sex::pump_script_thread_locked(crate::now_ms()) };
+                }
                 IN_HOOK.with(|f| f.set(false));
             }
         }
@@ -2644,6 +3046,19 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nude_means_bare_below_and_unreadable_outfits_never_count() {
+        let p = |slot| Piece { item: 1, variant: BASE_VARIANT, slot };
+        let shoes = 0xD7C6_BADD;
+        let pants = BOTTOMS_ONLY_SLOTS[0];
+        assert!(worn_is_nude(&[p(shoes), p(SLOT_FEMALE_GENITALS)], false));
+        assert!(worn_is_nude(&[p(SLOT_MALE_GENITALS)], false));
+        assert!(!worn_is_nude(&[p(pants), p(SLOT_FEMALE_GENITALS)], false), "covered");
+        assert!(!worn_is_nude(&[p(shoes)], false), "a dress or an unknown outfit");
+        assert!(worn_is_nude(&[p(shoes)], true) && !worn_is_nude(&[p(pants)], true), "Jason");
+        assert!(!worn_is_nude(&[], true), "nothing readable");
+    }
 
     #[test]
     fn female_nude_profiles_select_exact_streamed_genital_variants() {
@@ -2713,9 +3128,22 @@ mod tests {
     }
 
     #[test]
+    fn stripped_women_keep_jewellery_and_shoes_but_not_clothes() {
+        let (necklace, watch, shoes, pants, top) = (0x284F_1925, 0x7FE8_4E9E, 0xD7C6_BADD, BOTTOMS_ONLY_SLOTS[0], TOP_SLOTS[0]);
+        assert!(woman_keeps(necklace, StripLevel::Full, true, false) && woman_keeps(watch, StripLevel::Top, true, false));
+        assert!(woman_keeps(shoes, StripLevel::Full, false, true) && !woman_keeps(shoes, StripLevel::Full, true, false));
+        assert!(!woman_keeps(pants, StripLevel::Full, true, true) && !woman_keeps(top, StripLevel::Full, true, true));
+        assert!(!woman_keeps(watch, StripLevel::Full, false, false), "both off = full strip as before");
+        assert!(!woman_keeps(watch, StripLevel::StageLingerie, true, true), "stage outfits unchanged");
+    }
+
+    #[test]
     fn male_nude_profiles_and_42_slot_strip_cover_all_non_jason_males() {
         // 42-slot VICBBE FULL_NAKED_STRIP coverage (25 top/fullbody + 17 bottoms/accessories = 42)
         assert_eq!(TOP_SLOTS.len() + FULL_EXTRA_SLOTS.len(), 42);
+        for s in ACCESSORY_SLOTS.iter().chain(SHOE_SLOTS) {
+            assert!(TOP_SLOTS.contains(s) || FULL_EXTRA_SLOTS.contains(s), "{s:#x} is a strip slot");
+        }
         // Jason uses native genitals -> no synthetic add required
         assert!(required_male_pieces(MaleNudeProfile::jason_native(), &[], StripLevel::Full).is_empty());
         // All 4 non-Jason male genital profiles are whitelisted and required on Full / BottomsOnly
@@ -2798,5 +3226,32 @@ mod tests {
             assert!(!piece_should_strip_for(p, StripLevel::StageLingerie, true));
             assert!(piece_should_strip_for(p, StripLevel::Full, true));
         }
+    }
+
+    #[test]
+    fn pov_upper_hide_slots_match_verified_joaat32() {
+        use crate::math::joaat32;
+        for name in [
+            "bodyuppers",
+            "bodynipples",
+            "areolas",
+            "armpithair",
+            "bodyhair",
+            "chesthair",
+            "bodyhairchest",
+            "bodyhairtorso",
+            "bodyhairarms",
+            "bodyhairback",
+        ] {
+            let h = joaat32(name);
+            assert!(
+                POV_UPPER_HIDE_SLOTS.contains(&h),
+                "POV_UPPER_HIDE_SLOTS missing joaat32({name:?}) = {h:#010x}"
+            );
+        }
+        // Must NEVER touch lower body or male genitals!
+        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("bodylowers")));
+        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("male_genitals")));
+        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("genitalhair")));
     }
 }
