@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Multiple guests and new animations
+
+- Invite a contact through Fappages, then call someone on Pester. The first guest stays when the second arrives.
+- With two compatible guests nearby, choose **Spend Time** or press **F8** for **Pair**, **Trio**, or **Cancel**. Use clear, level ground indoors or outside. Beds also work.
+- **Pair** cycles through compatible two-person scenes. **Trio** uses only three-person scenes for the selected group.
+- Seven new packs add 20 positions, including foot play, a two-woman pack, and three trio packs.
+
 ### Vocal intensity
 
 - Choose **Soft**, **Normal** or **Wild** under **Pause → Mod Settings → Intimacy → Vocal Intensity**. Soft keeps the original voices. Normal is the default and adds occasional reactions as a scene progresses. Wild adds them earlier and more often.
