@@ -11,7 +11,9 @@
 
 ---
 
-## Current Features (v0.1.25-wip)
+## Current Features (v0.1.26-wip)
+
+**Multiple guests** — Invite two compatible contacts across phone apps. Use **Spend Time** or **Quick Start** (**F8** or **LB + D-pad Up** by default) to choose **Pair**, **Trio**, or **Cancel**. You can start on clear ground or at a bed.
 
 **Movable cameras** — During a scene, tap **LB + RB** or **F6** to cycle to either POV or Cinematic Close-Up. Release the bumpers, then look around with the **right stick** and zoom with **LT / RT**. On PC, use the mouse and scroll wheel.
 
@@ -157,14 +159,14 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 ### Option 1: Via BBC Mod Manager (Recommended)
 
 1. Download **`BBC-Mod-Manager.exe`** (`v0.3.16+`) from **[fxceless/bbc-mods Releases](https://github.com/fxceless/bbc-mods/releases)**.
-2. In Step 1, pick **VODKA** or **LARP** (BBC Mod Manager auto-detects both and lets you switch in 1 click) and click **Install** — this installs the universal DLL loader, VISF, and both `.panim` animation packs into the exact layout for VODKA or LARP automatically.
+2. In Step 1, pick **VODKA** or **LARP** (BBC Mod Manager auto-detects both and lets you switch in 1 click) and click **Install** — this installs the universal DLL loader, VISF, and all 22 animation packs into the exact layout for VODKA or LARP automatically.
 3. Open the **Mods** tab → **VISF (VI Sex Framework — WIP)** → turn on **Intimacy Framework**, then click **Apply Pester & Fappages UI Art Patch** and **Apply Mandy Areola Patch** right on the same tab (auto-detects your the Xbox title folder from `launcher-config.json` on VODKA or `game-dir.txt` on LARP).
 4. Click **Play** (or **Open VODKA** on VODKA to launch `vodka-launcher.exe`).
 
 ### Option 2: Standalone Manual Install (VISF Only — Zero Other Mods)
 
-1. Download **`VISF-v0.1.25-wip.zip`** from **[VISF Releases](../../releases)**. The ZIP includes everything needed for Strangers.
-2. Extract **`VISF-v0.1.25-wip.zip`** into your compatibility layer folder:
+1. Download **`VISF-v0.1.26-wip.zip`** from **[VISF Releases](../../releases)**. The ZIP includes everything needed for Strangers.
+2. Extract **`VISF-v0.1.26-wip.zip`** into your compatibility layer folder:
    - **VODKA (flat layout):** place `xinput1_4.dll` and `bbc_mods.dll` next to `vodka.exe` in your VODKA root folder, and keep `mods\intimacy\packs\...` in the VODKA root folder (or use **BBC Mod Manager** to install automatically).
    - **LARP:** extract directly into your LARP root folder (`bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `mods\intimacy\packs\...` — never replaces `bin\larp.exe`).
 3. Optional for other features — download and run **`Pester-UI-Patcher.exe`** for Pester portraits and Pester & Fappages icons, or **`Mandy-Areola-Patcher.exe`** for Mandy's skin texture.

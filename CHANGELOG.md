@@ -1,13 +1,13 @@
 # VISF Changelog
 
-## Unreleased
+## v0.1.26-wip (2026-12-22)
 
 ### Multiple guests and new animations
 
-- Invite a contact through Fappages, then call someone on Pester. The first guest stays when the second arrives.
-- With two compatible guests nearby, choose **Spend Time** or press **F8** for **Pair**, **Trio**, or **Cancel**. Use clear, level ground indoors or outside. Beds also work.
-- **Pair** cycles through compatible two-person scenes. **Trio** uses only three-person scenes for the selected group.
-- Seven new packs add 20 positions, including foot play, a two-woman pack, and three trio packs.
+- Call someone through Fappages, then invite another contact on Pester. Both guests can stay with you.
+- With two compatible guests nearby, choose **Spend Time** or use **Quick Start** (**F8** or **LB + D-pad Up** by default). Choose **Pair**, **Trio**, or **Cancel** on clear, level ground indoors or outside. Beds also work.
+- **Pair** uses two-person animations. **Trio** cycles only through three-person animations that match the group.
+- Seven packs add 20 positions, bringing the total to 162 across 22 packs. The new packs cover foot play, two-woman scenes, and three trio combinations.
 
 ### Vocal intensity
 
