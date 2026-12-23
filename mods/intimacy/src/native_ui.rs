@@ -291,14 +291,21 @@ pub fn open_companion_choice(
 }
 
 /// Queues opening the game's native Modal Choice Dialog for Street Escort client negotiation.
-pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
+pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32, walk_up: bool) {
     if is_modal_open() {
         return;
     }
-    if let Ok(a) = std::ffi::CString::new(format!("Car Session (Keep Outfit) - ${keep_outfit_usd}")) {
+    let body = if walk_up {
+        c"He walks up to you with an offer. Set your rate."
+    } else {
+        c"The driver rolls down his window and asks what you're offering. Set your rate:"
+    };
+    bbc_mods::pause_entries::set_label(TXT_STREET_BODY, Some(body));
+    let session = if walk_up { "Session" } else { "Car Session" };
+    if let Ok(a) = std::ffi::CString::new(format!("{session} (Keep Outfit) - ${keep_outfit_usd}")) {
         bbc_mods::pause_entries::set_label(TXT_STREET_KEEP_OUTFIT, Some(Box::leak(a.into_boxed_c_str())));
     }
-    if let Ok(o) = std::ffi::CString::new(format!("Car Session (Naked) - ${naked_usd}")) {
+    if let Ok(o) = std::ffi::CString::new(format!("{session} (Naked) - ${naked_usd}")) {
         bbc_mods::pause_entries::set_label(TXT_STREET_NAKED, Some(Box::leak(o.into_boxed_c_str())));
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
@@ -318,7 +325,7 @@ pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
 }
 
 /// Queues opening the game's native Modal Choice Dialog for Jason's Club or Street Flirt interaction.
-pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
+pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>, approached: bool) {
     if is_modal_open() {
         return;
     }
@@ -337,17 +344,23 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
         (true, _) => c"CLUB FLIRT",
         (false, _) => c"VICE CITY FLIRT",
     };
-    let body_cstr: &'static std::ffi::CStr = if is_club {
+    let body_cstr: &'static std::ffi::CStr = if approached {
+        c"She walks up to you with a smile. How do you respond?"
+    } else if is_club {
         c"She catches your eye across the club floor. How do you make your move?"
     } else {
         c"You catch her eye on the street. Shoot your shot:"
     };
-    let smooth_cstr: &'static std::ffi::CStr = if is_club {
+    let smooth_cstr: &'static std::ffi::CStr = if approached {
+        c"Play It Smooth — Offer Her a Drink"
+    } else if is_club {
         c"Smooth Line — Offer a Drink & Invite Her Out"
     } else {
         c"Smooth Compliment — Spit Game & Invite Her"
     };
-    let bold_cstr: &'static std::ffi::CStr = if is_club {
+    let bold_cstr: &'static std::ffi::CStr = if approached {
+        c"Be Bold — Invite Her Back to Yours"
+    } else if is_club {
         c"Bold Move — Ask to Take Her Straight Home"
     } else {
         c"Bold Move — Invite Her Straight Back to Yours"
@@ -677,6 +690,15 @@ fn take_choice_for_kind(expected_kind: u8) -> Option<KitchenChoice> {
         CHOICE_NUDE => Some(KitchenChoice::Nude),
         CHOICE_DECLINE => Some(KitchenChoice::Decline),
         _ => None,
+    }
+}
+
+/// Cancel only the dialog this interaction owns, including any undelivered choice.
+pub(super) fn cancel_offer_modal(street: bool) {
+    let expected = if street { MODAL_KIND_STREET } else { MODAL_KIND_FLIRT };
+    if MODAL_KIND.load(Ordering::Acquire) == expected {
+        dismiss_kitchen_choice_modal();
+        PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     }
 }
 
