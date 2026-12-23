@@ -122,9 +122,14 @@ CORRECTIONS = {
     "3PMissionaryF1_S3": {0: (.003, .049, 0), 2: (-.040, 0, 0)},
     "3PProneSexF1GropingF2_S3": {0: (.007, .005, 0), 1: (-.045, 0, 0)},
     "3PTripleKiss": {0: (0, -.0138, 0), 1: (.0006, .0065, 0), 2: (-.0007, .0073, 0)},
-    "FlufyfoxOstimDoublebjmmf_1": {0: (-.10, .035, 0), 2: (.10, .035, 0)},
-    "FlufyfoxOstimDoublebjmmf_3": {0: (-.10, .035, 0), 2: (.055, .055, 0)},
-    "BillyyExt_B_B_3pSquatServ_2": {0: (.05, .05, 0), 2: (-.05, .05, 0)},
+    # MMF uses M, F, M in the binary. Preserve the space between both guests.
+    "FlufyfoxOstimDoublebjmmf_1": {0: (-0.045, 0.004, 0), 2: (0.071, 0.002, 0)},
+    "FlufyfoxOstimDoublebjmmf_3": {0: (-0.059, 0.052, 0), 2: (0.019, -0.014, 0)},
+    "BillyyExt_B_B_3pSquatServ_2": {0: (-0.004, 0.028, 0), 2: (-0.012, 0.053, 0)},
+    # FFF. Entwined uses a -90 degree scene yaw, so corrections are local.
+    "FlufyfoxOstim3girlssleep_1": {1: (0.010, 0.032, 0)},
+    "BillyyExt_B_B_L3pOrgy2_2": {0: (0.011, 0.005, 0), 1: (-0.024, -0.005, 0)},
+    "BillyyExt_B_B_L3pOrgy1_2": {1: (-0.011, -0.041, 0), 2: (0.045, -0.135, 0)},
     "_FJ-DragoHoldingFeet_S2": {1: (0, .042, 0)},
     "BillyyExt_B_B_FJ_3": {1: (0, -.13, .035)},
     "AnubsAdultFootjob_3": {1: (0, .075, 0)},
@@ -161,6 +166,53 @@ POSE_TRIMS = {
         0: {"Neck0": (-.02, -.15, 17.68), "Head": (.06, .01, 4.81)},
         1: {"Neck0": (6.59, -2.53, .36), "Head": (12.19, 1.88, .91)},
         2: {"Neck0": (-6.29, 1.74, .82), "Head": (-11.39, -1.77, 1.46)},
+    },
+    # MMF. Balance the kneeling height against knee and foot support.
+    "FlufyfoxOstimDoublebjmmf_1": {
+        1: {"L_Thigh": (-0.11, -7.35, -15.15), "L_Calf": (0.44, -3.35, 19.00),
+            "L_Foot": (0, -0.61, -1.18), "R_Thigh": (0.11, 7.34, -15.10),
+            "R_Calf": (-0.49, 3.29, 19.00), "R_Foot": (0, 0.65, -1.26)},
+    },
+    "FlufyfoxOstimDoublebjmmf_3": {
+        1: {"L_Thigh": (-0.05, -2.42, -5.24), "L_Calf": (-0.20, -2.79, 9.16),
+            "L_Foot": (0, 0.24, 1.25), "R_Thigh": (0.05, 2.40, -5.19),
+            "R_Calf": (0.21, 2.79, 9.13), "R_Foot": (0, -0.25, 1.29)},
+    },
+    "BillyyExt_B_B_3pSquatServ_2": {
+        1: {"L_Thigh": (0.01, -5.98, -9.25), "L_Calf": (-1.36, -6.70, 14.53),
+            "L_Foot": (0, 0.54, -1.70), "R_Thigh": (-0.03, 3.39, -10.75),
+            "R_Calf": (1.02, 4.15, 16.48), "R_Foot": (0, -0.37, -1.89)},
+    },
+    # FFF. Allow for the different arm reach and head clearance on FR1.
+    "FlufyfoxOstim3girlssleep_1": {
+        0: {"L_UpperArm": (-0.87, 6.00, -7.73), "L_Forearm": (0.05, 8.73, 6.12)},
+        1: {"L_UpperArm": (-0.55, 2.16, 0.28), "L_Forearm": (-0.02, 4.45, 6.52),
+            "R_UpperArm": (0.47, -3.90, -0.96), "R_Forearm": (-0.10, -5.45, -5.87)},
+        2: {"R_UpperArm": (0.55, -3.04, -7.78), "R_Forearm": (-0.04, -4.83, 2.52),
+            "L_UpperArm": (0.38, -1.84, 2.29), "L_Forearm": (-0.26, -7.68, 16.00)},
+    },
+    "BillyyExt_B_B_L3pOrgy2_2": {
+        1: {"L_UpperArm": (0.58, 11.65, 4.59), "L_Forearm": (0, -4.75, -11.11),
+            "R_UpperArm": (0.33, -2.08, -7.90), "R_Forearm": (-0.01, -2.76, 2.51)},
+        2: {"R_UpperArm": (0.65, -2.20, -2.96), "R_Forearm": (-0.04, -6.73, -4.31),
+            "L_UpperArm": (-0.73, 5.64, 11.03), "L_Forearm": (-0.02, 8.12, -13.22),
+            "L_Thigh": (0.61, -6.34, 6.85), "L_Calf": (0.88, 6.35, 7.51),
+            "L_Foot": (0, -0.32, -5.87)},
+    },
+    "BillyyExt_B_B_L3pOrgy1_2": {
+        0: {"L_Thigh": (-0.04, -0.43, 4.48), "L_Calf": (0.21, -0.73, 1.24),
+            "L_Foot": (0, -0.15, 0.02), "R_Thigh": (0.09, 1.66, 0.52),
+            "R_Calf": (0.57, 2.31, -0.53), "R_Foot": (0, -0.43, -0.15),
+            "L_UpperArm": (-0.02, 0.55, -9.58), "L_Forearm": (-0.06, 1.73, -13.11),
+            "R_UpperArm": (0.65, 5.01, -3.81), "R_Forearm": (0.03, -7.17, -9.56),
+            "Neck0": (0.01, -0.17, -5.26), "Head": (0.01, 0, -0.13)},
+        1: {"L_Thigh": (0.18, -3.67, 0.51), "L_Calf": (-0.05, 2.29, 6.02),
+            "L_Foot": (0, -0.53, 0.31), "R_Thigh": (0.04, 4.33, -1.14),
+            "R_Calf": (0.16, 1.36, 2.83), "R_Foot": (0, 0.29, 0.50)},
+        2: {"Neck0": (-0.61, 3.08, 8.41), "Head": (-1.17, -0.31, -5.08),
+            "L_Thigh": (-0.65, -6.71, 0.22), "L_Calf": (-0.01, -11.27, 1.14),
+            "L_Foot": (0, 0.56, -0.26), "R_Thigh": (0.03, 8.85, 4.20),
+            "R_Calf": (0.23, 1.34, -0.94), "R_Foot": (0, 0.41, 0.67)},
     },
 }
 

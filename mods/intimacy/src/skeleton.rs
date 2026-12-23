@@ -27,6 +27,9 @@ use crate::rva::{
     RVA_SMH_PACK_BBOX, base, bone_index_from_tag, entity_skeleton, is_ped_live, is_valid_ptr, rd,
 };
 
+#[path = "guest_fit.rs"]
+mod guest_fit;
+
 pub static ORIG_SKEL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_SMH_UPDATE_BBOX: AtomicUsize = AtomicUsize::new(0);
@@ -780,6 +783,7 @@ struct ActorPoseSlot {
 }
 
 struct DriverState {
+    guest_fit: guest_fit::Fit,
     base_anchor: Vec3,
     base_anchor_yaw: f32,
     scene_offset: Vec3,
@@ -855,6 +859,7 @@ impl DriverState {
 }
 
 static DRIVER: Mutex<DriverState> = Mutex::new(DriverState {
+    guest_fit: guest_fit::Fit::EMPTY,
     base_anchor: Vec3::ZERO,
     base_anchor_yaw: 0.0,
     scene_offset: Vec3::ZERO,
@@ -1878,6 +1883,7 @@ fn resolve_spine_chain(skel: usize) -> [i32; 5] {
 /// Starts or switches the active stage on the Runtime Skeleton Pose Driver.
 #[allow(clippy::too_many_arguments)]
 pub fn set_stage(
+    stage_id: &str,
     anchor: Vec3,
     anchor_yaw: f32,
     peds: &[usize],
@@ -1921,6 +1927,7 @@ pub fn set_stage(
 
     let Ok(mut st) = DRIVER.lock() else { return false };
     let prev_t = st.time_secs;
+    let next_fit = guest_fit::Fit::begin(&st, stage_id, baked_alignment, peds, actor_clips, crossfade);
     let prev_blend = smoothstep(st.blend);
     let butt_strength = butt_jiggle_strength() as f32 * 0.01;
     let cur_oral = st.prev_oral_mouth_open + (st.oral_mouth_open - st.prev_oral_mouth_open) * prev_blend;
@@ -2156,6 +2163,7 @@ pub fn set_stage(
         for slot in &EXPR_DOF_MATCHES { slot.store(0, Ordering::Relaxed); }
     }
 
+    st.guest_fit = next_fit;
     ACTIVE.store(true, Ordering::Release);
     true
 }
@@ -2176,6 +2184,8 @@ pub fn advance_clock(dt_secs: f32, speed: f32) {
                 BLEND_ACTIVE.store(false, Ordering::Release);
             }
         }
+        let (time, blend) = (st.time_secs, st.blend);
+        st.guest_fit.update(time, blend);
         let open = st.prev_oral_mouth_open + (st.oral_mouth_open - st.prev_oral_mouth_open) * smoothstep(st.blend);
         ORAL_MOUTH_OPEN_BITS.store(open.to_bits(), Ordering::Release);
         crate::face::set_anim_time(st.time_secs);
@@ -2430,6 +2440,7 @@ pub fn clear() {
         st.oral_role = OralRole::None;
         st.contact_mode = ContactMode::Vaginal;
         st.baked_alignment = false;
+        st.guest_fit = guest_fit::Fit::EMPTY;
         st.depth_limit_m = 0.145;
         st.breast_phys.reset();
         st.butt_phys.reset();
@@ -2988,6 +2999,7 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
     let total = unsafe { rd::<i32>(skel + 0x1D4) }.unwrap_or(0);
     let split = part0.clamp(0, total);
     let u0 = unsafe { rebuild_object_matrices_range(skel, 0, split) };
+    let mut measure_guest = false;
     if let Ok(mut st) = DRIVER.lock() {
         if !st.actors[idx].as_ref().is_some_and(|a| a.skel == skel) {
             drop(st);
@@ -2999,6 +3011,7 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
         } else {
             unsafe { apply_live_surface_clearance(skel, idx, &mut st) };
         }
+        measure_guest = st.guest_fit.pending(idx);
         unsafe { publish_actor_torso_capsule(skel, idx, &st) };
         // Baked `.panim` clips (v2) already contain periodic C-infinity zero-spaghetti keyframe
         // fixes for arms and legs, so skip Round 4's per-frame arm/leg flinging to match verified
@@ -3027,6 +3040,11 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
         }
     }
     let u1 = unsafe { rebuild_object_matrices_range(skel, split, total) };
+    if measure_guest {
+        if let Ok(mut st) = DRIVER.try_lock() {
+            unsafe { guest_fit::observe(&mut st, skel, idx) };
+        }
+    }
     let unremapped_total = u0 + u1;
     if unremapped_total > 0 {
         UNREMAPPED_PARENTS[idx].store(unremapped_total, Ordering::Relaxed);
@@ -3192,6 +3210,9 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             }
         };
 
+        if actor_idx == 1 {
+            q_final = st.guest_fit.adjusted(&actor.arm_rig, rb.bone_idx, q_final);
+        }
         if rb.bone_hash == h_spine2 {
             q_final = q_final.mul(Quat::from_axis_angle(axis_z, breath_rad * 0.55)).normalize();
         } else if rb.bone_hash == h_spine3 {
@@ -7216,6 +7237,21 @@ pub extern "C" fn hook_skel_update(skel: usize) {
 
 /// Reads the live object-space translation `obj[slot].t` for `bone_idx` from `skel`.
 unsafe fn read_bone_obj_translation(skel: usize, bone_idx: i32) -> Option<Vec3> {
+    let obj_t = unsafe { object_slot(skel, bone_idx)? } + 0x10;
+    let t = unsafe { rd::<[f32; 3]>(obj_t)? };
+    Some(Vec3::new(t[0], t[1], t[2]))
+}
+
+unsafe fn read_object_qt(skel: usize, bone_idx: i32) -> Option<(Quat, Vec3)> {
+    let p = unsafe { object_slot(skel, bone_idx)? };
+    let q = unsafe { rd::<[f32; 4]>(p)? };
+    let t = unsafe { rd::<[f32; 3]>(p + 0x10)? };
+    let norm: f32 = q.iter().map(|v| v*v).sum();
+    if !(0.9..1.1).contains(&norm) { return None; }
+    Some((Quat::new(q[0], q[1], q[2], q[3]).normalize(), Vec3::new(t[0], t[1], t[2])))
+}
+
+unsafe fn object_slot(skel: usize, bone_idx: i32) -> Option<usize> {
     if bone_idx < 0 || !is_valid_ptr(skel) {
         return None;
     }
@@ -7231,9 +7267,7 @@ unsafe fn read_bone_obj_translation(skel: usize, bone_idx: i32) -> Option<Vec3> 
     if slot < 0 || (slot as i32) >= active_slots {
         return None;
     }
-    let obj_t = pose_buf + n * 0x30 + 0x30 + (slot as usize) * 0x30 + 0x10;
-    let t = unsafe { rd::<[f32; 3]>(obj_t)? };
-    Some(Vec3::new(t[0], t[1], t[2]))
+    Some(pose_buf + n * 0x30 + 0x30 + (slot as usize) * 0x30)
 }
 
 /// Computes object-space `[min, max]` across all active core bones (`0..part0_count`) of `skel`.

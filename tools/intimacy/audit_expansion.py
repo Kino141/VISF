@@ -1,5 +1,6 @@
 """Read back candidate PANM files and plot fixed-camera, consecutive rig samples.
 Run on an isolated expansion output directory. Requires numpy and Pillow.
+For a read-only numeric report, run audit_expansion.py --lucia PATH_TO_PACKS.
 """
 import json
 import struct
@@ -19,12 +20,17 @@ def trio_landmarks(frames, bind, rig, rot, origin):
         name = "SKEL_" + bone
         return np.array([hk.v_add(f[name][0], hk.q_rot(f[name][1], offset)) for f in frames]) @ rot + origin
 
-    result = {"mouth": point("Head", hk.FR1_MOUTH_IN_HEAD if rig else hk.MR1_MOUTH_IN_HEAD)}
+    result = {"mouth": point("Head", hk.FR1_MOUTH_IN_HEAD if rig else hk.MR1_MOUTH_IN_HEAD),
+              "origin": np.asarray(origin),
+              "rig": rig, "root_z": origin[2]}
     if rig:
         result["anchor"] = point("Pelvis", hk.FR1_VAGINA_IN_PELVIS)
     else:
         chain = np.array([hk.eval_penis_chain(*f["SKEL_Pelvis"], 0.) for f in frames])
+        result["start"] = chain[:, 0] @ rot + origin
+        result["end"] = chain[:, 1] @ rot + origin
         result["anchor"] = (.65 * chain[:, 0] + .35 * chain[:, 1]) @ rot + origin
+        result["midpoint"] = (.5 * chain[:, 0] + .5 * chain[:, 1]) @ rot + origin
     for side in ("L_", "R_"):
         knuckles = []
         for digit in "1234":
@@ -35,14 +41,24 @@ def trio_landmarks(frames, bind, rig, rot, origin):
     return result
 
 
+def thigh_distance(point, actor):
+    """Distance to the closest point on the right thigh segment, per frame."""
+    u = point - actor["R_Thigh"]
+    v = actor["R_Calf"] - actor["R_Thigh"]
+    t = np.clip((u*v).sum(1) / (v*v).sum(1), 0., 1.)
+    return np.linalg.norm(u - v*t[:, None], axis=1)
+
+
+def support_height(actor):
+    return np.min([path[:, 2] - RADII[name.split("_")[-1]] - hk.TARGET_FLOOR_Z
+                   for name, path in actor.items() if name.split("_")[-1] in RADII], axis=0)
+
+
 def check_trio(stage, actors, marks):
     # Regression limits on the reference rigs, in metres. Preserve authored
     # movement within the loop. These are read-only checks on the binary output.
-    for actor in actors:
-        floor = min(path[:, 2].min() - RADII[name.split("_")[-1]]
-                    for name, path in actor.items() if name.split("_")[-1] in RADII)
-        if abs(floor - hk.TARGET_FLOOR_Z) > .001:
-            raise ValueError(f"{stage}: support point is off the floor")
+    if any(abs(support_height(actor).min()) > .001 for actor in actors):
+        raise ValueError(f"{stage}: support point is off the floor")
     a, b, c = marks
     if stage == "01_reclining_kiss":
         gaps = [a["mouth"] - b["mouth"]]
@@ -50,10 +66,7 @@ def check_trio(stage, actors, marks):
         gaps = [(b["L_palm"] + c["R_palm"]) * .5 - a["anchor"]]
     elif stage == "03_face_to_face":
         gaps = [a["anchor"] - b["anchor"]]
-        u = a["L_palm"] - actors[1]["R_Thigh"]
-        v = actors[1]["R_Calf"] - actors[1]["R_Thigh"]
-        t = np.clip((u*v).sum(1) / (v*v).sum(1), 0., 1.)
-        if np.linalg.norm(u - v*t[:, None], axis=1).min() < .10:
+        if thigh_distance(a["L_palm"], actors[1]).min() < .10:
             raise ValueError(f"{stage}: palm intersects the thigh")
     elif stage == "04_prone":
         gaps = [a["anchor"] - c["anchor"]]
@@ -65,6 +78,99 @@ def check_trio(stage, actors, marks):
     if distances.mean() > .032 or distances.max() > .05:
         raise ValueError(f"{stage}: review reference contact")
     print(f"{stage}: mean {distances.mean()*100:.2f} cm, peak {distances.max()*100:.2f} cm")
+
+
+# File order differs from the MMF pack label. Lucia occupies slot 1 in both.
+LUCIA_PACKS = {
+    "threesome_mmf": ((0, 1, 0), ("01_kneeling_together", "02_kneeling_turn", "03_low_squat")),
+    "threesome_fff": ((1, 1, 1), ("01_entwined", "02_three_together", "03_close_embrace")),
+}
+
+
+def lucia_metrics(stage, actors, marks):
+    """Keep contact error separate from clearance. All input distances are metres."""
+    a, b, c = marks
+    contacts, clearance = {}, {}
+    if stage == "01_kneeling_together":
+        contacts["left palm"] = b["L_palm"] - a["anchor"]
+        contacts["right palm"] = b["R_palm"] - c["anchor"]
+    elif stage == "02_kneeling_turn":
+        contacts["left palm"] = b["L_palm"] - a["anchor"]
+        contacts["face"] = b["mouth"] - c["midpoint"]
+    elif stage == "03_low_squat":
+        contacts["right palm"] = b["R_palm"] - a["anchor"]
+        contacts["left palm"] = b["L_palm"] - c["anchor"]
+    elif stage == "01_entwined":
+        # Resting pose. A small distance can indicate collision, not good contact.
+        clearance["palm/thigh"] = thigh_distance(a["L_palm"], actors[2]), .10
+        heads = np.linalg.norm(actors[0]["Head"] - actors[1]["Head"], axis=1)
+        clearance["head/head"] = heads, 2 * RADII["Head"]
+    elif stage == "02_three_together":
+        contacts["slot 0/2"] = a["mouth"] - c["anchor"]
+        contacts["slot 1/2"] = b["mouth"] - c["mouth"]
+        clearance["palm/head"] = np.linalg.norm(c["R_palm"] - actors[1]["Head"], axis=1), RADII["Head"]
+    elif stage == "03_close_embrace":
+        contacts["slot 0/1"] = a["mouth"] - b["anchor"]
+        contacts["slot 2/0"] = c["mouth"] - a["anchor"]
+        clearance["palm/thigh"] = thigh_distance(a["L_palm"], actors[1]), .10
+    else:
+        raise ValueError(f"Missing reference points for {stage}")
+    return contacts, clearance
+
+
+def check_lucia_stage(pack, row, actors, marks, count):
+    stage = row["id"]
+    rigs = LUCIA_PACKS[pack][0]
+    if tuple(m["rig"] for m in marks) != rigs or not row.get("baked_alignment"):
+        raise ValueError(f"{stage}: unexpected rig order or alignment mode")
+    contacts, clearance = lucia_metrics(stage, actors, marks)
+    print(f"{stage} ({count} frames)")
+    # Check the full cycle. A single planted frame can hide a floating pose.
+    heights = np.stack([support_height(actor) for actor in actors])
+    review = bool(np.abs(heights.min(axis=1)).max() > .001 or heights.max() > .015)
+    print(f"  Peak support gap (slots 0/1/2): " + " / ".join(f"{100*h.max():.2f}" for h in heights))
+    if pack == "threesome_mmf":
+        dz = [100 * (marks[1]["root_z"] - marks[i]["root_z"]) for i in (0, 2)]
+        print(f"  Slot 1 root Z relative to 0 and 2: {dz[0]:+.2f}, {dz[1]:+.2f}")
+    if "left palm" in contacts and "right palm" in contacts:
+        # A shared translation cannot change either span.
+        a, b, c = marks
+        hands = np.linalg.norm(b["L_palm"] - b["R_palm"], axis=1)
+        targets = np.linalg.norm(a["anchor"] - c["anchor"], axis=1)
+        print(f"  Mean span: palms {100*hands.mean():.2f}, targets {100*targets.mean():.2f}")
+    for label, delta in contacts.items():
+        # Use the existing trio review limits independently on each side.
+        dist = np.linalg.norm(delta, axis=1)
+        over = np.count_nonzero(dist > .05)
+        review |= bool(dist.mean() > .032 or over)
+        z = 100 * delta[:, 2]
+        print(f"  {label}: mean {100*dist.mean():.2f}, peak {100*dist.max():.2f}, "
+              f"Z {z.mean():+.2f} [{z.min():+.2f}, {z.max():+.2f}], over 5 cm {over}/{count}")
+    for label, (dist, limit) in clearance.items():
+        under = np.count_nonzero(dist < limit)
+        review |= bool(under)
+        print(f"  {label}: minimum {100*dist.min():.2f}, below {100*limit:.1f} cm "
+              f"{under}/{count} (approximate clearance)")
+    return review
+
+
+def report_lucia(root):
+    """Report every stage, even when the first one needs review. Never write clips."""
+    flagged = []
+    print("Reference rigs only. Distances in cm. Negative Z means below target.")
+    for pack, (_, stages) in LUCIA_PACKS.items():
+        meta = json.loads((root / pack / "pack.json").read_bytes())
+        rows = meta["stages"]
+        if sorted(row["id"] for row in rows) != sorted(stages):
+            raise ValueError(f"{pack}: unexpected stage list")
+        for row in rows:
+            stage = row["id"]
+            marks = []
+            actors, count, _, _ = read(root / pack / row["file"], marks)
+            if check_lucia_stage(pack, row, actors, marks, count):
+                flagged.append(stage)
+    print(f"Review: {', '.join(flagged) or 'none'}")
+    return flagged
 
 
 def read(path, landmarks=None):
@@ -140,10 +246,12 @@ def main(root, out):
     for pack in PACKS:
         meta = json.loads((root/pack/"pack.json").read_text())
         for row in meta["stages"]:
-            landmarks = [] if pack == "threesome_mff" else None
+            landmarks = [] if pack == "threesome_mff" or pack in LUCIA_PACKS else None
             actors, count, fps, turn = read(root/pack/row["file"], landmarks)
-            if landmarks is not None:
+            if pack == "threesome_mff":
                 check_trio(row["id"], actors, landmarks)
+            elif pack in LUCIA_PACKS and check_lucia_stage(pack, row, actors, landmarks, count):
+                raise ValueError(f"{pack}/{row['id']}: review reference alignment")
             xyz = np.stack([v for a in actors for v in a.values()])
             motion = np.linalg.norm(xyz-np.roll(xyz, 1, axis=1), axis=2).max(axis=0)
             peak = int(motion.argmax())
@@ -160,4 +268,6 @@ def main(root, out):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--lucia":
+        sys.exit(int(bool(report_lucia(Path(sys.argv[2])))))
     main(*map(Path, sys.argv[1:]))

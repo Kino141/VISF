@@ -1,5 +1,16 @@
 # VISF Changelog
 
+## v0.1.28-wip (2026-12-23)
+
+### Lucia trio alignment
+
+- With two male guests, Lucia now adjusts her reach to each guest in **Kneeling Together**, **Kneeling Turn**, and **Low Squat**. The adjustment follows the guest when the two switch sides.
+- With two female guests, **Entwined**, **Three Together**, and **Close Embrace** have revised hand placement, head spacing, and floor contact.
+
+Close the game before updating. Install both DLLs and the updated animation packs together. For LARP, extract the ZIP into the launcher folder. For VODKA, place both DLLs from `bin` beside `vodka.exe` and copy the `mods` folder into the same directory. BBC Mod Manager users can update the universal package through the manager.
+
+Download **`VISF-v0.1.28-wip.zip`** for standalone installation.
+
 ## v0.1.27-wip (2026-12-23)
 
 ### Strangers, physics controls and wall alignment
