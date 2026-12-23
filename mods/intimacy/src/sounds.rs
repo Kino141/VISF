@@ -14,6 +14,10 @@
 //! - **Barks** mix into the scene voices: at each of an actor's voice beats, `bark_mix` is the
 //!   chance a file from the folder plays instead of the game's own line ([`try_bark`]).
 //!
+//! Barks and climaxes are per voice (`crate::voice`): `barks_lucia` / `_jason` / `_woman` / `_man`
+//! and `climax_*` the same, so each person in the scene uses their own folder whatever their role.
+//! The old `barks_female` / `barks_male` / `climax_female` / `climax_male` keys feed Lucia / Jason.
+//!
 //! Decoding goes through Windows Media Foundation (`mfplat.dll` / `mfreadwrite.dll`, loaded at
 //! run time, so the DLL still loads where they are missing) on a loader thread; playback is a
 //! small stereo `waveOut` mixer on its own thread (44.1 kHz), like `slap.rs`.
@@ -27,6 +31,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
+
+/// Whose voice (`crate::voice::Voice`); `Voice` here is the mixer's playing sound.
+use crate::voice::Voice as Speaker;
 
 const RATE: u32 = 44_100;
 
@@ -94,16 +101,28 @@ const SLOTS: &[Slot] = &[
         comment: "Next / previous position (stage or pack) during a scene.",
     },
     Slot {
-        key: "climax_male",
+        key: "climax_lucia",
         kind: Kind::OneShot,
-        default: "climax_male",
-        comment: "He finishes (with his yell).",
+        default: "climax_lucia",
+        comment: "Lucia finishes, or answers when her partner does (with her yell). Was climax_female.",
     },
     Slot {
-        key: "climax_female",
+        key: "climax_jason",
         kind: Kind::OneShot,
-        default: "climax_female",
-        comment: "Her answer when he finishes (with her yell).",
+        default: "climax_jason",
+        comment: "Jason finishes, or answers when his partner does (with his yell). Was climax_male.",
+    },
+    Slot {
+        key: "climax_woman",
+        kind: Kind::OneShot,
+        default: "climax_woman",
+        comment: "Any other woman in your scene finishes or answers (a date, a client, a stranger, ...).",
+    },
+    Slot {
+        key: "climax_man",
+        kind: Kind::OneShot,
+        default: "climax_man",
+        comment: "Any other man in your scene finishes or answers (a client, a stranger, ...).",
     },
     Slot {
         key: "scene_end",
@@ -118,16 +137,28 @@ const SLOTS: &[Slot] = &[
         comment: "Cash comes in: a scene payout, a client, a pole show or lap dance.",
     },
     Slot {
-        key: "barks_male",
+        key: "barks_lucia",
         kind: Kind::Bark,
-        default: "barks_male",
-        comment: "His voice during a scene: mixed at random with the game's own lines (bark_mix).",
+        default: "barks_lucia",
+        comment: "Lucia's voice in a scene, whoever she is with: mixed at random with her game lines (bark_mix).\n; Was barks_female.",
     },
     Slot {
-        key: "barks_female",
+        key: "barks_jason",
         kind: Kind::Bark,
-        default: "barks_female",
-        comment: "Her voice during a scene: mixed at random with the game's own lines (bark_mix).",
+        default: "barks_jason",
+        comment: "Jason's voice in a scene, whoever he is with: mixed at random with his game lines (bark_mix).\n; Was barks_male.",
+    },
+    Slot {
+        key: "barks_woman",
+        kind: Kind::Bark,
+        default: "barks_woman",
+        comment: "Any other woman's voice in your scene (Lucia with a woman, Jason with a woman, ...).",
+    },
+    Slot {
+        key: "barks_man",
+        kind: Kind::Bark,
+        default: "barks_man",
+        comment: "Any other man's voice in your scene (Jason with a man, Lucia with a man, ...).",
     },
 ];
 
@@ -141,22 +172,76 @@ pub enum Event {
     LapDance = 4,
     SceneStart = 5,
     StageChange = 6,
-    ClimaxMale = 7,
-    ClimaxFemale = 8,
-    SceneEnd = 9,
-    Paid = 10,
-    BarksMale = 11,
-    BarksFemale = 12,
+    ClimaxLucia = 7,
+    ClimaxJason = 8,
+    ClimaxWoman = 9,
+    ClimaxMan = 10,
+    SceneEnd = 11,
+    Paid = 12,
+    BarksLucia = 13,
+    BarksJason = 14,
+    BarksWoman = 15,
+    BarksMan = 16,
 }
+
+/// Every event, in [`SLOTS`] order.
+const EVENTS: [Event; SLOT_COUNT] = [
+    Event::EscortAccept,
+    Event::Twerk,
+    Event::LuciaEmote,
+    Event::PoleDance,
+    Event::LapDance,
+    Event::SceneStart,
+    Event::StageChange,
+    Event::ClimaxLucia,
+    Event::ClimaxJason,
+    Event::ClimaxWoman,
+    Event::ClimaxMan,
+    Event::SceneEnd,
+    Event::Paid,
+    Event::BarksLucia,
+    Event::BarksJason,
+    Event::BarksWoman,
+    Event::BarksMan,
+];
 
 impl Event {
     fn slot(self) -> &'static Slot {
         &SLOTS[self as usize]
     }
+
+    /// `climax_<voice>`.
+    pub const fn climax(v: Speaker) -> Self {
+        match v {
+            Speaker::Lucia => Self::ClimaxLucia,
+            Speaker::Jason => Self::ClimaxJason,
+            Speaker::Woman => Self::ClimaxWoman,
+            Speaker::Man => Self::ClimaxMan,
+        }
+    }
+
+    /// `barks_<voice>`.
+    pub const fn barks(v: Speaker) -> Self {
+        match v {
+            Speaker::Lucia => Self::BarksLucia,
+            Speaker::Jason => Self::BarksJason,
+            Speaker::Woman => Self::BarksWoman,
+            Speaker::Man => Self::BarksMan,
+        }
+    }
 }
 
-const SLOT_COUNT: usize = 13;
+const SLOT_COUNT: usize = 17;
 const _: () = assert!(SLOTS.len() == SLOT_COUNT);
+
+/// Old keys from before entries were per voice. They only ever played on Lucia / Jason, so they
+/// now feed those entries, unless the new key was changed from its default.
+const LEGACY_KEYS: [(&str, Event); 4] = [
+    ("barks_female", Event::BarksLucia),
+    ("barks_male", Event::BarksJason),
+    ("climax_female", Event::ClimaxLucia),
+    ("climax_male", Event::ClimaxJason),
+];
 
 /// The loop entries, each with its own mixer channel (1..).
 const LOOPS: [Event; 3] = [Event::Twerk, Event::PoleDance, Event::LapDance];
@@ -193,6 +278,7 @@ fn parse_config(text: &str) -> (Config, Vec<String>) {
     let mut c = Config::default();
     let mut problems = Vec::new();
     let mut in_sounds = false;
+    let mut legacy: Vec<(Event, String)> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
         let line = raw.split(';').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -227,8 +313,17 @@ fn parse_config(text: &str) -> (Config, Vec<String>) {
             },
             _ => match SLOTS.iter().position(|s| s.key == key) {
                 Some(i) => c.entries[i] = v.to_owned(),
-                None => problems.push(format!("line {}: sounds.{key}: unknown key", n + 1)),
+                None => match LEGACY_KEYS.iter().find(|(k, _)| *k == key) {
+                    Some(&(_, e)) => legacy.push((e, v.to_owned())),
+                    None => problems.push(format!("line {}: sounds.{key}: unknown key", n + 1)),
+                },
             },
+        }
+    }
+    for (e, v) in legacy {
+        let i = e as usize;
+        if c.entries[i] == SLOTS[i].default {
+            c.entries[i] = v;
         }
     }
     (c, problems)
@@ -465,21 +560,6 @@ pub fn fire_by_key(key: &str) -> bool {
     let Some(i) = SLOTS.iter().position(|s| s.key == key && s.kind == Kind::OneShot) else {
         return false;
     };
-    const EVENTS: [Event; SLOT_COUNT] = [
-        Event::EscortAccept,
-        Event::Twerk,
-        Event::LuciaEmote,
-        Event::PoleDance,
-        Event::LapDance,
-        Event::SceneStart,
-        Event::StageChange,
-        Event::ClimaxMale,
-        Event::ClimaxFemale,
-        Event::SceneEnd,
-        Event::Paid,
-        Event::BarksMale,
-        Event::BarksFemale,
-    ];
     fire(EVENTS[i]);
     true
 }
@@ -498,13 +578,14 @@ pub unsafe extern "C" fn visf_sound_event(key: *const std::ffi::c_char) -> bool 
     fire_by_key(&s)
 }
 
-/// A scene is starting: preloads both bark folders so [`try_bark`] can play at once.
-pub fn preload_barks() {
+/// A scene is starting: preloads the bark folders of these voices so [`try_bark`] can play at once.
+pub fn preload_barks(voices: &[Speaker]) {
     let cfg = config();
     if cfg.bark_mix <= 0.0 || cfg.volume <= 0.0 {
         return;
     }
-    for e in [Event::BarksMale, Event::BarksFemale] {
+    for &v in voices {
+        let e = Event::barks(v);
         for path in all_files(e, &cfg).into_iter().take(MAX_BARK_FILES) {
             queue_load(LoadJob { path, gain: 0.0, channel: 0, play: false });
         }
@@ -526,10 +607,10 @@ pub fn bark_playing_until(now_ms: u64) -> Option<u64> {
 }
 
 /// At one of an actor's scene voice beats: with chance `bark_mix`, plays the next decoded file of
-/// that actor's barks folder instead of the game's line. Returns how long it plays (ms), or `None`
+/// that voice's `barks_<voice>` folder instead of the game's line. Returns how long it plays (ms), or `None`
 /// to voice the game's line (entry off, no files, not decoded yet, the roll said no,
 /// or another bark file is still playing).
-pub fn try_bark(is_female: bool, now_ms: u64) -> Option<u64> {
+pub fn try_bark(voice: Speaker, now_ms: u64) -> Option<u64> {
     if bark_playing_until(now_ms).is_some() {
         return None;
     }
@@ -540,7 +621,7 @@ pub fn try_bark(is_female: bool, now_ms: u64) -> Option<u64> {
     if (next_rand() % 10_000) as f32 >= cfg.bark_mix * 10_000.0 {
         return None;
     }
-    let e = if is_female { Event::BarksFemale } else { Event::BarksMale };
+    let e = Event::barks(voice);
     let path = next_file(e, &cfg)?;
     let clip = cached(&path);
     let Some(clip) = clip else {
@@ -1106,6 +1187,18 @@ mod tests {
     }
 
     #[test]
+    fn legacy_gender_keys_feed_lucia_and_jason_unless_the_new_key_was_changed() {
+        let (c, problems) = parse_config(
+            "[sounds]\nbarks_male = old_m\nbarks_female = old_f\nclimax_male = cm\nbarks_lucia = barks_lucia\nbarks_jason = mine\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(c.entries[Event::BarksLucia as usize], "old_f", "default new key: legacy wins");
+        assert_eq!(c.entries[Event::BarksJason as usize], "mine", "changed new key wins");
+        assert_eq!(c.entries[Event::ClimaxJason as usize], "cm");
+        assert_eq!(c.entries[Event::BarksWoman as usize], "barks_woman", "NPC voices never take legacy files");
+    }
+
+    #[test]
     fn fire_by_key_knows_only_one_shots() {
         assert!(SLOTS.iter().any(|s| s.key == "lucia_emote" && s.kind == Kind::OneShot));
         assert!(!fire_by_key("twerk"));
@@ -1117,7 +1210,16 @@ mod tests {
         assert_eq!(Event::EscortAccept.slot().key, "escort_accept");
         assert_eq!(Event::LuciaEmote.slot().key, "lucia_emote");
         assert_eq!(Event::Paid.slot().key, "paid");
-        assert_eq!(Event::BarksFemale.slot().key, "barks_female");
+        assert_eq!(Event::BarksLucia.slot().key, "barks_lucia");
+        assert_eq!(Event::BarksMan.slot().key, "barks_man");
+        assert_eq!(Event::ClimaxWoman.slot().key, "climax_woman");
+        for (i, e) in EVENTS.iter().enumerate() {
+            assert_eq!(*e as usize, i);
+        }
+        for v in Speaker::ALL {
+            assert_eq!(Event::barks(v).slot().key, format!("barks_{}", v.key()));
+            assert_eq!(Event::climax(v).slot().key, format!("climax_{}", v.key()));
+        }
         assert_eq!(loop_channel(Event::Twerk), 1);
         assert_eq!(loop_channel(Event::LapDance), 3);
         assert_eq!(loop_channel(Event::Paid), 0);

@@ -27,7 +27,7 @@ use std::ffi::CStr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
-use crate::audio::{CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST, CTX_GREET_FRIENDLY};
+use crate::voice::{self, Line};
 use crate::math::{Vec3, joaat32};
 use crate::native_ui::FlirtApproach;
 use crate::rva::{
@@ -898,12 +898,12 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         };
         let j_clip = j_clips[(roll as usize) % j_clips.len()];
         st.jason_anim = Some(PendingAnim::new(player, DICT_JASON_GESTURES, j_clip));
-        crate::audio::request_ambient_speech(player, &[CTX_GREET_FRIENDLY]);
+        voice::say(player, Line::Greet);
 
         if accepted {
             let (f_dict, f_clip) = FEMALE_ACCEPT_CLIPS[(roll as usize) % FEMALE_ACCEPT_CLIPS.len()];
             st.target_anim = Some(PendingAnim::new(target, f_dict, f_clip));
-            crate::audio::request_ambient_speech(target, &[CTX_GREET_FRIENDLY]);
+            voice::say(target, Line::Greet);
             let pool = if is_club { CLUB_ACCEPT_TOASTS } else { STREET_ACCEPT_TOASTS };
             let msg = pool[(roll as usize) % pool.len()];
             let title = st.target_club.unwrap_or("VICE CITY FLIRT");
@@ -916,7 +916,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let (f_dict, f_clip) = clips[(roll as usize) % clips.len()];
             st.target_anim = Some(PendingAnim::new(target, f_dict, f_clip));
             if right {
-                crate::audio::request_ambient_speech(target, &[CTX_GREET_FRIENDLY]);
+                voice::say(target, Line::Greet);
             }
             let pool = match (chat_answer, approach) {
                 (Some((true, _)), _) => CHAT_RIGHT_TOASTS,
@@ -936,10 +936,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             st.target_anim = Some(PendingAnim::new(target, f_dict, f_clip));
             match approach {
                 FlirtApproach::Bold => {
-                    crate::audio::request_ambient_speech(target, &[CTX_GENERIC_CURSE_HIGH, CTX_GET_LOST, CTX_GENERIC_SHOCKED]);
+                    voice::say(target, Line::Insult);
                 }
                 _ => {
-                    crate::audio::request_ambient_speech(target, &[CTX_GET_LOST, CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED]);
+                    voice::say(target, Line::Reject);
                 }
             }
             let pool = if approach == FlirtApproach::Bold {

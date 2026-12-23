@@ -42,7 +42,6 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use crate::audio::{CTX_MOAN_INTIMATE, CTX_PAIN_LOW, CTX_PAIN_MEDIUM, CTX_SIGH_HIGH, CTX_SIGH_LOW};
 
 // ---------------------------------------------------------------------------------------------
 // Settings
@@ -174,10 +173,7 @@ pub fn set_afterglow_idx(i: usize) {
 // crawl, breathing sighs) -> scene ends. Every length and speed comes from `intimacy-tuning.ini`
 // ([`crate::tuning`]); a running finisher keeps the values it started with.
 
-use crate::audio::{
-    CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST, CTX_LAUGH_INTIMATE, CTX_SCREAM_PANIC_SHORT,
-    CTX_WHIMPER,
-};
+use crate::voice::{self, Line};
 use crate::math::Vec3;
 use crate::tuning::Tuning;
 
@@ -192,17 +188,12 @@ pub enum Tone {
 }
 
 impl Tone {
-    /// Her yell, then the follow-up that carries the tone.
-    fn female_lines(self) -> ([u32; 3], [u32; 3]) {
+    /// The partner's yell, then the follow-up that carries the tone (contexts per voice:
+    /// [`voice::contexts`]).
+    fn partner_lines(self) -> (Line, Line) {
         match self {
-            Self::Happy => (
-                [CTX_SCREAM_PANIC_SHORT, CTX_MOAN_INTIMATE, CTX_SIGH_HIGH],
-                [CTX_LAUGH_INTIMATE, CTX_MOAN_INTIMATE, CTX_SIGH_HIGH],
-            ),
-            Self::Disgusted => (
-                [CTX_GENERIC_SHOCKED, CTX_SCREAM_PANIC_SHORT, CTX_WHIMPER],
-                [CTX_GENERIC_CURSE_HIGH, CTX_GET_LOST, CTX_SIGH_LOW],
-            ),
+            Self::Happy => (Line::AnswerHappy, Line::AnswerHappyFollow),
+            Self::Disgusted => (Line::AnswerDisgusted, Line::AnswerDisgustedFollow),
         }
     }
 
@@ -389,26 +380,31 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
         let cycle = (t.shake_ms + t.shake_pause_ms).max(1);
         while run.shakes_voiced < t.shake_count && elapsed >= t.build_ms + u64::from(run.shakes_voiced) * cycle {
             run.shakes_voiced += 1;
-            crate::audio::request_ambient_speech(run.male, &[CTX_PAIN_LOW, CTX_SIGH_HIGH]);
+            voice::say(run.male, Line::ShakeGrunt);
         }
     }
+    // `male` / `female` are the scene roles (actor0 finishes, actor1 answers); the lines and the
+    // `[sounds] climax_<voice>` files follow each one's real voice (Lucia with a woman, Jason
+    // with a man, ...).
     if !run.male_yelled && elapsed >= climax {
         run.male_yelled = true;
-        crate::audio::request_ambient_speech(run.male, &[CTX_PAIN_MEDIUM, CTX_SCREAM_PANIC_SHORT, CTX_PAIN_LOW]);
-        if crate::audio::ped_is_jason(run.male) {
-            crate::sounds::fire(crate::sounds::Event::ClimaxMale);
+        voice::say(run.male, Line::FinishYell);
+        if !run.quiet {
+            voice::play_climax_sound(run.male);
         }
+        let partner = voice::voice_of(run.female).subject();
         let how = match run.tone {
-            Tone::Happy => "she loved it",
-            Tone::Disgusted => "she's disgusted",
+            Tone::Happy => format!("{partner} loved it"),
+            Tone::Disgusted => format!("{partner}'s disgusted"),
         };
         if !run.quiet {
-            crate::scene_toast("INTIMACY", &format!("He finished - {how}"), 3.0);
+            let who = voice::voice_of(run.male).subject_cap();
+            crate::scene_toast("INTIMACY", &format!("{who} finished - {how}"), 3.0);
         }
         start_mess(now_ms, run.female, &t);
         tracing::info!("intimacy[finisher]: climax (male ped {:#x}, her tone {:?})", run.male, run.tone);
     }
-    let (yell, follow) = run.tone.female_lines();
+    let (yell, follow) = run.tone.partner_lines();
     // Her mouth on him (oral stage): her answer, its follow-up and her breath stay silent.
     let her_mouth_busy = crate::audio::ped_mouth_busy(run.female);
     if !run.female_yelled && elapsed >= climax + t.partner_yell_delay_ms {
@@ -416,26 +412,26 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
         if her_mouth_busy {
             tracing::info!("intimacy[finisher]: her answer skipped (mouth busy on an oral stage)");
         } else {
-            crate::audio::request_ambient_speech(run.female, &yell);
-            if crate::audio::ped_is_lucia(run.female) {
-                crate::sounds::fire(crate::sounds::Event::ClimaxFemale);
+            voice::say(run.female, yell);
+            if !run.quiet {
+                voice::play_climax_sound(run.female);
             }
         }
     }
     if !skip && !run.female_toned && elapsed >= climax + t.partner_yell_delay_ms + FEMALE_TONE_FOLLOW_MS {
         run.female_toned = true;
         if !her_mouth_busy {
-            crate::audio::request_ambient_speech(run.female, &follow);
+            voice::say(run.female, follow);
         }
     }
     if !skip && !run.male_breathed && elapsed >= climax + t.male_breath_ms {
         run.male_breathed = true;
-        crate::audio::request_ambient_speech(run.male, &[CTX_SIGH_LOW]);
+        voice::say(run.male, Line::Breath);
     }
     if !skip && !run.female_breathed && elapsed >= climax + t.female_breath_ms {
         run.female_breathed = true;
         if !her_mouth_busy {
-            crate::audio::request_ambient_speech(run.female, &[CTX_SIGH_LOW, CTX_SIGH_HIGH]);
+            voice::say(run.female, Line::Breath);
         }
     }
     if elapsed >= total {

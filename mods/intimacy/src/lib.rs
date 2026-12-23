@@ -53,6 +53,7 @@ mod strangers_textures;
 mod strip_club;
 mod tuning;
 mod undress;
+mod voice;
 mod witness;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -990,8 +991,10 @@ fn start_scene(
     haptics::ensure_started();
     haptics::trigger_scene_start();
     trigger_pad_rumble_fallback(130, 110.0);
+    // Who speaks with which voice (Lucia / Jason / a woman / a man), whatever slot they are in.
+    let cast = voice::set_scene_cast(actor0, actor1);
     audio::start_scene_audio(actor0, actor1, &stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
-    sounds::preload_barks();
+    sounds::preload_barks(&cast.voices);
     sounds::fire(sounds::Event::SceneStart);
     face::start_scene(&stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     DIAG_FOLLOWUP_AT_MS.store(now + 4500, Ordering::Relaxed);
@@ -1290,6 +1293,7 @@ fn stop_scene(reason: &str) {
     skeleton::clear();
     face::clear();
     audio::request_stop_scene_audio();
+    voice::clear_scene_cast();
     camera::set_scene(false, Vec3::ZERO, 0.0, 0, 0);
     // Queue clothing restoration BEFORE unlocking so `request_unlock_all` sees pending restore
     // batches and holds `EntityCmd::Unlock` until clothes re-apply (~220 ms), preventing
@@ -1451,6 +1455,7 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
     }
     AMBIENT_ACTIVE.store(true, Ordering::Release);
     AMBIENT_SENT_SPEED_BITS.store(0, Ordering::Relaxed);
+    voice::set_scene_cast(male, female);
     audio::start_scene_audio(male, female, &stage_id, &label, mouth, oral_role, speed, now);
     face::start_scene(&stage_id, &label, mouth, oral_role, speed, now);
     tracing::info!(
@@ -1509,6 +1514,7 @@ fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
     skeleton::clear();
     face::clear();
     audio::request_stop_scene_audio();
+    voice::clear_scene_cast();
     undress::request_restore_all_keeping_locks(0);
     undress::request_unlock_all();
     npc_sex::on_ambient_scene_ended(male, female, reason == "ambient done");
