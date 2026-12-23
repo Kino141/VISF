@@ -1,5 +1,18 @@
 # VISF Changelog
 
+## v0.1.27-wip (2026-12-23)
+
+### Strangers, physics controls and wall alignment
+
+- **Strangers** can now find the phone archive from the launch command, `LARP_GAME_DIR`, or the launcher's `game-dir.txt` and `launcher-config.json`. This fixes the case where the switch turned itself off because VISF couldn't find the game folder.
+- **Physics strength** now has two sliders under **Pause → Mod Settings → Intimacy**. Adjust breast and butt movement independently from 0% to 200% in 5% steps. Your existing on and off settings carry over as 100% and 0%.
+- **Wall positions** now use automatic alignment for Wall Seduction. Wall Pinned & Lifted and Wall Pressed From Behind limit added movement to 45% and respect lower settings.
+- **Roadside clients** take a little longer to notice Lucia. You can keep her fully clothed. Changing outfits affects the wait and the odds without restarting the timer.
+
+Thanks to [mxft](https://github.com/mxft) for [#120](https://github.com/fxceless/bbc-mods/pull/120), [#122](https://github.com/fxceless/bbc-mods/pull/122), [#123](https://github.com/fxceless/bbc-mods/pull/123), [#125](https://github.com/fxceless/bbc-mods/pull/125) and [#126](https://github.com/fxceless/bbc-mods/pull/126).
+
+Download **`VISF-v0.1.27-wip.zip`** for standalone installation. Close the game first. For LARP, extract it into the launcher folder. For VODKA, place both DLLs from `bin` beside `vodka.exe` and copy the `mods` folder into the same directory. BBC Mod Manager users should update the universal package instead.
+
 ## v0.1.26-wip (2026-12-22)
 
 ### Multiple guests and new animations

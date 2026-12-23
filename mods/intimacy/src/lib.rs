@@ -2409,7 +2409,8 @@ fn env_on(name: &str) -> Option<bool> {
 }
 
 fn register_switches() {
-    use bbc_mods::switches::{Choice, Switch, register, register_choice};
+    const JIGGLE_STRENGTH_STEP: i32 = 5;
+    use bbc_mods::switches::{Choice, Slider, Switch, register, register_choice, register_slider};
 
     register(Switch {
         group: "Intimacy",
@@ -2523,21 +2524,31 @@ fn register_switches() {
         get: skeleton::erect_enabled,
         set: skeleton::set_erect_enabled,
     });
-    register(Switch {
+    register_slider(Slider {
         group: "Intimacy",
         key: "intimacy.breast_physics",
-        label: "Breast Jiggle Physics",
-        help: "Real-time 3D spring-damper physics on female SEC_L/R_Full_Breast and SEC_L/R_Mid_Breast bones.",
-        get: skeleton::breast_physics_enabled,
-        set: skeleton::set_breast_physics_enabled,
+        label: "Breast Jiggle Strength",
+        help: "Real-time 3D spring-damper physics strength on female breast bones (0% = off, 100% = default, 200% = max).",
+        min: skeleton::JIGGLE_STRENGTH_MIN,
+        max: skeleton::JIGGLE_STRENGTH_MAX,
+        step: JIGGLE_STRENGTH_STEP,
+        suffix: "%",
+        legacy_on: Some(skeleton::JIGGLE_STRENGTH_DEFAULT),
+        get: skeleton::breast_jiggle_strength,
+        set: skeleton::set_breast_jiggle_strength,
     });
-    register(Switch {
+    register_slider(Slider {
         group: "Intimacy",
         key: "intimacy.butt_physics",
-        label: "Booty Jiggle Physics",
-        help: "Real-time 3D spring-damper physics on female MH_L_Butt, MH_R_Butt, and BM_pelvisRear bones.",
-        get: skeleton::butt_physics_enabled,
-        set: skeleton::set_butt_physics_enabled,
+        label: "Booty Jiggle Strength",
+        help: "Real-time 3D spring-damper physics strength on female butt and pelvis bones (0% = off, 100% = default, 200% = max).",
+        min: skeleton::JIGGLE_STRENGTH_MIN,
+        max: skeleton::JIGGLE_STRENGTH_MAX,
+        step: JIGGLE_STRENGTH_STEP,
+        suffix: "%",
+        legacy_on: Some(skeleton::JIGGLE_STRENGTH_DEFAULT),
+        get: skeleton::butt_jiggle_strength,
+        set: skeleton::set_butt_jiggle_strength,
     });
     register(Switch {
         group: "Intimacy",
@@ -3391,7 +3402,7 @@ mod anchor_filter_tests {
     use super::*;
 
     fn stub_actor(rig_kind: u16) -> crate::pack::ActorClip {
-        crate::pack::ActorClip { root_offset: Vec3::ZERO, root_yaw: 0.0, rig_kind, tracks: vec![] }
+        crate::pack::ActorClip { root_offset: Vec3::ZERO, root_yaw: 0.0, rig_kind, butt_jiggle_limit_pct: None, tracks: vec![] }
     }
 
     fn stub_pack(id: &str, anchor_type: &str) -> AnimPack {
