@@ -1,6 +1,6 @@
 # VISF — VI Sex Framework (WIP)
 
-> **Work In Progress (WIP):** VISF is under active development. The current release supports **BOTH playable protagonists (Jason & Lucia — including Jason ↔ Lucia mutual intimacy & Character-Swapped Mandy & Vicki)**, the **Native Jack of Hearts Strip Club Job** (clock-in, solid stage unlock, real brass pole snapping with 9 grounded pole moves, off-stage tipping patrons, and fade-to-black 2F VIP booth private dances + VISF happy endings), **Club & Street Flirting ("Rizz")** with native rejection odds, **Real Crib Furniture** across **15 safehouses** (beds, couches, chairs, tables, and kitchen counters), **Public & Alley Walls** anywhere in Leonida, **Parked Car Sex & Open Pickup Truck Beds**, **Pester** (**50 women** for Jason, the same women plus **12 men** for Lucia), **Fappages** (10 female escorts for Jason / 10 male escorts for Lucia), **Contacts & WhatUp!** (Mandy & Lucia for Jason / 6 story males for Lucia), and **180 pair and trio animations across 22 drop-in `.panim` packs**. **More partners, story hooks, animation packs, and customization options will be added in future updates.**
+> **Work In Progress (WIP):** VISF is under active development. The current release supports **BOTH playable protagonists (Jason & Lucia — including Jason ↔ Lucia mutual intimacy & Character-Swapped Mandy & Vicki)**, the **Native Jack of Hearts Strip Club Job** (clock-in, solid stage unlock, real brass pole snapping with 9 grounded pole moves, off-stage tipping patrons, and fade-to-black 2F VIP booth private dances + VISF happy endings), **Club & Street Flirting ("Rizz")** with native rejection odds, **Real Crib Furniture** across **15 safehouses** (beds, couches, chairs, tables, and kitchen counters), **Public & Alley Walls** anywhere in Leonida, **Parked Car Sex & Open Pickup Truck Beds**, **Pester** (**50 women** for Jason, the same women plus **12 men** for Lucia), **Fappages** (10 female escorts for Jason / 10 male escorts for Lucia), **Contacts & WhatUp!** (Mandy & Lucia for Jason / 6 story males for Lucia), and **196 pair and trio animations across 25 drop-in `.panim` packs**. **More partners, story hooks, animation packs, and customization options will be added in future updates.**
 >
 > **Compatibility Warning:** While VISF is in WIP, running it alongside other mods may potentially cause bugs or conflicts. If you run into unexpected behavior, test VISF standalone or disable other mods in **Pause Menu → Mod Settings**.
 
@@ -11,11 +11,18 @@
 
 ---
 
-## Current Features (v0.1.30-wip)
+## Current Features (v0.1.31-wip)
+
+The full collection now has **196 positions across 25 packs**. All 180 previous positions are included alongside **16 new positions** in three Foot Play packs.
+
+- **Balance** adds 14 positions for Jason and one woman, from **Raised Leg** through **Shoulder Rest**. Use Quick Start on level ground or use a bed.
+- **Table** adds **Table Edge** for the same pair. Use a supported table or kitchen counter.
+- **Together** adds **Kneeling Kiss** for Lucia and one invited female guest.
+
+During a compatible scene, use **Next Pack** (**LB + X**) to reach the pack. Hold **LB** and press **D-pad Right** or **D-pad Left** to move between positions. The new packs are included in the main download.
 
 - Jason has **18 new positions** with two female guests. Select **Trio** to cycle through all **23 positions** in one list, starting with **Reverse Seat**.
 - Use **Next Stage** or **Previous Stage** to move through the list in either direction. On a controller, hold **LB** and press **D-pad Right** or **D-pad Left**. The list wraps at both ends.
-- The full collection now includes **180 positions across 22 packs**.
 
 - **Lucia** can receive offers from men on foot in clubs or on the street. Negotiate a rate or wave them off. No car or dancing is required.
 - **Jason** can be approached by women in clubs. Both opening lines get a 15 percentage point bonus when she starts the conversation. Follow-up replies use the usual interest system.
@@ -92,7 +99,10 @@ Thanks to [mxft](https://github.com/mxft) for [#124](https://github.com/fxceless
     - Invite a contact through Fappages, then call someone on Pester. The first guest stays when the second arrives.
     - With two compatible guests nearby, choose **Spend Time** or press **F8** for **Pair**, **Trio**, or **Cancel**. Use clear, level ground indoors or outside. Beds also work.
     - **Pair** cycles through compatible two-person scenes. **Trio** uses only three-person scenes for the selected group.
-  - **22 Included Drop-In `.panim` Animation Packs (180 Positions)**
+  - **25 Included Drop-In `.panim` Animation Packs (196 Positions)**
+    - `foot_balance` — 14 positions
+    - `foot_edge` — 1 position
+    - `foot_tandem` — 1 position
     - `foot_furniture` — 1 position
     - `foot_pleasure` — 3 positions
     - `foot_worship` — 3 positions
@@ -179,8 +189,8 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 
 ### Option 2: Standalone Manual Install (VISF Only — Zero Other Mods)
 
-1. Download **`VISF-v0.1.30-wip.zip`** from **[VISF Releases](../../releases)**. The ZIP includes everything needed for Strangers.
-2. Extract **`VISF-v0.1.30-wip.zip`** into your compatibility layer folder:
+1. Download **`VISF-v0.1.31-wip.zip`** from **[VISF Releases](../../releases)**. The ZIP includes everything needed for Strangers.
+2. Extract **`VISF-v0.1.31-wip.zip`** into your compatibility layer folder:
    - **VODKA (flat layout):** place `xinput1_4.dll` and `bbc_mods.dll` next to `vodka.exe` in your VODKA root folder, and keep `mods\intimacy\packs\...` in the VODKA root folder (or use **BBC Mod Manager** to install automatically).
    - **LARP:** extract directly into your LARP root folder (`bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `mods\intimacy\packs\...` — never replaces `bin\larp.exe`).
 3. Optional for other features — download and run **`Pester-UI-Patcher.exe`** for Pester portraits and Pester & Fappages icons, or **`Mandy-Areola-Patcher.exe`** for Mandy's skin texture.

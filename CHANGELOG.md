@@ -1,5 +1,19 @@
 # VISF Changelog
 
+## v0.1.31-wip (2026-12-23)
+
+### 16 new Foot Play positions
+
+The full collection now has **196 positions across 25 packs**. All 180 previous positions are included alongside **16 new positions** in three Foot Play packs.
+
+- **Balance** adds 14 positions for Jason and one woman, from **Raised Leg** through **Shoulder Rest**. Use Quick Start on level ground or use a bed.
+- **Table** adds **Table Edge** for the same pair. Use a supported table or kitchen counter.
+- **Together** adds **Kneeling Kiss** for Lucia and one invited female guest.
+
+During a compatible scene, use **Next Pack** (**LB + X**) to reach the pack. Hold **LB** and press **D-pad Right** or **D-pad Left** to move between positions. The new packs are included in the main download.
+
+Close the game before updating. Download **`VISF-v0.1.31-wip.zip`** for standalone installation. For LARP, extract it into the launcher folder. For VODKA, place both DLLs from `bin` beside `vodka.exe` and copy the `mods` folder there. BBC Mod Manager users can update the universal package through the manager.
+
 ## v0.1.30-wip (2026-12-23)
 
 ### 18 new trio positions

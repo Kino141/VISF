@@ -2,6 +2,7 @@
 No Skyrim installation, executable FOMOD or extraction to an arbitrary path.
 """
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -12,18 +13,42 @@ from pathlib import Path
 
 from compile_pack import q_norm as panim_normalize
 import hkx_to_panim as hk
+import foot_alignment
 import mff_alignment
 
 HERE = Path(__file__).resolve().parent
 SOURCES = {
     "drago": "*99153*.7z",
     "oa": "*116829*.7z",
+    "re": "*98732*.7z",
     "fox": "*163176*.7z",
     "anub": "Anub*101918*.zip",
     "billy": "Billyys_OStim_AllInOne*.zip",
 }
 # Source roles follow OStim. In VISF the first two slots remain M,F for MMF.
 PACKS = {
+    "foot_balance": ("Foot Play - Balance", "bed", "mf", [
+        ("anub", "AnubsAdultLegupFootjob_3", "Raised Leg"),
+        ("fox", "FlufyfoxOstimFeet1_3", "Ankle Hold"),
+        ("billy", "BillyyExt_B_B_FJStand_3", "Standing Step"),
+        ("billy", "BillyyExt_B_B_FJFaceSit_3", "Seated Balance"),
+        ("billy", "BillyyExt_B_B_FJMiss_3", "Reclining Hold"),
+        ("re", "_FJ-AceBentOverFootjob_S3", "Forward Lean"),
+        ("re", "_FJ-SittingFootjob_S3", "Seated Across"),
+        ("re", "_FJ-AceSittingFootjobFromBehind_S3", "Seated Behind"),
+        ("anub", "AnubsFemfoot_3", "Kneeling Reach"),
+        ("billy", "BillyyExt_B_B_Footfuck_3", "Folded Knees"),
+        ("drago", "_Sx-DragoFeetonChest_S3", "Chest Rest"),
+        ("drago", "_Sx-DragoFeetonFace_S3", "High Rest"),
+        ("re", "_Ho-MountedFemaleTickle", "Playful Touch"),
+        ("re", "_HJ-MountedHJFeet_S3", "Shoulder Rest"),
+    ]),
+    "foot_edge": ("Foot Play - Table", "table", "mf", [
+        ("anub", "AnubsAfTableFootjob_3", "Table Edge"),
+    ]),
+    "foot_tandem": ("Foot Play - Together", "pair_ff", "ff", [
+        ("anub", "AnubsLesbianFf_4", "Kneeling Kiss"),
+    ]),
     "foot_pleasure": ("Foot Play", "bed", "mf", [
         ("drago", "_FJ-DragoLayingFootjob_S2", "Reclined"),
         ("drago", "_FJ-DragoHoldingFeet_S2", "Holding Feet"),
@@ -102,8 +127,10 @@ def members(path, suffix):
         start += size
 
 
-def read_selection(src, path):
-    wanted = {key.lower(): roles for _, _, roles, rows in PACKS.values()
+def read_selection(src, path, packs=None):
+    if packs is None:
+        packs = PACKS
+    wanted = {key.lower(): roles for _, _, roles, rows in packs.values()
               for source, key, _ in rows if src == source}
     scenes, clips = {}, {}
     for name, blob in members(path, ".json"):
@@ -240,6 +267,7 @@ POSE_TRIMS = {
 
 CORRECTIONS.update(mff_alignment.OFFSETS)
 POSE_TRIMS.update(mff_alignment.ROTATIONS)
+POSE_TRIMS.update(foot_alignment.ROTATIONS)
 
 
 def match_panim_precision(actors):
@@ -300,19 +328,26 @@ def align(actors, poses, anchor, key, metadata):
 
 def build(args):
     archive = {}
-    for src, pattern in SOURCES.items():
+    packs = {name: PACKS[name] for name in args.packs} if args.packs else PACKS
+    sources = {src for _, _, _, rows in packs.values() for src, _, _ in rows}
+    for src in sorted(sources):
+        pattern = SOURCES[src]
         candidates = sorted({p for folder in args.sources for p in folder.glob(pattern)})
         if len(candidates) != 1:
             raise ValueError(f"Expected one {pattern}, found {candidates}")
-        archive[src] = read_selection(src, candidates[0])
+        archive[src] = read_selection(src, candidates[0], packs)
     sky = {s: hk.load_skyrim_skeleton(args.rigs / name)
            for s, name in zip("mf", ["skeleton.hkx", "skeleton_female.hkx"])}
     binds = {s: json.loads((HERE / "rigs" / f"target_{s}r1_bind.json").read_text()) for s in "mf"}
-    for pack, (name, anchor, roles, rows) in PACKS.items():
+    for pack, (name, anchor, roles, rows) in packs.items():
         folder = args.out / pack
         stages = []
         for index, (src, key, label) in enumerate(rows, 1):
             scene, clips = archive[src][key.lower()]
+            if key in foot_alignment.ROOTS:
+                digest = hashlib.sha256(b"".join(clips)).hexdigest()
+                if digest != foot_alignment.SOURCE_SHA256[key]:
+                    raise ValueError(f"{key} source changed. Check the reference alignment.")
             order = [0, 2, 1] if roles == "mmf" else range(len(roles))
             results = [hk.retarget_hkx_to_actor_clip(clips[i], sky[roles[i]], binds[roles[i]],
                                                      int(roles[i] == "f")) for i in order]
@@ -325,9 +360,15 @@ def build(args):
                 fps, = struct.unpack("<f", struct.pack("<f", fps))
                 match_panim_precision(actors)
             trim_pose(actors, key)
-            poses = [[hk.eval_target_fk_frame(a, binds[roles[i]], frame) for frame in range(count)]
-                     for i, a in zip(order, actors)]
-            align(actors, poses, anchor, key, [scene["actors"][i] for i in order])
+            if key in foot_alignment.ROOTS:
+                # Roots are already fitted to the scene, including the table height.
+                for actor, root in zip(actors, foot_alignment.ROOTS[key], strict=True):
+                    actor["root_offset"] = root
+                    actor["root_yaw"] = 0.0
+            else:
+                poses = [[hk.eval_target_fk_frame(a, binds[roles[i]], frame) for frame in range(count)]
+                         for i, a in zip(order, actors)]
+                align(actors, poses, anchor, key, [scene["actors"][i] for i in order])
             sid = f"{index:02d}_" + re.sub("[^a-z]+", "_", label.lower())
             stage = dict(id=sid, label=label, file=sid + ".panim", loop=True, strip="full",
                          default_speed=1.0, contact_mode="none", oral_role="none",
@@ -345,4 +386,5 @@ if __name__ == "__main__":
     parser.add_argument("--sources", type=Path, nargs="+", required=True)
     parser.add_argument("--rigs", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--packs", nargs="+", choices=sorted(PACKS), help="Build only these packs and load only their source archives")
     build(parser.parse_args())
