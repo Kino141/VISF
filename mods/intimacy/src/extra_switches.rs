@@ -230,11 +230,6 @@ pub struct Tuning {
     pub npc_sex_blowjob: bool,
     pub npc_sex_deepthroat: bool,
     pub npc_sex_prone_bone: bool,
-
-    // [camera]
-    pub pov_look_limit_deg: f32,
-    pub pov_mouse_sensitivity: f32,
-    pub pov_stick_sensitivity: f32,
 }
 
 impl Tuning {
@@ -369,10 +364,6 @@ impl Tuning {
         npc_sex_blowjob: true,
         npc_sex_deepthroat: true,
         npc_sex_prone_bone: true,
-
-        pov_look_limit_deg: 70.0,
-        pov_mouse_sensitivity: 1.0,
-        pov_stick_sensitivity: 1.0,
     };
 
     /// Clamps every value to a range the engine and the finisher timeline handle safely.
@@ -482,10 +473,6 @@ impl Tuning {
         self.crowd_speed = self.crowd_speed.clamp(1.0, 3.0);
         self.npc_sex_approach_speed = self.npc_sex_approach_speed.clamp(1.0, 3.0);
         self.npc_sex_prompt_secs = self.npc_sex_prompt_secs.clamp(3, 30);
-
-        self.pov_look_limit_deg = self.pov_look_limit_deg.clamp(5.0, 85.0);
-        self.pov_mouse_sensitivity = self.pov_mouse_sensitivity.clamp(0.05, 10.0);
-        self.pov_stick_sensitivity = self.pov_stick_sensitivity.clamp(0.05, 10.0);
         self
     }
 
@@ -719,10 +706,6 @@ rows! {
     choice CROWD_SPEED, "sex_crowd", "approach_speed", "They Come Over By", "", WALK_JOG_SPRINT, r(D.crowd_speed) - 1;
     switch CROWD_PLAYER, "sex_crowd", "player_scenes", "Crowd at Your Scenes", "", D.crowd_player_scenes;
     switch CROWD_NPC, "sex_crowd", "npc_scenes", "Crowd at NPC Scenes", "", D.crowd_npc_scenes;
-
-    slider POV_LIMIT, "camera", "pov_look_limit_degrees", "POV Look Limit", "First-person free look limit, each way.", 5, 85, 1, " deg", 1.0, r(D.pov_look_limit_deg);
-    slider POV_MOUSE, "camera", "pov_mouse_sensitivity", "POV Mouse Sensitivity", "", 5, 1000, 5, P, 100.0, pc(D.pov_mouse_sensitivity);
-    slider POV_STICK, "camera", "pov_stick_sensitivity", "POV Stick Sensitivity", "", 5, 1000, 5, P, 100.0, pc(D.pov_stick_sensitivity);
 }
 
 /// The Mod Settings tab of an old INI section.
@@ -744,7 +727,7 @@ fn tab(section: &str) -> &'static str {
         "witness" => "Witness",
         "npc_sex" => "NPC Sex",
         "sex_crowd" => "Sex Crowd",
-        _ => "Camera",
+        _ => "Scene",
     }
 }
 
@@ -967,10 +950,6 @@ pub fn get() -> Tuning {
         npc_sex_blowjob: on(&NS_BLOWJOB),
         npc_sex_deepthroat: on(&NS_DEEPTHROAT),
         npc_sex_prone_bone: on(&NS_PRONE),
-
-        pov_look_limit_deg: f(&POV_LIMIT),
-        pov_mouse_sensitivity: frac(&POV_MOUSE),
-        pov_stick_sensitivity: frac(&POV_STICK),
     }
     .clamped()
 }

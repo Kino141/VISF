@@ -2882,6 +2882,7 @@ fn register_switches() {
         get: ambient::enabled,
         set: ambient::set_enabled,
     });
+    fork_settings::register_npc_sex();
     register(Switch {
         group: "Intimacy",
         key: "intimacy.strip_club_job",

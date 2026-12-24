@@ -26,19 +26,23 @@ pub(super) fn register_npc_world() {
     });
     register(Switch {
         group: "Intimacy",
-        key: "intimacy.npc_sex",
-        label: "NPCs Ask Nude Women",
-        help: "Men walk up to a nude woman and ask her for sex; if she says yes they have sex for a few seconds, then he walks away (numbers: Mod Settings > NPC Sex).",
-        get: npc_sex::enabled,
-        set: npc_sex::set_enabled,
-    });
-    register(Switch {
-        group: "Intimacy",
         key: "intimacy.test_strip",
         label: "Test Strip Button (LT+Y)",
         help: "LT+Y strips the nearest woman within 10 m; press it on her again to dress her. For testing nude NPCs.",
         get: || TEST_STRIP_ENABLED.load(Ordering::Relaxed),
         set: |on| TEST_STRIP_ENABLED.store(on, Ordering::Relaxed),
+    });
+}
+
+/// NPC Sex master toggle (placed next to `intimacy.ambient_propositions`).
+pub(super) fn register_npc_sex() {
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.npc_sex",
+        label: "NPCs Ask Nude Women",
+        help: "Men walk up to a nude woman and ask her for sex; if she says yes they have sex for a few seconds, then he walks away (numbers: Mod Settings > NPC Sex).",
+        get: npc_sex::enabled,
+        set: npc_sex::set_enabled,
     });
 }
 
