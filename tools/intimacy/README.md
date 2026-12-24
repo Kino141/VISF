@@ -62,6 +62,16 @@ cargo build --release --manifest-path payload\Cargo.toml
 
 Key poses, their timing and the floor height are at the top of `keyframes()` in the script.
 
+## Rebuilding the three Foot Play additions
+
+From the VISF repository root, point `--sources` at the folders holding your original Anub, Billyy, Drago, FlufyFox and Open Animations RE archives. The rig directory needs `skeleton.hkx` and `skeleton_female.hkx`.
+
+```powershell
+python tools/intimacy/expand.py --sources ./archives --rigs ./rigs/skyrim --out ./rebuilt --packs foot_balance foot_edge foot_tandem
+```
+
+The builder checks the source tracks against the hashes in `foot_alignment.py` before applying the fitted rotations and root positions. If the tracks change, review the fit against the new motion. Omitting `--packs` rebuilds every pack listed in `expand.py` and also requires Open Animations 3P Plus.
+
 ## Generating the Built-in Verification Pack
 
 ```powershell

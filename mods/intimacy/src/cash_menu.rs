@@ -618,3 +618,48 @@ mod tests {
         assert_eq!(parse_purses("; c\nLUCIA = 75 ; note\n"), (0, 75));
     }
 }
+
+/// The Relationship menu's input for this frame (`lib.rs::tick_frame`, free roam). D-pad Right /
+/// Ctrl+F6 opens it with Jason or Lucia close by; while it is open, RT / LT / A / B (PageUp /
+/// PageDown / Home / Backspace) reach only the menu. Returns `true` when the menu used the frame.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn frame(
+    now: u64,
+    binds: &crate::keybinds::Bindings,
+    pad: &crate::gamepad::PadState,
+    keys: &crate::KeyLatch,
+    foreground: bool,
+    game_paused: bool,
+    freeroam_mods: u32,
+    freeroam_kb_mods: &crate::keybinds::KbModSet,
+) -> bool {
+    use crate::{gamepad, keybinds};
+    let partner = crate::local_player_ped().and_then(|player| {
+        let ppos = crate::entity_world_pos(player)?;
+        let ped = crate::bootycall::live_partner_protag_ped()?;
+        let pos = crate::entity_world_pos(ped)?;
+        (ppos.dist(pos) <= tuning::get().cash_radius_m).then_some(ped)
+    });
+    let on_foot = crate::local_player_ped().is_some_and(|p| crate::rva::ped_current_vehicle(p).is_none());
+    let allowed = foreground
+        && !game_paused
+        && !crate::native_ui::is_modal_open()
+        && on_foot
+        && crate::escort::is_pole_dancing().is_none()
+        && !crate::strip_club::is_lap_dancing()
+        && !crate::prompt::has_visible_escort_prompts();
+    // Only D-pad Right alone: with LB / RB / LT / RT held it belongs to other combos and to
+    // the game's own lock-on interactions (give weapon, give food, ...).
+    let open_exclude = freeroam_mods | gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_LT | gamepad::BTN_RT;
+    let menu_open = is_open();
+    let pb = binds.get_pad(keybinds::PadAction::CashMenu);
+    let pad_toggle = pad.bind_pressed_ex(pb.modifier, pb.button, if menu_open { 0 } else { open_exclude });
+    let input = MenuInput {
+        toggle: pad_toggle || keys.action_pressed_ex(binds, keybinds::Action::CashMenu, freeroam_kb_mods.as_slice()),
+        give_held: menu_open && (pad.held(gamepad::BTN_RT) || keys.held(0x21)), // PageUp
+        take_held: menu_open && (pad.held(gamepad::BTN_LT) || keys.held(0x22)), // PageDown
+        give_all: menu_open && (pad.bind_pressed_ex(0, gamepad::BTN_A, 0) || keys.pressed(0x24)), // Home
+        close: menu_open && (pad.bind_pressed_ex(0, gamepad::BTN_B, 0) || keys.pressed(0x08)), // Backspace
+    };
+    step(now, input, partner, allowed)
+}

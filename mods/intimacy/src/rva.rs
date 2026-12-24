@@ -814,32 +814,14 @@ pub const ENTRY_APPLY_OUTFIT: &[u8] = &[
 /// - `GetPedVehicle(ped_ref: u32) -> CVehicle*` (`0x144EB3750` -> `0x144EB3780` -> `0x144EB37F0`).
 pub const RVA_IS_PED_DEAD_OR_DYING: usize = 0x04E2_3920;
 pub const ENTRY_IS_PED_DEAD_OR_DYING: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x83];
-/// `_IS_PED_A_COP` body (`0x145DC3680`, from handler `0x143E8C080`, hash `0xCC532654BF7AE433`,
-/// verified against 1.0.2.1): `fn(CPed*) -> bool` (null = false).
-pub const RVA_IS_PED_A_COP: usize = 0x05DC_3680;
-pub const ENTRY_IS_PED_A_COP: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xC9, 0x74, 0x19, 0x8B, 0x89, 0x9C, 0x00, 0x00, 0x00];
-/// `IS_PED_IN_COMBAT` body (`0x14208DB90`, from handler `0x143CD46A0`, hash `0x9959D871B7A60E03`):
-/// `fn(CPed*, target: *const [u64; 2]) -> bool`; an all-zero target reference = any target.
-pub const RVA_IS_PED_IN_COMBAT: usize = 0x0208_DB90;
-pub const ENTRY_IS_PED_IN_COMBAT: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x02, 0x48, 0x8B, 0x52, 0x08];
-/// `_IS_PED_ARRESTING_ANY_PED` body (`0x1444F41F0`, from handler `0x1444C0480`, hash `0x2AD242DA563387A9`):
-/// `fn(CPed*) -> bool` (looks for task `0x52` in the ped's task tree).
-pub const RVA_IS_PED_ARRESTING: usize = 0x044F_41F0;
-pub const ENTRY_IS_PED_ARRESTING: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xC9, 0x74, 0x2B, 0x8B, 0x89, 0x9C, 0x00, 0x00, 0x00];
-/// `SET_ENTITY_AS_MISSION_ENTITY` body (`0x141852B70`, from handler `0x143C12F00`):
-/// `fn(&EntityRef16, p1: bool, by_this_script: bool)`. Takes the current script handler
-/// (`0x140A54D90`) itself, so callers check [`has_current_script_handler_locked`] first; skips an
-/// entity another script already owns.
-pub const RVA_SET_ENTITY_AS_MISSION_ENTITY: usize = 0x0185_2B70;
-pub const ENTRY_SET_ENTITY_AS_MISSION_ENTITY: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x44, 0x89, 0xC3, 0x89, 0xD6, 0x48, 0x89, 0xCF];
-/// `SET_ENTITY_AS_NO_LONGER_NEEDED` body (`0x141556AB0`, reached by a `jmp` at `0x141556AA0` from
-/// handler `0x143C13010`): `fn(&mut EntityRef16)`; zeroes the reference when it releases.
-pub const RVA_SET_ENTITY_AS_NO_LONGER_NEEDED: usize = 0x0155_6AB0;
-pub const ENTRY_SET_ENTITY_AS_NO_LONGER_NEEDED: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49, 0x08];
-/// `IS_ENTITY_A_MISSION_ENTITY` body (`0x1420843F0`, from handler `0x143C0D820`):
-/// `fn(&EntityRef16) -> bool` (`(flags@0xE8 & 0x380000) == 0x180000`).
-pub const RVA_IS_ENTITY_A_MISSION_ENTITY: usize = 0x0208_43F0;
-pub const ENTRY_IS_ENTITY_A_MISSION_ENTITY: &[u8] = &[0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49, 0x08, 0x48, 0x89, 0x44, 0x24, 0x28];
+// Police checks: is a ped a cop, in combat, arresting (npc_sex police_join, engaged-cop check). See `rva/police.rs`.
+mod police;
+pub use police::{RVA_IS_PED_A_COP, ENTRY_IS_PED_A_COP, RVA_IS_PED_IN_COMBAT, ENTRY_IS_PED_IN_COMBAT, RVA_IS_PED_ARRESTING, ENTRY_IS_PED_ARRESTING, is_cop_engaged_locked};
+
+// Mission-entity claim/release, so population cleanup leaves NPC scene peds alone. See `rva/mission_entity.rs`.
+mod mission_entity;
+pub use mission_entity::{RVA_SET_ENTITY_AS_MISSION_ENTITY, ENTRY_SET_ENTITY_AS_MISSION_ENTITY, RVA_SET_ENTITY_AS_NO_LONGER_NEEDED, ENTRY_SET_ENTITY_AS_NO_LONGER_NEEDED, RVA_IS_ENTITY_A_MISSION_ENTITY, ENTRY_IS_ENTITY_A_MISSION_ENTITY, claim_as_mission_entity_locked, release_mission_entity_locked};
+
 pub const RVA_GET_PED_VEHICLE: usize = 0x04DD_7510;
 pub const ENTRY_GET_PED_VEHICLE: &[u8] = &[
     0x48, 0x83, 0xEC, 0x28, 0xE8, 0x27, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x0F, 0xF6, 0x40,
@@ -1412,7 +1394,8 @@ pub fn check_bytes(addr: usize, expected: &[u8]) -> bool {
     slice == expected
 }
 
-fn is_committed_exec(addr: usize, len: usize) -> bool {
+pub(super) fn is_committed_exec(addr: usize, len: usize) -> bool {
+    // `platform::query` checks every page of the range (works on Windows and PengVIn/Linux).
     is_valid_ptr(addr) && bbc_mods::platform::query(addr, len).is_some_and(|a| a.exec)
 }
 
@@ -2873,6 +2856,10 @@ pub fn entity_interior_location(ent: usize) -> u32 {
 /// `(x, y, floor_z + 0.95)` only if solid floor exists on the same floor (`[ref_z - 1.80, ref_z + 0.35]`)
 /// and there is no solid ceiling/wall blocking the ped torso at `floor_z + 0.40 .. floor_z + 1.65`.
 pub fn probe_floor_stand_pos(x: f32, y: f32, ref_z: f32) -> Option<Vec3> {
+    probe_clear_floor(x, y, ref_z).map(|floor| Vec3::new(x, y, floor.z + 0.95))
+}
+
+pub(crate) fn probe_clear_floor(x: f32, y: f32, ref_z: f32) -> Option<Vec3> {
     let hit = probe_world_ray(
         Vec3::new(x, y, ref_z + 0.50),
         Vec3::new(x, y, ref_z - 2.20),
@@ -2892,7 +2879,7 @@ pub fn probe_floor_stand_pos(x: f32, y: f32, ref_z: f32) -> Option<Vec3> {
     if headroom_blocked {
         return None;
     }
-    Some(Vec3::new(x, y, hit.z + 0.95))
+    Some(hit)
 }
 
 /// Scans `CDoorSystemData::sm_Pool` (`0x07C2_2DF0`) for real live doors on the same floor as
@@ -3892,28 +3879,6 @@ pub unsafe fn queue_destroy_entity_locked(ent: usize) -> bool {
 }
 
 /// Read-only, 100% TLS-free check whether `ped` is dead or dying (`0x144E23920`).
-/// A police officer busy with a suspect: fighting anyone, or arresting someone.
-///
-/// # Safety
-/// Script thread, under `RVA_NATIVES_LOCK` (the natives' own handlers hold it around these calls).
-pub unsafe fn is_cop_engaged_locked(ped: usize) -> bool {
-    let b = base();
-    if b == 0 || !is_ped_live(ped) {
-        return false;
-    }
-    // SAFETY: all three bodies verified in `verify_all_entries`; each takes a live `CPed*`.
-    unsafe {
-        let cop: unsafe extern "win64" fn(usize) -> u8 = std::mem::transmute(b + RVA_IS_PED_A_COP);
-        if cop(ped) == 0 {
-            return false;
-        }
-        let any_target = [0u64; 2];
-        let combat: unsafe extern "win64" fn(usize, *const [u64; 2]) -> u8 = std::mem::transmute(b + RVA_IS_PED_IN_COMBAT);
-        let arresting: unsafe extern "win64" fn(usize) -> u8 = std::mem::transmute(b + RVA_IS_PED_ARRESTING);
-        combat(ped, &any_target) != 0 || arresting(ped) != 0
-    }
-}
-
 pub fn is_ped_dead_or_dying(ped: usize) -> bool {
     let b = base();
     if b == 0 || !is_ped_live(ped) {
@@ -5061,217 +5026,23 @@ pub unsafe fn add_player_cash_locked(amount_usd: u32) -> Option<CashAddResult> {
 // Another ped's own cash (`cash_menu.rs`: Jason and Lucia give each other money)
 // ============================================================================
 
-/// `ped`'s own spendable-cash inventory: only when the game gives that ped an inventory of its own
-/// (not the player's, not the local fallback) that holds single-player currency. `None` = the ped
-/// has no wallet the game keeps for it. Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn own_cash_inventory_locked(ped: usize) -> Option<usize> {
-    let b = base();
-    if b == 0 || !is_valid_ptr(ped) {
-        return None;
-    }
-    let handle = unsafe { rd::<u32>(ped + ENT_HANDLE_OFF)? };
-    let get_ped_inv: unsafe extern "win64" fn(u32) -> usize =
-        unsafe { std::mem::transmute(b + RVA_GET_PED_INVENTORY) };
-    let inv = unsafe { get_ped_inv(handle) };
-    if !is_valid_ptr(inv) {
-        return None;
-    }
-    let get_local_inv: unsafe extern "win64" fn() -> usize =
-        unsafe { std::mem::transmute(b + RVA_GET_LOCAL_INVENTORY) };
-    let local = unsafe { get_local_inv() };
-    let player_inv = local_player_ped().and_then(|p| unsafe { get_ped_or_local_inventory_locked(p) });
-    if inv == local || Some(inv) == player_inv {
-        return None;
-    }
-    let is_sp_fn: unsafe extern "win64" fn(usize) -> u8 =
-        unsafe { std::mem::transmute(b + RVA_IS_SP_CURRENCY_INV) };
-    (unsafe { is_sp_fn(inv) } != 0).then_some(inv)
-}
+// Protagonist cash inventories: read, add and remove cash (cash menu, rewards). See `rva/cash.rs`.
+mod cash;
+pub use cash::{own_cash_inventory_locked, inventory_cash_locked, inventory_add_cash_locked, inventory_remove_cash_locked};
 
-/// Spendable cash (`0x96F2_DE61`) in `inv`. Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn inventory_cash_locked(inv: usize) -> i64 {
-    let b = base();
-    if b == 0 || !is_valid_ptr(inv) {
-        return 0;
-    }
-    let get_bal: unsafe extern "win64" fn(usize, u32, u32) -> i64 =
-        unsafe { std::mem::transmute(b + RVA_GET_CURRENCY_BALANCE) };
-    unsafe { get_bal(inv, HASH_CURRENCY_CAT, HASH_SP_CASH_96F2) }
-}
-
-/// Adds `amount_usd` cash to `inv` (`AddItemAutoResolve`) and returns `(before, after)` as read back.
-/// Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn inventory_add_cash_locked(inv: usize, amount_usd: u32) -> Option<(i64, i64)> {
-    let b = base();
-    if b == 0 || amount_usd == 0 || !is_valid_ptr(inv) {
-        return None;
-    }
-    unsafe { item_def_mgr_find_locked(HASH_CURRENCY_CAT)? };
-    let before = unsafe { inventory_cash_locked(inv) };
-    let mut out_op_id: u32 = 0;
-    let flag: u8 = 0;
-    let add_auto: unsafe extern "win64" fn(usize, *mut u32, u32, i64, u32, *const u8) =
-        unsafe { std::mem::transmute(b + RVA_INV_ADD_ITEM_AUTO) };
-    unsafe { add_auto(inv, &mut out_op_id, HASH_CURRENCY_CAT, amount_usd as i64, INV_GRANT_REASON_DEFAULT, &flag) };
-    let after = unsafe { inventory_cash_locked(inv) };
-    tracing::info!("intimacy[cash]: AddItemAutoResolve inv={inv:#x} +${amount_usd} op_id=0x{out_op_id:08X} {before} -> {after}");
-    Some((before, after))
-}
-
-/// Removes up to `amount_usd` cash from `inv` (`RemoveItemAutoResolve`, clamped to its balance) and
-/// returns `(before, after)` as read back. Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn inventory_remove_cash_locked(inv: usize, amount_usd: u32) -> Option<(i64, i64)> {
-    let b = base();
-    if b == 0 || amount_usd == 0 || !is_valid_ptr(inv) {
-        return None;
-    }
-    unsafe { item_def_mgr_find_locked(HASH_CURRENCY_CAT)? };
-    let before = unsafe { inventory_cash_locked(inv) };
-    let take = compute_cash_deduction(amount_usd, before);
-    if take <= 0 {
-        return Some((before, before));
-    }
-    let mut out_op_id: u32 = 0;
-    let flag: u8 = 0;
-    let remove_auto: unsafe extern "win64" fn(usize, *mut u32, u32, i64, u32, u32, *const u8, u32) =
-        unsafe { std::mem::transmute(b + RVA_INV_REMOVE_ITEM_AUTO) };
-    unsafe {
-        remove_auto(
-            inv,
-            &mut out_op_id,
-            HASH_CURRENCY_CAT,
-            take,
-            INV_REMOVE_CONTAINER_FILTER,
-            INV_REMOVE_REASON_SPEND,
-            &flag,
-            0,
-        )
-    };
-    let after = unsafe { inventory_cash_locked(inv) };
-    tracing::info!("intimacy[cash]: RemoveItemAutoResolve inv={inv:#x} -${take} op_id=0x{out_op_id:08X} {before} -> {after}");
-    Some((before, after))
-}
-
-/// Jason and Lucia's relationship score (`None` when the manager is not up yet).
-/// Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn relationship_score_locked() -> Option<i32> {
-    let b = base();
-    if b == 0 {
-        return None;
-    }
-    let mgr = unsafe { rd::<usize>(b + RVA_TEMPERAMENT_MGR_PTR) }.filter(|&p| is_valid_ptr(p))?;
-    unsafe { rd::<i32>(mgr + MGR_REL_SCORE_OFF) }
-}
+// Jason-Lucia relationship score: read and boost (finisher rewards). See `rva/relationship.rs`.
+mod relationship;
+pub use relationship::{relationship_score_locked, boost_relationship_locked};
+#[cfg(test)]
+pub use relationship::boosted_relationship_score;
 
 // ============================================================================
 // Player Health Data (`CHealthData`) Invincibility — Afterglow buff (`finisher.rs`)
 // ============================================================================
 
-/// `GetHealthComponent(u32 entity_id) -> *mut u8` (`0x145049640`); `CHealthData*` at `+0x20`.
-/// Same build-1.0.2.1 RVA that `bbc-mods/classic-mode` uses (`GET_HEALTH_COMP_RVA`).
-pub const RVA_GET_HEALTH_COMP: usize = 0x0504_9640;
-/// `CHealthData::SetInvincible(hdata, u8 invincible)` (`0x14151A710`): the writer behind
-/// `SET_ENTITY_INVINCIBLE`; flag byte at `hdata + 0x89`. Entry = `cmp byte ptr [rcx+0x89], dl`.
-pub const RVA_HEALTH_SET_INVINCIBLE: usize = 0x0151_A710;
-pub const ENTRY_HEALTH_SET_INVINCIBLE: &[u8] = &[0x38, 0x91, 0x89, 0x00, 0x00, 0x00];
-const HEALTH_COMP_DATA_OFF: usize = 0x20;
-const HEALTH_DATA_INVINCIBLE_OFF: usize = 0x89;
-
-/// `(entity_id, CHealthData*)` of `ped`. Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn ped_health_data_locked(ped: usize) -> Option<(u32, usize)> {
-    let b = base();
-    if b == 0 || !is_valid_ptr(ped) {
-        return None;
-    }
-    let entity_id = unsafe { rd::<u32>(ped + ENT_HANDLE_OFF)? };
-    let get_health: unsafe extern "win64" fn(u32) -> usize =
-        unsafe { std::mem::transmute(b + RVA_GET_HEALTH_COMP) };
-    let hc = unsafe { get_health(entity_id) };
-    let hdata = unsafe { rd::<usize>(hc + HEALTH_COMP_DATA_OFF)? };
-    is_valid_ptr(hdata).then_some((entity_id, hdata))
-}
-
-/// Current `CHealthData` invincibility flag.
-pub unsafe fn health_invincible(hdata: usize) -> bool {
-    unsafe { rd::<u8>(hdata + HEALTH_DATA_INVINCIBLE_OFF) }.is_some_and(|v| v != 0)
-}
-
-/// Calls `CHealthData::SetInvincible(hdata, on)`, but only if its entry is the pristine 1.0.2.1
-/// prologue or another mod's detour (e.g. `classic-mode`, which passes the local player through).
-/// Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn set_health_invincible_locked(hdata: usize, on: bool) -> bool {
-    let b = base();
-    if b == 0 || !is_valid_ptr(hdata) {
-        return false;
-    }
-    let addr = b + RVA_HEALTH_SET_INVINCIBLE;
-    if !check_bytes(addr, ENTRY_HEALTH_SET_INVINCIBLE) && detect_external_detour_kind(addr).is_none() {
-        tracing::warn!("intimacy: CHealthData::SetInvincible prologue mismatch at +{RVA_HEALTH_SET_INVINCIBLE:#x}; not calling it");
-        return false;
-    }
-    let set_inv: unsafe extern "win64" fn(usize, u8) = unsafe { std::mem::transmute(addr) };
-    unsafe { set_inv(hdata, u8::from(on)) };
-    true
-}
-
-/// `g_TemperamentMgr` pointer slot (build 1.0.2.1; same RVA bbc-mods classic-mode uses). The
-/// manager holds the Jason/Lucia relationship state.
-pub const RVA_TEMPERAMENT_MGR_PTR: usize = 0x0A94_B7A8;
-/// `Rel_SetScore(score: i32, reason_hash: u32)`: the game's own Jason/Lucia relationship score
-/// setter (refreshes HUD/scripts). Classic-mode may detour it; its hook passes increases through.
-pub const RVA_REL_SET_SCORE: usize = 0x0285_1BD0;
-pub const ENTRY_REL_SET_SCORE: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00, 0x00];
-const MGR_REL_SCORE_OFF: usize = 0x17C;
-const MGR_REL_MAX_OFF: usize = 0x188;
-const MGR_REL_BROKEN_OFF: usize = 0x190;
-const MGR_REL_LOCKED_OFF: usize = 0x191;
-/// The relationship score's usual ceiling, used when the manager's own max reads as unset.
-const REL_SCORE_CAP: i32 = 100;
-
-/// New relationship score after a `points` boost: capped at the manager's max (or
-/// [`REL_SCORE_CAP`] when that is unset or nonsensical), never lowered.
-pub fn boosted_relationship_score(current: i32, max: i32, points: i32) -> i32 {
-    let cap = if (1..=10_000).contains(&max) { max } else { REL_SCORE_CAP };
-    if current >= cap {
-        return current;
-    }
-    current.saturating_add(points.max(0)).min(cap)
-}
-
-/// Raises the Jason/Lucia relationship score by `points` through the game's `Rel_SetScore`.
-/// Returns `(before, after)`, or `None` when the manager or setter is unavailable, or the
-/// relationship is broken/locked by the story (left alone).
-///
-/// # Safety
-/// Script thread, under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
-pub unsafe fn boost_relationship_locked(points: i32) -> Option<(i32, i32)> {
-    let b = base();
-    if b == 0 || points <= 0 {
-        return None;
-    }
-    let mgr = unsafe { rd::<usize>(b + RVA_TEMPERAMENT_MGR_PTR) }.filter(|&p| is_valid_ptr(p))?;
-    let broken = unsafe { rd::<u8>(mgr + MGR_REL_BROKEN_OFF) }?;
-    let locked = unsafe { rd::<u8>(mgr + MGR_REL_LOCKED_OFF) }?;
-    if broken != 0 || locked != 0 {
-        tracing::info!("intimacy: relationship is broken/locked (broken={broken}, locked={locked}); no boost");
-        return None;
-    }
-    let before = unsafe { rd::<i32>(mgr + MGR_REL_SCORE_OFF) }?;
-    let max = unsafe { rd::<i32>(mgr + MGR_REL_MAX_OFF) }.unwrap_or(REL_SCORE_CAP);
-    let after = boosted_relationship_score(before, max, points);
-    if after == before {
-        return Some((before, before));
-    }
-    let addr = b + RVA_REL_SET_SCORE;
-    if !check_bytes(addr, ENTRY_REL_SET_SCORE) && detect_external_detour_kind(addr).is_none() {
-        tracing::warn!("intimacy: Rel_SetScore prologue mismatch at +{RVA_REL_SET_SCORE:#x}; not calling it");
-        return None;
-    }
-    let set_score: unsafe extern "win64" fn(i32, u32) = unsafe { std::mem::transmute(addr) };
-    unsafe { set_score(after, 0) };
-    let now = unsafe { rd::<i32>(mgr + MGR_REL_SCORE_OFF) }.unwrap_or(after);
-    Some((before, now))
-}
+// Player invincibility through CHealthData (Afterglow buff). See `rva/health.rs`.
+mod health;
+pub use health::{ped_health_data_locked, health_invincible, set_health_invincible_locked};
 
 /// Sets and displays the game's real bottom-center mission objective text (`HUD_OBJECTIVE_TEXT`) via
 /// `uiObjectivesDataProvider` (`0x09E2_4DE8`). Supports native rich-text color tags (`~COLOR_MISSION_SIDE~...~s~`).
@@ -5995,145 +5766,9 @@ pub unsafe fn spawn_ptfx_at_coord_locked(
     true
 }
 
-/// Tints and fades the next non-looped effect spawned (`SET_PARTICLE_FX_NON_LOOPED_COLOUR` /
-/// `_ALPHA`). `rgb[0] < 0` or `alpha < 0` leaves that part as the effect's own. Only plain float
-/// stores in the game; the spawn consumes and resets them.
-///
-/// # Safety
-/// Script thread, under `RVA_NATIVES_LOCK`, right before the spawn it is for.
-pub unsafe fn set_next_ptfx_tint_locked(rgb: [f32; 3], alpha: f32) {
-    let b = base();
-    if b == 0 {
-        return;
-    }
-    // SAFETY: both bodies verified in `verify_all_entries`; each only stores its float arguments.
-    unsafe {
-        if rgb[0] >= 0.0 && rgb.iter().all(|c| c.is_finite()) {
-            let colour: unsafe extern "win64" fn(f32, f32, f32) = std::mem::transmute(b + RVA_SET_PTFX_NL_COLOUR);
-            colour(rgb[0], rgb[1], rgb[2]);
-        }
-        if alpha >= 0.0 && alpha.is_finite() {
-            let fade: unsafe extern "win64" fn(f32) = std::mem::transmute(b + RVA_SET_PTFX_NL_ALPHA);
-            fade(alpha);
-        }
-    }
-}
-
-/// Like [`spawn_ptfx_at_coord_locked`], but returns what the game reported:
-/// `START_PARTICLE_FX_NON_LOOPED_AT_COORD` returns a BOOL (`false` for an unknown effect name or an
-/// asset that is not loaded). `None` = not called (no script handler / bad input).
-///
-/// # Safety
-/// Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn spawn_ptfx_at_coord_checked_locked(
-    asset_hash: u32,
-    effect_hash: u32,
-    pos: Vec3,
-    rot_deg: Vec3,
-    scale: f32,
-) -> Option<bool> {
-    let b = base();
-    if b == 0
-        || asset_hash == 0
-        || effect_hash == 0
-        || !(pos.x.is_finite() && pos.y.is_finite() && pos.z.is_finite())
-        || !unsafe { has_current_script_handler_locked() }
-    {
-        return None;
-    }
-    #[repr(C, align(16))]
-    struct Vec4A([f32; 4]);
-    let p4 = Vec4A([pos.x, pos.y, pos.z, 0.0]);
-    let r4 = Vec4A([rot_deg.x, rot_deg.y, rot_deg.z, 0.0]);
-    let use_asset: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(b + RVA_USE_PTFX_ASSET) };
-    let start_fx: unsafe extern "win64" fn(u32, *const [f32; 4], *const [f32; 4], f32, u8, u8, u8, u32) -> u8 =
-        unsafe { std::mem::transmute(b + RVA_START_PTFX_NL_COORD) };
-    unsafe {
-        use_asset(asset_hash);
-        Some(start_fx(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0) != 0)
-    }
-}
-
-/// Spawns a non-looped effect attached to `ent`'s bone `bone_tag`, at `offset` (metres, bone
-/// space). Returns `false` if the bone or entity could not be resolved.
-///
-/// # Safety
-/// Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn spawn_ptfx_on_entity_bone_locked(
-    asset_hash: u32,
-    effect_hash: u32,
-    ent: usize,
-    bone_tag: u32,
-    offset: Vec3,
-    rot_deg: Vec3,
-    scale: f32,
-) -> bool {
-    let b = base();
-    if b == 0 || asset_hash == 0 || effect_hash == 0 || !(offset.x.is_finite() && offset.y.is_finite() && offset.z.is_finite()) {
-        return false;
-    }
-    if !unsafe { has_current_script_handler_locked() } {
-        return false;
-    }
-    let Some(bone) = entity_skeleton(ent).and_then(|s| bone_index_from_tag(s, bone_tag)) else { return false };
-    let Some(r) = (unsafe { entity_to_ref16_locked(ent) }) else { return false };
-    #[repr(C, align(16))]
-    struct Vec4A([f32; 4]);
-    let o4 = Vec4A([offset.x, offset.y, offset.z, 0.0]);
-    let r4 = Vec4A([rot_deg.x, rot_deg.y, rot_deg.z, 0.0]);
-    // SAFETY: both bodies verified in `verify_all_entries`; vectors 16-aligned as the body's
-    // `vmovaps` loads need; `r` is a live entity reference made this call.
-    unsafe {
-        let use_asset: unsafe extern "win64" fn(u32) = std::mem::transmute(b + RVA_USE_PTFX_ASSET);
-        let start_fx: unsafe extern "win64" fn(u32, *const EntityRef16, i32, *const [f32; 4], *const [f32; 4], f32, u8, u8, u8, u32) =
-            std::mem::transmute(b + RVA_START_PTFX_NL_ON_ENT_BONE);
-        use_asset(asset_hash);
-        start_fx(effect_hash, &r, bone, &o4.0, &r4.0, scale, 0, 0, 0, 0);
-    }
-    true
-}
-
-/// Keeps an ambient ped from the game's population cleanup: makes it a mission entity of the
-/// current script. Returns `true` only when this call took it, so the caller releases exactly what
-/// it took (a ped that already was a mission entity, a story or job ped, is left alone).
-///
-/// # Safety
-/// Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn claim_as_mission_entity_locked(ped: usize) -> bool {
-    let b = base();
-    if b == 0 || local_player_ped() == Some(ped) || !unsafe { has_current_script_handler_locked() } {
-        return false;
-    }
-    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
-    // SAFETY: bodies verified in `verify_all_entries`; `r` is a live reference made this call and
-    // the script handler the setter reads was checked above.
-    unsafe {
-        let is_mission: unsafe extern "win64" fn(*const EntityRef16) -> u8 = std::mem::transmute(b + RVA_IS_ENTITY_A_MISSION_ENTITY);
-        if is_mission(&r) != 0 {
-            return false;
-        }
-        let set: unsafe extern "win64" fn(*const EntityRef16, u8, u8) = std::mem::transmute(b + RVA_SET_ENTITY_AS_MISSION_ENTITY);
-        set(&r, 1, 1);
-        is_mission(&r) != 0
-    }
-}
-
-/// Hands a ped taken by [`claim_as_mission_entity_locked`] back to the game's population.
-///
-/// # Safety
-/// Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn release_mission_entity_locked(ped: usize) {
-    let b = base();
-    if b == 0 || local_player_ped() == Some(ped) {
-        return;
-    }
-    let Some(mut r) = (unsafe { entity_to_ref16_locked(ped) }) else { return };
-    // SAFETY: body verified in `verify_all_entries`; `r` is a live reference made this call.
-    unsafe {
-        let release: unsafe extern "win64" fn(*mut EntityRef16) = std::mem::transmute(b + RVA_SET_ENTITY_AS_NO_LONGER_NEEDED);
-        release(&mut r);
-    }
-}
+// Extra particle effects: tinted, checked and bone-attached spawns (finisher mess). See `rva/ptfx_extra.rs`.
+mod ptfx_extra;
+pub use ptfx_extra::{set_next_ptfx_tint_locked, spawn_ptfx_at_coord_checked_locked, spawn_ptfx_on_entity_bone_locked};
 
 // ============================================================================
 // Native Club Shift Staff Clearing, Scenario Blocking & Trespass Authorization

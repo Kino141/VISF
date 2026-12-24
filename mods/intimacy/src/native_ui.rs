@@ -102,6 +102,12 @@ const MODAL_KIND_CLUB_UPSELL: u8 = 6;
 const MODAL_KIND_LUCIA_LISTING: u8 = 7;
 const MODAL_KIND_INCALL_COUCH: u8 = 8;
 const MODAL_KIND_INCALL_STANDING: u8 = 9;
+const MODAL_KIND_GUESTS: u8 = 10;
+const TXT_GUESTS: u32 = 0xBEBE_5050;
+const TXT_GUEST_BODY: u32 = 0xBEBE_5051;
+const TXT_PAIR: u32 = 0xBEBE_5052;
+const TXT_TRIO: u32 = 0xBEBE_5053;
+const TXT_CANCEL: u32 = 0xBEBE_5054;
 
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
@@ -111,6 +117,10 @@ static PENDING_CHOICE: AtomicU8 = AtomicU8::new(CHOICE_NONE);
 
 /// Registers all native text labels for the Mandy kitchen choice modal via `bbc-mods`'s text lookup hook.
 pub fn register_labels() {
+    bbc_mods::pause_entries::set_label(TXT_GUESTS, Some(c"INVITED GUESTS"));
+    bbc_mods::pause_entries::set_label(TXT_PAIR, Some(c"Pair"));
+    bbc_mods::pause_entries::set_label(TXT_TRIO, Some(c"Trio"));
+    bbc_mods::pause_entries::set_label(TXT_CANCEL, Some(c"Cancel"));
     bbc_mods::pause_entries::set_label(TXT_KITCHEN_TITLE, Some(c"MANDY"));
     bbc_mods::pause_entries::set_label(
         TXT_KITCHEN_BODY,
@@ -118,7 +128,7 @@ pub fn register_labels() {
     );
     bbc_mods::pause_entries::set_label(
         TXT_CRIB_BODY,
-        Some(c"Mandy leans in close at your place. How do you want to spend time with her?"),
+        Some(c"Mandy leans in close. How do you want to spend time with her?"),
     );
     bbc_mods::pause_entries::set_label(TXT_CHOICE_BIKINI, Some(c"Have Sex (Her Bikini)"));
     bbc_mods::pause_entries::set_label(TXT_CHOICE_KEEP_OUTFIT, Some(c"Have Sex (Her Outfit)"));
@@ -128,7 +138,7 @@ pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_ESCORT_TITLE, Some(c"FAPPAGES"));
     bbc_mods::pause_entries::set_label(
         TXT_ESCORT_BODY,
-        Some(c"She leans in close at your place. How do you want to spend time with her?"),
+        Some(c"She leans in close. How do you want to spend time with her?"),
     );
     bbc_mods::pause_entries::set_label(TXT_STREET_TITLE, Some(c"STREET CLIENT"));
     bbc_mods::pause_entries::set_label(
@@ -197,6 +207,26 @@ pub fn is_modal_open() -> bool {
     MODAL_HANDLE.load(Ordering::Acquire) != 0 || MODAL_PENDING_OPEN.load(Ordering::Acquire)
 }
 
+pub fn has_unconsumed_choice() -> bool {
+    PENDING_CHOICE.load(Ordering::Acquire) != CHOICE_NONE
+}
+
+pub fn open_guest_choice(first: &'static str, second: &'static str) -> bool {
+    if is_modal_open() { return false; }
+    let body = format!("Spend time with {first} alone or invite {second} to join?");
+    bbc_mods::pause_entries::set_dynamic_label(TXT_GUEST_BODY, Some(&body));
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_GUESTS, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(TXT_GUESTS, TXT_GUEST_BODY, TXT_PAIR, TXT_TRIO, TXT_CANCEL);
+    true
+}
+
+pub fn take_guest_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_GUESTS)
+}
+
 /// Queues opening the game's native Modal Choice Dialog on the next script-thread pump.
 pub fn open_kitchen_choice_modal(from_mission: bool) {
     if is_modal_open() {
@@ -218,11 +248,20 @@ pub fn open_kitchen_choice_modal(from_mission: bool) {
 
 /// Queues opening the game's native Modal Choice Dialog for any companion safehouse hangout (`from_mission = false`).
 pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_male_partner: bool) {
+    open_companion_choice(display_name, is_mandy, is_male_partner, None);
+}
+
+static PAIR_SELECTION: std::sync::Mutex<Option<crate::bootycall::GuestSelection>> = std::sync::Mutex::new(None);
+
+pub fn open_companion_choice(
+    display_name: &str, is_mandy: bool, is_male_partner: bool, selection: Option<crate::bootycall::GuestSelection>,
+) {
+    if is_modal_open() { return; }
+    let Ok(mut pair) = PAIR_SELECTION.lock() else { return };
+    *pair = selection;
+    drop(pair);
     if is_mandy {
         open_crib_choice_modal();
-        return;
-    }
-    if is_modal_open() {
         return;
     }
     if let Ok(title) = std::ffi::CString::new(display_name.to_uppercase()) {
@@ -230,7 +269,7 @@ pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_m
     }
     let pronoun = if is_male_partner { "him" } else { "her" };
     if let Ok(body) = std::ffi::CString::new(format!(
-        "{display_name} leans in close at your place. How do you want to spend time with {pronoun}?"
+        "{display_name} leans in close. How do you want to spend time with {pronoun}?"
     )) {
         bbc_mods::pause_entries::set_label(TXT_ESCORT_BODY, Some(Box::leak(body.into_boxed_c_str())));
     }
@@ -252,14 +291,21 @@ pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_m
 }
 
 /// Queues opening the game's native Modal Choice Dialog for Street Escort client negotiation.
-pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
+pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32, walk_up: bool) {
     if is_modal_open() {
         return;
     }
-    if let Ok(a) = std::ffi::CString::new(format!("Car Session (Keep Outfit) - ${keep_outfit_usd}")) {
+    let body = if walk_up {
+        c"He walks up to you with an offer. Set your rate."
+    } else {
+        c"The driver rolls down his window and asks what you're offering. Set your rate:"
+    };
+    bbc_mods::pause_entries::set_label(TXT_STREET_BODY, Some(body));
+    let session = if walk_up { "Session" } else { "Car Session" };
+    if let Ok(a) = std::ffi::CString::new(format!("{session} (Keep Outfit) - ${keep_outfit_usd}")) {
         bbc_mods::pause_entries::set_label(TXT_STREET_KEEP_OUTFIT, Some(Box::leak(a.into_boxed_c_str())));
     }
-    if let Ok(o) = std::ffi::CString::new(format!("Car Session (Naked) - ${naked_usd}")) {
+    if let Ok(o) = std::ffi::CString::new(format!("{session} (Naked) - ${naked_usd}")) {
         bbc_mods::pause_entries::set_label(TXT_STREET_NAKED, Some(Box::leak(o.into_boxed_c_str())));
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
@@ -279,7 +325,7 @@ pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
 }
 
 /// Queues opening the game's native Modal Choice Dialog for Jason's Club or Street Flirt interaction.
-pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
+pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>, approached: bool) {
     if is_modal_open() {
         return;
     }
@@ -298,17 +344,23 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
         (true, _) => c"CLUB FLIRT",
         (false, _) => c"VICE CITY FLIRT",
     };
-    let body_cstr: &'static std::ffi::CStr = if is_club {
+    let body_cstr: &'static std::ffi::CStr = if approached {
+        c"She walks up to you with a smile. How do you respond?"
+    } else if is_club {
         c"She catches your eye across the club floor. How do you make your move?"
     } else {
         c"You catch her eye on the street. Shoot your shot:"
     };
-    let smooth_cstr: &'static std::ffi::CStr = if is_club {
+    let smooth_cstr: &'static std::ffi::CStr = if approached {
+        c"Play It Smooth — Offer Her a Drink"
+    } else if is_club {
         c"Smooth Line — Offer a Drink & Invite Her Out"
     } else {
         c"Smooth Compliment — Spit Game & Invite Her"
     };
-    let bold_cstr: &'static std::ffi::CStr = if is_club {
+    let bold_cstr: &'static std::ffi::CStr = if approached {
+        c"Be Bold — Invite Her Back to Yours"
+    } else if is_club {
         c"Bold Move — Ask to Take Her Straight Home"
     } else {
         c"Bold Move — Invite Her Straight Back to Yours"
@@ -568,7 +620,6 @@ pub fn open_crib_choice_modal() {
 
 /// Called by `undress.rs` on the script thread right after `post_modal_dialog_locked` returns.
 pub(crate) fn on_modal_posted(handle: u32) {
-    MODAL_PENDING_OPEN.store(false, Ordering::Release);
     if handle != 0 {
         MODAL_HANDLE.store(handle, Ordering::Release);
         tracing::info!("intimacy: native in-game modal choice dialog opened (handle={handle})");
@@ -576,8 +627,13 @@ pub(crate) fn on_modal_posted(handle: u32) {
             crate::mandy_sink::acquire_modal_pause_token();
         }
     } else {
+        // Unwind an armed bed/companion choice through the regular cancel path.
+        if matches!(MODAL_KIND.load(Ordering::Acquire), MODAL_KIND_GUESTS | MODAL_KIND_CRIB) {
+            PENDING_CHOICE.store(CHOICE_DECLINE, Ordering::Release);
+        }
         tracing::warn!("intimacy: post_modal_dialog_locked returned 0 (feed manager not ready)");
     }
+    MODAL_PENDING_OPEN.store(false, Ordering::Release);
 }
 
 /// Queues dismissing our native modal dialog cleanly if it is open and releases any Phase A pause token.
@@ -593,7 +649,7 @@ pub fn dismiss_kitchen_choice_modal() {
 
 /// Takes any completed player choice from the native modal dialog: `(choice, from_mission)`.
 /// Only consumes Mission/Crib choices (leaves StreetEscort, Flirt & StripClub choices for their own consumers).
-pub fn take_choice() -> Option<(KitchenChoice, bool)> {
+pub fn take_choice() -> Option<(KitchenChoice, bool, Option<crate::bootycall::GuestSelection>)> {
     let kind = MODAL_KIND.load(Ordering::Acquire);
     if kind != MODAL_KIND_CRIB && kind != MODAL_KIND_MISSION {
         return None;
@@ -605,7 +661,9 @@ pub fn take_choice() -> Option<(KitchenChoice, bool)> {
         CHOICE_DECLINE => KitchenChoice::Decline,
         _ => return None,
     };
-    Some((choice, MODAL_FROM_MISSION.load(Ordering::Acquire)))
+    let mission = MODAL_FROM_MISSION.load(Ordering::Acquire);
+    let selection = PAIR_SELECTION.lock().ok()?.take().filter(|_| !mission);
+    Some((choice, mission, selection))
 }
 
 /// Takes any completed player choice from the native Club / Street Flirt modal dialog.
@@ -632,6 +690,15 @@ fn take_choice_for_kind(expected_kind: u8) -> Option<KitchenChoice> {
         CHOICE_NUDE => Some(KitchenChoice::Nude),
         CHOICE_DECLINE => Some(KitchenChoice::Decline),
         _ => None,
+    }
+}
+
+/// Cancel only the dialog this interaction owns, including any undelivered choice.
+pub(super) fn cancel_offer_modal(street: bool) {
+    let expected = if street { MODAL_KIND_STREET } else { MODAL_KIND_FLIRT };
+    if MODAL_KIND.load(Ordering::Acquire) == expected {
+        dismiss_kitchen_choice_modal();
+        PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     }
 }
 
