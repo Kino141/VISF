@@ -6,7 +6,7 @@
 //!    (usually happy, sometimes disgusted), and the pair recover, the motion easing down to a
 //!    crawl with slow breathing sighs, before the scene ends normally. Pressing *End Scene* again
 //!    skips straight to the end. Toggle: `intimacy.finishers`.
-//! 2. **Money after a finished scene** ([`scene_money`], all ranges in `intimacy-tuning.ini`, each
+//! 2. **Money after a finished scene** ([`scene_money`], all ranges in Mod Settings (`extra_switches.rs`), each
 //!    growing with scene length, through the same Wallet calls the escort and club payouts use):
 //!    - **Jason pays** (`[jason_pays]`): Pester dates, flirt pickups and Mandy. Fappages escorts
 //!      already charge their ad rate; scenes with Lucia are free.
@@ -35,7 +35,7 @@
 //!    lower. See [`start_mess`] and [`drop_offset`].
 //!
 //! All numbers (timeline, payouts, Afterglow lengths, relationship points) come from
-//! `intimacy-tuning.ini` ([`crate::tuning`]). Rewards need at least `min_scene_seconds` of scene
+//! Mod Settings ([`crate::extra_switches`]). Rewards need at least `min_scene_seconds` of scene
 //! time, so start/stop spam earns nothing.
 //! Cash and invincibility run on the script thread under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
 
@@ -68,9 +68,9 @@ pub enum PayTier {
 }
 
 impl PayTier {
-    /// Menu labels, with the dollar ranges from `intimacy-tuning.ini`.
+    /// Menu labels, with the dollar ranges from Mod Settings (`extra_switches.rs`).
     pub fn labels() -> Vec<String> {
-        let t = crate::tuning::get();
+        let t = crate::extra_switches::get();
         let r = |(lo, hi): (u32, u32)| format!("${lo}-{hi}");
         vec![
             "Off".to_owned(),
@@ -126,9 +126,9 @@ fn secs_label(secs: u64) -> String {
 }
 
 impl Afterglow {
-    /// Menu labels, with the lengths from `intimacy-tuning.ini`.
+    /// Menu labels, with the lengths from Mod Settings (`extra_switches.rs`).
     pub fn labels() -> Vec<String> {
-        let t = crate::tuning::get();
+        let t = crate::extra_switches::get();
         vec![
             "Off".to_owned(),
             format!("Short ({})", secs_label(t.afterglow_short_secs)),
@@ -170,12 +170,12 @@ pub fn set_afterglow_idx(i: usize) {
 // build-up (ramp up) -> shakes (`shake_count` times: the male alone shudders through his hips and
 // back for `shake_ms` with a grunt, then a pause; the shared clock stays slow, so she does not) ->
 // he finishes (his yell, then hers: happy or, sometimes, disgusted) -> recovery (slows to a
-// crawl, breathing sighs) -> scene ends. Every length and speed comes from `intimacy-tuning.ini`
-// ([`crate::tuning`]); a running finisher keeps the values it started with.
+// crawl, breathing sighs) -> scene ends. Every length and speed comes from Mod Settings (`extra_switches.rs`)
+// ([`crate::extra_switches`]); a running finisher keeps the values it started with.
 
 use crate::voice::{self, Line};
 use crate::math::Vec3;
-use crate::tuning::Tuning;
+use crate::extra_switches::Tuning;
 
 /// Her second sound (the tone: a laugh or a curse) follows her yell by this much.
 const FEMALE_TONE_FOLLOW_MS: u64 = 900;
@@ -297,13 +297,13 @@ pub fn male_tremor(now_ms: u64) -> Option<(f32, f32)> {
 
 /// Starts the finisher for the running scene. Returns `false` when disabled or already running.
 pub fn begin(now_ms: u64, male: usize, female: usize, base_speed: f32) -> bool {
-    begin_with(now_ms, male, female, base_speed, crate::tuning::get(), false)
+    begin_with(now_ms, male, female, base_speed, crate::extra_switches::get(), false)
 }
 
 /// The same finisher for an ambient NPC scene (`npc_sex.rs`): every beat, yell and the mess, but
 /// no toasts.
 pub fn begin_quiet(now_ms: u64, male: usize, female: usize, base_speed: f32) -> bool {
-    begin_with(now_ms, male, female, base_speed, crate::tuning::get(), true)
+    begin_with(now_ms, male, female, base_speed, crate::extra_switches::get(), true)
 }
 
 fn begin_with(now_ms: u64, male: usize, female: usize, base_speed: f32, tune: Tuning, quiet: bool) -> bool {
@@ -637,7 +637,7 @@ fn scaled_usd(tune: &Tuning, (lo, hi): (u32, u32), scene_ms: u64, jitter: u64) -
 
 /// Queues the rewards for a finished scene (called from `stop_scene` on a user exit).
 pub fn on_scene_completed(c: Completion, now_ms: u64) {
-    let tune = crate::tuning::get();
+    let tune = crate::extra_switches::get();
     if c.scene_ms < tune.min_scene_secs * 1000 {
         tracing::info!(
             "intimacy[finisher]: scene lasted {} s (< {} s) -> no rewards",
@@ -936,7 +936,7 @@ unsafe fn mess_emit(m: &mut Mess, pos: Vec3, rot: Vec3, scale: f32) {
     m.fx_idx += 1;
     if m.fx_idx >= m.effects.len() {
         tracing::warn!(
-            "intimacy[mess]: none of the {} effects confirmed; using the first anyway (set [mess] effects in intimacy-tuning.ini)",
+            "intimacy[mess]: none of the {} effects confirmed; using the first anyway (set [mess] effects in intimacy-extras.ini)",
             m.effects.len()
         );
         m.fx_idx = 0;
@@ -1075,7 +1075,7 @@ struct AfterAnimReq {
     ped: usize,
     /// For the log, e.g. "female getup".
     who: &'static str,
-    anim: crate::tuning::GameAnim,
+    anim: crate::extra_switches::GameAnim,
     not_before_ms: u64,
     requested: bool,
     /// Gives up after this (dictionary never streamed in).
@@ -1106,7 +1106,7 @@ fn getup_dict_exists(i: usize, dict: u32) -> bool {
 /// the game: the built-in get-up clip is then skipped and the game's plays after the scene
 /// instead. A dictionary that is missing (or not looked up yet) leaves the built-in clip on.
 pub fn game_getup_configured() -> bool {
-    let t = crate::tuning::get();
+    let t = crate::extra_switches::get();
     (t.getup_female.is_complete() && getup_dict_exists(0, t.getup_female.dict))
         || (t.getup_male.is_complete() && getup_dict_exists(1, t.getup_male.dict))
 }
@@ -1116,7 +1116,7 @@ pub fn game_getup_configured() -> bool {
 /// # Safety
 /// Script thread, under `RVA_NATIVES_LOCK`.
 unsafe fn check_getup_dicts_locked(now_ms: u64) {
-    let t = crate::tuning::get();
+    let t = crate::extra_switches::get();
     let due = now_ms.saturating_sub(GETUP_DICT_CHECKED_MS.load(Ordering::Relaxed)) >= GETUP_DICT_RECHECK_MS;
     for (i, who, a) in [(0, "female", t.getup_female), (1, "male", t.getup_male)] {
         if !a.is_complete() {
@@ -1146,7 +1146,7 @@ unsafe fn check_getup_dicts_locked(now_ms: u64) {
 /// the `[getup]` ones when `with_getup`, then the `[hurt_anim]` ones. Complete entries play;
 /// half-filled ones are only looked up (the log says what each hash is); empty ones are ignored.
 pub fn queue_after_scene_anims(now_ms: u64, male: usize, female: usize, with_getup: bool) {
-    let t = crate::tuning::get();
+    let t = crate::extra_switches::get();
     let mut list = Vec::new();
     if with_getup {
         list.push((female, "female getup", t.getup_female, GAME_GETUP_DELAY_MS));
@@ -1279,7 +1279,7 @@ pub fn take_random_partner() -> usize {
 
 /// Queues the bystander panic after Jason finishes with a random stranger.
 pub fn queue_panic(now_ms: u64) {
-    if crate::tuning::get().panic_radius_m <= 0.0 {
+    if crate::extra_switches::get().panic_radius_m <= 0.0 {
         return;
     }
     PANIC_AT_MS.store(now_ms + PANIC_DELAY_MS, Ordering::Release);
@@ -1306,7 +1306,7 @@ fn flee_target(pos: Vec3, from: Vec3, dist: f32, spread: u32) -> Vec3 {
 /// # Safety
 /// Script thread, under `RVA_NATIVES_LOCK`.
 unsafe fn run_panic_locked() {
-    let tune = crate::tuning::get();
+    let tune = crate::extra_switches::get();
     let Some(player) = crate::rva::local_player_ped() else { return };
     let Some(ppos) = crate::rva::entity_world_pos(player) else { return };
     let mut peds = Vec::new();

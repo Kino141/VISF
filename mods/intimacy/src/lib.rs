@@ -8,7 +8,7 @@
 //! - `F7`: Accept Mandy during the `COM_KBOS_NEIGHB` post-sink bedroom window (replaces vanilla rejection)
 //! - `F8`: Replay / dev trigger with nearby Mandy (or nearest live ped) without replaying the sink minigame
 //! - `]` / `[` (or `PageUp` / `PageDown`): Next / Previous animation stage (0.35 s smooth cross-fade)
-//! - `+` / `-`: Playback speed up / down (`0.4x`..`2.5x` by default; `intimacy-tuning.ini` [scene])
+//! - `+` / `-`: Playback speed up / down (`0.4x`..`2.5x` by default; Mod Settings > Scene)
 //! - `F6`: Cycle scene camera (`Game` -> `Free Orbit` -> `Jason POV` -> `Mandy POV` -> `Cinematic Close-Up`)
 //! - `I/J/K/L` + `O/P`: Orbit camera pitch/yaw/zoom
 //! - `F9`: Cycle actor undress level (`Clothed` / `Top Off` / `Full Strip`)
@@ -39,7 +39,6 @@ mod furniture;
 mod furniture_catalog;
 mod gamepad;
 mod haptics;
-mod ini_menu;
 mod keybinds;
 mod choice;
 
@@ -125,7 +124,9 @@ pub fn connect_textures(cb:Option<texture_stream::Lookup>)->bool{
     strangers_textures::ready() && texture_stream::register(cb)
 }
 mod strip_club;
-mod tuning;
+// VISF settings: Mod Settings rows (extra_switches.rs) + text settings INI (extra_ini.rs).
+mod extra_ini;
+mod extra_switches;
 mod undress;
 mod voice;
 mod witness;
@@ -1748,7 +1749,7 @@ fn tick_frame() {
         return;
     }
 
-    tuning::poll();
+    extra_ini::poll();
     sounds::tick(now_ms());
     phone::tick();
     fappages::tick();
@@ -2457,7 +2458,7 @@ fn tick_frame() {
         || pad_act_ex(keybinds::PadAction::SpeedUp, scene_mods)
     {
         if let Ok(mut s) = SESSION.lock() {
-            let t = tuning::get();
+            let t = extra_switches::get();
             s.speed = (s.speed + t.speed_step).clamp(t.min_speed, t.max_speed);
             USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
             audio::update_speed(s.speed);
@@ -2469,7 +2470,7 @@ fn tick_frame() {
         || pad_act_ex(keybinds::PadAction::SpeedDown, scene_mods)
     {
         if let Ok(mut s) = SESSION.lock() {
-            let t = tuning::get();
+            let t = extra_switches::get();
             s.speed = (s.speed - t.speed_step).clamp(t.min_speed, t.max_speed);
             USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
             audio::update_speed(s.speed);
@@ -3526,7 +3527,7 @@ pub fn feed_mouse(buttons: u8, dx: i32, dy: i32, wheel_notches: i32) {
 pub fn install(base: usize) {
     let _ = START_INSTANT.set(Instant::now());
     keybinds::init();
-    tuning::init();
+    extra_ini::init();
     if env_on("BBC_MOD_INTIMACY") == Some(false) {
         tracing::info!("intimacy: disabled by BBC_MOD_INTIMACY=0 (no hooks placed)");
         return;
@@ -3902,7 +3903,7 @@ pub fn install(base: usize) {
     let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
     strangers_textures::install(base);
     register_switches();
-    ini_menu::register();
+    extra_switches::register();
     apply_haptics_setting();
     let _ = Duration::from_millis(0);
     let ini_display = bbc_mods::switches::resolved_ini_path()

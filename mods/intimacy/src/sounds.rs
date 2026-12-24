@@ -1,4 +1,4 @@
-//! Your own sounds at VISF moments (`[sounds]` in `intimacy-tuning.ini`).
+//! Your own sounds at VISF moments (`[sounds]` in `intimacy-extras.ini`, see `extra_ini.rs`).
 //!
 //! Every entry names a **folder** (or one file) of `.wav` / `.mp3` files, relative to
 //! `mods\intimacy\sounds\` or absolute. Each time the moment comes, the next file of that folder
@@ -363,7 +363,7 @@ static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
 /// Bumped on every config change (the bags rescan their folders).
 static CONFIG_GEN: AtomicU32 = AtomicU32::new(0);
 
-/// Takes the `[sounds]` section from the INI text (called by `tuning` on every load).
+/// Takes the `[sounds]` section from the INI text (called by `extra_ini` on every load).
 pub fn load_config(text: &str) {
     let (c, problems) = parse_config(text);
     for p in &problems {

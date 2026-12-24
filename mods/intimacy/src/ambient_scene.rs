@@ -183,7 +183,7 @@ pub(super) fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
 
 /// NPC pair speed `elapsed_ms` into the scene: `start_speed`, eased (smoothstep) up to
 /// `high_speed` over `ramp_seconds`, then held.
-pub(super) fn npc_sex_speed(elapsed_ms: u64, t: &tuning::Tuning) -> f32 {
+pub(super) fn npc_sex_speed(elapsed_ms: u64, t: &extra_switches::Tuning) -> f32 {
     let ramp_ms = (t.npc_sex_ramp_secs * 1_000.0).max(1.0);
     let x = (elapsed_ms as f32 / ramp_ms).clamp(0.0, 1.0);
     let e = x * x * (3.0 - 2.0 * x);
@@ -264,7 +264,7 @@ pub(super) mod npc_speed_tests {
 
     #[test]
     fn npc_pace_starts_slow_builds_to_high_and_holds() {
-        let t = tuning::Tuning::DEFAULT;
+        let t = extra_switches::Tuning::DEFAULT;
         assert!((npc_sex_speed(0, &t) - t.npc_sex_start_speed).abs() < 1e-4);
         let ramp = (t.npc_sex_ramp_secs * 1_000.0) as u64;
         let mid = npc_sex_speed(ramp / 2, &t);
@@ -300,7 +300,7 @@ pub(super) fn frame(
     if ambient_until == 0 {
         return Some((active, speed));
     }
-    let speed = npc_sex_speed(now.saturating_sub(started_ms), &tuning::get());
+    let speed = npc_sex_speed(now.saturating_sub(started_ms), &extra_switches::get());
     if active && tick_ambient(now, dt, speed, actor0, actor1, ambient_until) {
         return None;
     }

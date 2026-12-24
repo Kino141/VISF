@@ -18,7 +18,7 @@
 //! One encounter at a time (VISF binds one scene at a time); the player's own scenes always win
 //! and end an ambient one. Never during the player's scene, dances, club shifts or a menu.
 //!
-//! Switch: `intimacy.npc_sex`. Numbers: `[npc_sex]` in `intimacy-tuning.ini`.
+//! Switch: `intimacy.npc_sex`. Numbers: `[npc_sex]` in Mod Settings (`extra_switches.rs`).
 //! Script thread (`pump_script_thread_locked`, under `RVA_NATIVES_LOCK`): scans, walking, speech.
 //! Frame thread (`tick_frame`): the prompt and starting scenes, like every other scene start.
 
@@ -29,7 +29,7 @@ use crate::audio;
 use crate::math::Vec3;
 use crate::pack::{AnimPack, OralRole};
 use crate::rva;
-use crate::tuning::Tuning;
+use crate::extra_switches::Tuning;
 
 /// Time between two steps of an encounter on the script thread.
 const PUMP_EVERY_MS: u64 = 250;
@@ -191,7 +191,7 @@ pub fn on_ambient_scene_ended(male: usize, female: usize, finished: bool) {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     if let Phase::InAmbient { pair } = st.phase {
         if pair.male.ped == male && pair.female.ped == female {
-            let t = crate::tuning::get();
+            let t = crate::extra_switches::get();
             let wait = if finished { leave_after_scene_ms(&t) } else { LEAVE_AFTER_SCENE_MS };
             let now = crate::now_ms();
             // She runs from him like women run from Jason after a Quick Start (`[aftermath]`).
@@ -427,7 +427,7 @@ pub fn tick_frame(now_ms: u64) {
     }
     let Ok(mut st) = STATE.try_lock() else { return };
     START_PENDING.store(false, Ordering::Release);
-    let t = crate::tuning::get();
+    let t = crate::extra_switches::get();
     match st.phase {
         Phase::StartAmbient { pair, pack, stage, spot, scene_ms, .. } => {
             if live(pair.male)
@@ -474,7 +474,7 @@ fn busy() -> bool {
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     NEXT_PUMP_MS.store(now_ms + PUMP_EVERY_MS, Ordering::Release);
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let t = crate::tuning::get();
+    let t = crate::extra_switches::get();
     st.men.retain(|c| now_ms < c.until_ms);
     st.women.retain(|c| now_ms < c.until_ms);
     let off = !enabled() || !crate::is_enabled();
@@ -646,7 +646,7 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 crate::prompt::set_flirt_prompt(Some("Accept His Offer"));
                 PROMPT_ACCEPTED.store(false, Ordering::Release);
                 PROMPT_SHOWN.store(true, Ordering::Release);
-                let name = crate::tuning::names().lucia;
+                let name = crate::extra_switches::names().lucia;
                 crate::undress::request_toast(
                     &name.to_uppercase(),
                     &format!("A man asks {name} for sex. Y / E: accept. Walk away to say no."),
@@ -891,10 +891,10 @@ mod tests {
     #[test]
     fn he_waits_for_his_after_scene_animations_before_walking_off() {
         let mut t = Tuning::DEFAULT;
-        t.hurt_male = crate::tuning::GameAnim::NONE;
+        t.hurt_male = crate::extra_switches::GameAnim::NONE;
         t.getup_male = t.hurt_male;
         assert_eq!(leave_after_scene_ms(&t), LEAVE_AFTER_SCENE_MS, "nothing to wait for");
-        t.hurt_male = crate::tuning::GameAnim { dict: 1, clip: 2, reverse: false };
+        t.hurt_male = crate::extra_switches::GameAnim { dict: 1, clip: 2, reverse: false };
         t.hurt_delay_ms = 2_000;
         assert_eq!(leave_after_scene_ms(&t), 2_000 + AFTER_ANIM_ALLOW_MS);
     }

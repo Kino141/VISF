@@ -10,7 +10,7 @@
 //! Venue staff, companions, protagonists, the scene's own actors and anyone `npc_sex` is using
 //! never join. Nothing happens during dances and club shifts.
 //!
-//! Switch: `intimacy.sex_crowd`. Numbers: `[sex_crowd]` in `intimacy-tuning.ini`.
+//! Switch: `intimacy.sex_crowd`. Numbers: `[sex_crowd]` in Mod Settings (`extra_switches.rs`).
 //! Runs on the script thread under `RVA_NATIVES_LOCK` (`undress::hook_unlock`), twice a second.
 
 use std::sync::Mutex;
@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::math::{Vec3, joaat32};
 use crate::rva;
-use crate::tuning::Tuning;
+use crate::extra_switches::Tuning;
 
 /// Time between two steps.
 const STEP_EVERY_MS: u64 = 500;
@@ -134,7 +134,7 @@ fn busy() -> bool {
 /// Script thread, under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     NEXT_STEP_MS.store(now_ms + STEP_EVERY_MS, Ordering::Release);
-    let t = crate::tuning::get();
+    let t = crate::extra_switches::get();
     let mut crowd = CROWD.lock().unwrap_or_else(|e| e.into_inner());
     let live = |w: &Watcher| rva::is_ped_live(w.ped) && rva::entity_handle(w.ped) == Some(w.handle);
     crowd.retain(live);

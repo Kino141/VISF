@@ -18,7 +18,7 @@ pub(super) fn try_arrange_scene() {
             return;
         }
     };
-    let radius = tuning::get().arrange_radius_m;
+    let radius = extra_switches::get().arrange_radius_m;
     let usable = |ped: usize| {
         ped != player && is_ped_live(ped) && !rva::is_ped_dead_or_dying(ped) && rva::ped_current_vehicle(ped).is_none()
     };

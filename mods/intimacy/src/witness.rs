@@ -11,7 +11,7 @@
 //! Quiet during scenes, pole and lap dances and club shifts. VISF companions, protagonists, venue
 //! staff and drivers are never tasked.
 //!
-//! Switch: `intimacy.nude_witness`. Numbers: `[witness]` in `intimacy-tuning.ini`.
+//! Switch: `intimacy.nude_witness`. Numbers: `[witness]` in Mod Settings (`extra_switches.rs`).
 //! Runs on the script thread under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
 
 use std::sync::Mutex;
@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::math::Vec3;
 use crate::rva;
-use crate::tuning::Tuning;
+use crate::extra_switches::Tuning;
 
 /// Time between two looks around.
 const SCAN_EVERY_MS: u64 = 1_000;
@@ -115,7 +115,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
         return;
     }
-    let t = crate::tuning::get();
+    let t = crate::extra_switches::get();
     seen.retain(|s| now_ms < s.again_at_ms && rva::is_ped_live(s.ped) && rva::entity_handle(s.ped) == Some(s.handle));
     // SAFETY: same thread and lock as this function requires.
     unsafe {

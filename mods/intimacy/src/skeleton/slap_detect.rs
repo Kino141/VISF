@@ -9,7 +9,7 @@ pub(super) fn detect_slap(st: &mut DriverState) {
         return;
     }
     let (Some(p0), Some(p1)) = (actor_pelvis_world(0), actor_pelvis_world(1)) else { return };
-    let tune = crate::tuning::get();
+    let tune = crate::extra_switches::get();
     let d = p0.sub(p1).len_sq().sqrt();
     let dt = st.last_dt_secs.clamp(0.004, 0.05);
     if let Some(s) = st.butt_phys.slap.step_with(d, dt, st.sim_frame, crate::now_ms(), 0.05, tune.slap_min_gap_ms) {

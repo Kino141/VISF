@@ -1,10 +1,10 @@
 //! Every notification carries the chosen character names and the player character's name
-//! (`intimacy-tuning.ini` [names]). Used by `undress::pump_one_locked` when it posts toasts.
+//! (`intimacy-extras.ini` [names]). Used by `undress::pump_one_locked` when it posts toasts.
 //! (Kino141 fork addition, kept out of the upstream file so upstream merges stay clean.)
 
 use std::ffi::{CStr, CString};
 
-use crate::tuning::{self, Names, Protagonist};
+use crate::extra_switches::{self, Names, Protagonist};
 
 pub(super) struct Personalizer {
     names: Names,
@@ -21,7 +21,7 @@ impl Personalizer {
             crate::rva::ActiveProtagonist::Jason => Protagonist::Jason,
             crate::rva::ActiveProtagonist::Lucia => Protagonist::Lucia,
         });
-        Self { names: tuning::names(), player }
+        Self { names: extra_switches::names(), player }
     }
 
     /// The toast's title and body with the names put in; `None` if either has a NUL.

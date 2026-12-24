@@ -80,7 +80,7 @@ impl SceneEnd {
             && self.quick_start
             && self.player_is_jason
             && !rva::is_lucia_ped(a1)
-            && tuning::get().quick_female_stays_nude
+            && extra_switches::get().quick_female_stays_nude
         {
             a1
         } else {

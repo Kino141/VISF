@@ -60,7 +60,7 @@ pub(super) fn getup_running() -> bool {
 /// from lying on her back). `false` when off (`[getup] enabled = 0`), in a car seat or on a hood/trunk,
 /// or the clip could not start; the caller then ends the scene at once.
 pub(super) fn try_start_getup(now: u64) -> bool {
-    let t = tuning::get();
+    let t = extra_switches::get();
     if !t.getup {
         return false;
     }

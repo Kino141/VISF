@@ -25,7 +25,7 @@ pub(super) fn piece_should_strip_ped(p: Piece, level: StripLevel, is_female: boo
     if !is_female {
         return true;
     }
-    let t = crate::tuning::get();
+    let t = crate::extra_switches::get();
     !woman_keeps(p.slot, level, t.strip_keep_accessories, t.strip_keep_shoes)
 }
 

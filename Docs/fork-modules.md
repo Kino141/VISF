@@ -21,8 +21,25 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 
 ## Fork-only files (whole modules)
 
-`finisher.rs`, `tuning.rs`, `sounds.rs`, `npc_sex.rs`, `ini_menu.rs`, `cash_menu.rs`, `slap.rs`,
+`finisher.rs`, `extra_switches.rs`, `extra_ini.rs`, `sounds.rs`, `npc_sex.rs`, `cash_menu.rs`, `slap.rs`,
 `voice.rs`, `cheer.rs`, `witness.rs`, `strangers_frame.rs`.
+
+## Settings
+
+- **`extra_switches.rs`**: every fork setting that is a number, on/off or pick is a Mod Settings
+  row (`Switch` / `Slider` / `Choice`, the bbc-mods way), saved in `mods.ini` under `visf.<area>.<key>`.
+  One tab per area: Scene, Finisher, Get-Up, Rewards, Jason Pays, Lucia Earns, Arrange, Cash Menu,
+  Quick Start, Strip, Mess, Sound, Aftermath, Witness, NPC Sex, Sex Crowd, Camera. Rows hold display
+  units (ms, %, m, cm, $); `extra_switches::get()` returns them as one `Tuning` in game units,
+  clamped. Mess colour is a preset pick (White, Pearl, Cream, White (less blue), Effect's own).
+- **`extra_ini.rs`** (`intimacy-extras.ini`, next to `intimacy-keys.ini`): the text settings only:
+  `[names]`, `[getup]` / `[hurt_anim]` game animations, `[mess]` effect names, `[sounds]` files.
+  Written on first run with every line commented out; re-read when it changes.
+- **Old `intimacy-tuning.ini`**: still read first for its text settings (`intimacy-extras.ini` wins).
+  Its numbers are copied into Mod Settings once, when `intimacy-extras.ini` is first created.
+  Its mess `color_red/green/blue` values are not copied (the colour is a preset now).
+- `tuning.rs`, `ini_menu.rs` and the core's `Indexed` switch/choice kinds are gone; `src/switches.rs`
+  is upstream's again apart from the PengVIn `config_root` lines.
 
 ## Child modules of upstream files
 
@@ -71,7 +88,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
   `EscortState.client_on_foot_tasks_cleared`, the `keybinds` `Action` / `PadAction` entries, the
   phone root-data member for the Fappages conversation, and `ThrustImpactTracker.slap`. Rust
   types are declared in one place.
-- **One-line hook calls**: `sounds::fire(...)`, `voice::say(...)`, `tuning::get()` reads,
+- **One-line hook calls**: `sounds::fire(...)`, `voice::say(...)`, `extra_switches::get()` reads,
   `finisher::mark_*`.
 - **PengVIn (Linux) port**: replacements like `extern "win64"` for `extern "system"/"C"`,
   `platform::key_down` for `GetAsyncKeyState`, and `cfg(windows)` splits in `dualsense.rs`,

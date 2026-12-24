@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
-use crate::tuning::{self, Protagonist};
+use crate::extra_switches::{self, Protagonist};
 
 /// Which protagonist a purse belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +42,7 @@ impl Who {
     }
 
     fn name(self) -> String {
-        let n = tuning::names();
+        let n = extra_switches::names();
         match self {
             Self::Jason => n.jason,
             Self::Lucia => n.lucia,
@@ -165,7 +165,7 @@ pub fn is_open() -> bool {
 /// escort prompt; player on foot). Returns `true` while the menu is open: the caller then skips
 /// its other free-roam hotkeys this frame so A / B / RT / LT reach only the menu.
 pub fn step(now: u64, input: MenuInput, partner: Option<usize>, allowed: bool) -> bool {
-    let t = tuning::get();
+    let t = extra_switches::get();
     let Ok(mut m) = MENU.lock() else { return false };
     if !m.open {
         if input.toggle && allowed && t.cash_menu {
@@ -283,7 +283,7 @@ enum Wallet {
 /// Script thread, under `RVA_NATIVES_LOCK`.
 unsafe fn partner_wallet_locked(partner: usize) -> Wallet {
     let who = Who::of_ped(partner);
-    if tuning::get().cash_partner_wallet_auto && !REAL_WALLET_BROKEN.load(Ordering::Relaxed) {
+    if extra_switches::get().cash_partner_wallet_auto && !REAL_WALLET_BROKEN.load(Ordering::Relaxed) {
         if let Some(inv) = unsafe { crate::rva::own_cash_inventory_locked(partner) } {
             return Wallet::Real(inv);
         }
@@ -344,7 +344,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 theirs,
                 matches!(wallet, Wallet::Purse(_)),
                 rel,
-                tuning::get().cash_step_usd,
+                extra_switches::get().cash_step_usd,
             );
             if crate::rva::set_native_objective_text(&text, DISPLAY_SHOW_MS) {
                 DISPLAY_SHOWN.store(true, Ordering::Release);
@@ -467,7 +467,7 @@ unsafe fn pay_out_own_purse_locked(me: Who) {
 }
 
 fn toast(me: Who, title: &str, body: &str) {
-    let (t, b) = tuning::names().personalize(Some(me.protagonist()), title, body);
+    let (t, b) = extra_switches::names().personalize(Some(me.protagonist()), title, body);
     crate::undress::request_toast(&t, &b, 3.0);
 }
 
@@ -638,7 +638,7 @@ pub(crate) fn frame(
         let ppos = crate::entity_world_pos(player)?;
         let ped = crate::bootycall::live_partner_protag_ped()?;
         let pos = crate::entity_world_pos(ped)?;
-        (ppos.dist(pos) <= tuning::get().cash_radius_m).then_some(ped)
+        (ppos.dist(pos) <= extra_switches::get().cash_radius_m).then_some(ped)
     });
     let on_foot = crate::local_player_ped().is_some_and(|p| crate::rva::ped_current_vehicle(p).is_none());
     let allowed = foreground

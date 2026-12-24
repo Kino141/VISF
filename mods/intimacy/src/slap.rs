@@ -9,7 +9,7 @@
 //! * **Sounds:** `slap*.wav` files in `mods\intimacy\sounds\` (any rate, 8/16/24/32-bit PCM or
 //!   float, mono/stereo), picked at random. Stereo files keep their left/right image; mono files
 //!   play centred. Without any, four built-in (centred) slaps are synthesized.
-//! * **Loudness:** `[sound] slap_volume` in `intimacy-tuning.ini` (0 = off; above 1.0 is louder
+//! * **Loudness:** `[sound] slap_volume` in Mod Settings (`extra_switches.rs`) (0 = off; above 1.0 is louder
 //!   still, soft-clipped). The stream sits in the game's own Windows mixer entry.
 //!
 //! The device is opened on the first slap and closed after a few seconds of silence.
@@ -51,7 +51,7 @@ static PLAYED: AtomicU32 = AtomicU32::new(0);
 
 /// Plays one slap. `strength` (0..1) is how hard the hips met; it shades the volume a little.
 pub fn trigger(strength: f32) {
-    let volume = crate::tuning::get().slap_volume;
+    let volume = crate::extra_switches::get().slap_volume;
     if volume <= 0.0 {
         return;
     }
