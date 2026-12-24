@@ -155,6 +155,25 @@
         0.0895
       ],
       "penis_bend_deg": -18.0
+    },
+    {
+      "id": "01_doggy",
+      "label": "Doggy Style",
+      "file": "01_doggy.panim",
+      "loop": true,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0505
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0001,
+        0.0895
+      ],
+      "penis_bend_deg": -18.0
     }
   ]
 }

@@ -69,8 +69,8 @@ fn moving_target_lands_on_the_same_local_point_at_multiple_frame_rates() {
                 assert!(p.vel.len_sq().sqrt() < 4.0, "discontinuous step at {hz} Hz");
             } else {
                 assert!(rt.projectiles.is_empty());
-                assert_eq!(rt.splatters.len(), 1);
-                let hit = &rt.splatters[0];
+                assert_eq!(rt.stick.len(), 1);
+                let hit = &rt.stick.marks()[0];
                 let decal = s.pos.add(s.offset(hit.local_pos));
                 assert!(
                     decal.dist(point(s, flight)) < 0.001,
@@ -105,14 +105,14 @@ fn missing_anchors_do_not_create_phantom_impacts() {
     for _ in 0..40 {
         step_physics(&mut rt, &missing, 1.0 / 60.0);
     }
-    assert!(rt.projectiles.is_empty() && rt.splatters.is_empty());
+    assert!(rt.projectiles.is_empty() && rt.stick.is_empty());
     rt.delivery = DeliveryMode::InternalCreampie;
     let a = LiveAnchors {
         female_pelvis: Some(surface(0.0)),
         ..Default::default()
     };
     assert!(spawn_contraction_pulse(&mut rt, &a, 0));
-    assert_eq!(rt.splatters.len(), 1);
+    assert_eq!(rt.stick.len(), 1);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn back_facing_decal_does_not_show_through_the_plane() {
         ..Default::default()
     };
     spawn_surface_splatter(&mut rt, &a, BoneSlot::Pelvis, Vec3::ZERO, 1.0);
-    rt.splatters[0].age_s = 1.0;
+    rt.stick.marks_mut()[0].age_s = 1.0;
     assert!(build_render_batch(&camera(), &extents, &a, &rt).is_some());
     let behind = LiveCamera {
         pos: s.pos.add(Vec3::new(0.0, 1.0, 0.0)),
@@ -246,8 +246,8 @@ fn paired_depth_follows_independent_landmarks_and_merges_repeat_hits() {
     let mut rt = ClimaxRuntime::new();
     let mut a = LiveAnchors { female_chest: Some(s), ..Default::default() };
     for _ in 0..4 { spawn_surface_splatter(&mut rt, &a, BoneSlot::Chest, off, 1.0); }
-    assert_eq!(rt.splatters.len(), 1);
-    let uv = rt.splatters[0].local_pos;
+    assert_eq!(rt.stick.len(), 1);
+    let uv = rt.stick.marks()[0].local_pos;
     let mut moved = peak;
     moved.z += 0.018;
     s.profile = Profile::Paired([moved, other]);

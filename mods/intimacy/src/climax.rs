@@ -24,15 +24,16 @@ const PULSE_WAVE_MS: f32 = 290.0;
 /// How long climax face/speed afterglow lasts after the final contraction.
 const AFTERGLOW_EXTERNAL_MS: u64 = 6_500;
 const AFTERGLOW_INTERNAL_MS: u64 = 7_500;
-/// How long sticky bone-anchored splatters persist on Actor 1 before smoothly fading out.
-const SPLATTER_LIFETIME_S: f32 = 22.0;
+/// How long sticky bone-anchored splatters persist on Actor 1 before smoothly fading out (30–60s).
+const SPLATTER_MIN_LIFETIME_S: f32 = crate::ocumstick::MIN_STICK_LIFETIME_S;
+const SPLATTER_MAX_LIFETIME_S: f32 = crate::ocumstick::MAX_STICK_LIFETIME_S;
 /// Minimum cooldown between successive manual climax triggers while bursting.
 const RETRIGGER_GUARD_MS: u64 = 1_400;
 
 /// Maximum active simulation entities (fixed upper bounds -> bounded GPU upload every frame).
 const MAX_PROJECTILES: usize = 64;
 const MAX_DROPLETS: usize = 160;
-const MAX_SPLATTERS: usize = 48;
+const MAX_SPLATTERS: usize = crate::ocumstick::MAX_STICK_MARKS;
 
 // ============================================================================
 // GPU Instance Layouts (Exact Match to `src/shaders/ocum.hlsl`)
@@ -340,7 +341,7 @@ pub struct SurfaceAnchor {
 }
 
 impl SurfaceAnchor {
-    fn coordinates(self, offset: Vec3) -> Vec3 {
+    pub(crate) fn coordinates(self, offset: Vec3) -> Vec3 {
         Vec3::new(offset.dot(self.right), offset.dot(self.up), 0.0)
     }
 
@@ -369,14 +370,14 @@ pub(crate) const GRID: usize = 8;
 pub(crate) const SPRITE_CAPACITY: usize = MAX_DROPLETS + MAX_SPLATTERS * 512;
 
 #[derive(Clone, Copy, Default)]
-struct LiveAnchors {
-    female_ped: usize,
-    penis_base: Option<Vec3>,
-    penis_head: Option<Vec3>,
-    penis_tip: Option<Vec3>,
-    female_head: Option<SurfaceAnchor>,
-    female_chest: Option<SurfaceAnchor>,
-    female_pelvis: Option<SurfaceAnchor>,
+pub(crate) struct LiveAnchors {
+    pub female_ped: usize,
+    pub penis_base: Option<Vec3>,
+    pub penis_head: Option<Vec3>,
+    pub penis_tip: Option<Vec3>,
+    pub female_head: Option<SurfaceAnchor>,
+    pub female_chest: Option<SurfaceAnchor>,
+    pub female_pelvis: Option<SurfaceAnchor>,
 }
 
 static ANCHORS: Mutex<LiveAnchors> = Mutex::new(LiveAnchors {
@@ -613,7 +614,7 @@ pub fn evaluate_climax_envelopes(
 // ============================================================================
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BoneSlot {
+pub(crate) enum BoneSlot {
     Head,
     Chest,
     Pelvis,
@@ -677,26 +678,13 @@ struct CumProjectile {
 }
 
 #[derive(Clone, Copy)]
-struct CumDroplet {
-    pos: Vec3,
-    vel: Vec3,
-    size_m: f32,
-    cell: u8, // 0..16 cell in CumDrops4x4.dds
-    age_s: f32,
-    max_life_s: f32,
-}
-
-struct StickySplatter {
-    patch: Option<crate::live_mesh::Patch>,
-    bone: BoneSlot,
-    local_pos: Vec3,
-
-    half_w: f32,
-    half_h: f32,
-    quadrant: u8, // 0..4 quadrant in DecalCumSplash.dds (2x2 atlas)
-    drip_rate: f32,
-    age_s: f32,
-    max_life_s: f32,
+pub(crate) struct CumDroplet {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub size_m: f32,
+    pub cell: u8, // 0..16 cell in CumDrops4x4.dds
+    pub age_s: f32,
+    pub max_life_s: f32,
 }
 
 struct ClimaxRuntime {
@@ -721,7 +709,7 @@ struct ClimaxRuntime {
     // Real-time 3D OCum simulation pools
     projectiles: Vec<CumProjectile>,
     droplets: Vec<CumDroplet>,
-    splatters: Vec<StickySplatter>,
+    stick: crate::ocumstick::OcumStick,
 }
 
 impl ClimaxRuntime {
@@ -745,7 +733,7 @@ impl ClimaxRuntime {
             afterglow_sigh_fired: false,
             projectiles: Vec::new(),
             droplets: Vec::new(),
-            splatters: Vec::new(),
+            stick: crate::ocumstick::OcumStick::new(),
         }
     }
 
@@ -782,13 +770,6 @@ impl ClimaxRuntime {
         self.droplets.push(d);
     }
 
-    fn push_splatter(&mut self, s: StickySplatter) {
-        if self.splatters.len() >= MAX_SPLATTERS {
-            self.splatters.remove(0);
-        }
-        self.splatters.push(s);
-    }
-
     fn cancel_burst(&mut self) {
         self.climax_active = false;
         self.pending_audio_burst = false;
@@ -812,7 +793,7 @@ impl ClimaxRuntime {
     fn clear_visuals(&mut self) {
         self.projectiles.clear();
         self.droplets.clear();
-        self.splatters.clear();
+        self.stick.clear();
         HAS_ACTIVE_VISUALS.store(false, Ordering::Release);
     }
 }
@@ -830,7 +811,7 @@ fn read_anchors() -> LiveAnchors {
     ANCHORS.lock().map(|a| *a).unwrap_or_default()
 }
 
-fn surface_anchor(anchors: &LiveAnchors, slot: BoneSlot) -> Option<SurfaceAnchor> {
+pub(crate) fn surface_anchor(anchors: &LiveAnchors, slot: BoneSlot) -> Option<SurfaceAnchor> {
     match slot {
         BoneSlot::Head => anchors.female_head,
         BoneSlot::Chest => anchors.female_chest,
@@ -929,8 +910,13 @@ pub fn on_stage_change(
     rt.restore_pending = false;
     // Head and chest stay on the same landmark. The pelvis anchor changes
     // meaning between stages and cannot carry a previous contact across.
-    rt.splatters.retain(|s| s.bone != BoneSlot::Pelvis);
-    HAS_ACTIVE_VISUALS.store(!rt.splatters.is_empty(), Ordering::Release);
+    if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        rt.stick.retain(|s| s.bone != BoneSlot::Pelvis);
+        HAS_ACTIVE_VISUALS.store(!rt.stick.is_empty(), Ordering::Release);
+    })) {
+        let msg = if let Some(s) = e.downcast_ref::<&str>() { *s } else if let Some(s) = e.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
+        crate::ocumstick::toast_error("OCUM CLIMAX ERROR", "on_stage_change", msg);
+    }
     rt.delivery = classify_delivery_mode(contact_mode, oral_role, stage_id, stage_label);
     rt.last_climax_end_ms = now_ms;
 }
@@ -1036,41 +1022,32 @@ fn spawn_surface_splatter(
     surf_offset_world: Vec3,
     scale_m: f32,
 ) {
-    let Some(surf) = surface_anchor(anchors, slot) else { return };
-    let local_pos = surf.coordinates(surf_offset_world);
-    let sz = match slot {
-        BoneSlot::Head => rt.rand_range(0.013, 0.022) * scale_m,
-        BoneSlot::Chest => rt.rand_range(0.019, 0.031) * scale_m,
-        BoneSlot::Pelvis => rt.rand_range(0.016, 0.025) * scale_m,
-    };
-    let half_h = sz * rt.rand_range(0.95, 1.38);
-    let quad = (rt.next_u32() & 3) as u8;
-    let drip_rate = rt.rand_range(0.0020, 0.0048);
-    if let Some(hit) = rt.splatters.iter_mut().find(|s| s.bone == slot
-        && s.local_pos.dist(local_pos) < 0.80 * s.half_w.min(sz)) {
-        hit.age_s = 0.06;
-        hit.half_w = hit.half_w.max(sz);
-        hit.half_h = hit.half_h.max(half_h);
-        return;
+    if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(surf) = surface_anchor(anchors, slot) else { return };
+        let sz = match slot {
+            BoneSlot::Head => rt.rand_range(0.013, 0.022) * scale_m,
+            BoneSlot::Chest => rt.rand_range(0.019, 0.031) * scale_m,
+            BoneSlot::Pelvis => rt.rand_range(0.016, 0.025) * scale_m,
+        };
+        let half_h = sz * rt.rand_range(0.95, 1.38);
+        let quad = (rt.next_u32() & 3) as u8;
+        let drip_rate = rt.rand_range(0.0020, 0.0048);
+        let max_life_s = rt.rand_range(SPLATTER_MIN_LIFETIME_S, SPLATTER_MAX_LIFETIME_S);
+        rt.stick.stick_at_impact(
+            anchors.female_ped,
+            slot,
+            surf,
+            surf_offset_world,
+            sz,
+            half_h,
+            quad,
+            drip_rate,
+            max_life_s,
+        );
+    })) {
+        let msg = if let Some(s) = e.downcast_ref::<&str>() { *s } else if let Some(s) = e.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
+        crate::ocumstick::toast_error("OCUM CLIMAX ERROR", "spawn_surface_splatter", msg);
     }
-    let patch = crate::live_mesh::current(anchors.female_ped,slot as usize)
-        .and_then(|mesh|mesh.patch(surf,surf_offset_world,sz,half_h));
-    if patch.is_none() && (!cfg!(test) || anchors.female_ped!=0) {
-        tracing::warn!("visf[mesh] no triangle at {:?} impact, skipping mark",slot);
-        return;
-    }
-    rt.push_splatter(StickySplatter {
-        patch,
-        bone: slot,
-        local_pos,
-
-        half_w: sz,
-        half_h,
-        quadrant: quad,
-        drip_rate,
-        age_s: 0.0,
-        max_life_s: SPLATTER_LIFETIME_S,
-    });
 }
 
 /// Computes a realistic skin-surface hit point on `slot` for pulse `pi`, returning
@@ -1083,13 +1060,23 @@ fn pick_surface_target(
 ) -> (Vec3, Vec3) {
     let off = match slot {
         BoneSlot::Head => {
-            // Alternate across lips, lower lip/chin, left cheek, right cheek, nose bridge
-            let (rx, uy) = match pi % 5 {
-                0 => (rt.rand_range(-0.014, 0.014), rt.rand_range(-0.014, 0.008)), // lips
-                1 => (rt.rand_range(-0.018, 0.018), rt.rand_range(-0.040, -0.018)), // chin
-                2 => (rt.rand_range(0.022, 0.044), rt.rand_range(-0.015, 0.015)), // left cheek
-                3 => (rt.rand_range(-0.044, -0.022), rt.rand_range(-0.015, 0.015)), // right cheek
-                _ => (rt.rand_range(-0.024, 0.024), rt.rand_range(0.012, 0.034)), // upper lip / nose
+            // For oral/facial, focus impacts onto the mouth area (lips / corners / lower lip);
+            // otherwise spread across lips, chin, and cheeks.
+            let (rx, uy) = if rt.delivery == DeliveryMode::OralFacial {
+                match pi % 4 {
+                    0 => (rt.rand_range(-0.012, 0.012), rt.rand_range(-0.010, 0.008)), // center lips
+                    1 => (rt.rand_range(-0.018, 0.018), rt.rand_range(-0.020, -0.004)), // lower lip
+                    2 => (rt.rand_range(0.008, 0.022), rt.rand_range(-0.012, 0.008)), // left lip corner
+                    _ => (rt.rand_range(-0.022, -0.008), rt.rand_range(-0.012, 0.008)), // right lip corner
+                }
+            } else {
+                match pi % 5 {
+                    0 => (rt.rand_range(-0.014, 0.014), rt.rand_range(-0.014, 0.008)), // lips
+                    1 => (rt.rand_range(-0.018, 0.018), rt.rand_range(-0.040, -0.018)), // chin
+                    2 => (rt.rand_range(0.022, 0.044), rt.rand_range(-0.015, 0.015)), // left cheek
+                    3 => (rt.rand_range(-0.044, -0.022), rt.rand_range(-0.015, 0.015)), // right cheek
+                    _ => (rt.rand_range(-0.024, 0.024), rt.rand_range(0.012, 0.034)), // upper lip / nose
+                }
             };
             surf.offset(Vec3::new(rx, uy, 0.0))
         }
@@ -1503,50 +1490,9 @@ fn step_physics(rt: &mut ClimaxRuntime, anchors: &LiveAnchors, dt: f32) {
     });
 
     // 3. Age sticky bone-local splatters & slowly slide them downward along skin under gravity
-    let mut drip_from_splats: Vec<CumDroplet> = Vec::new();
-    let mut splatters = std::mem::take(&mut rt.splatters);
-    splatters.retain_mut(|s| {
-        s.age_s += dt;
-        if s.age_s >= s.max_life_s {
-            return false;
-        }
-        if s.patch.is_some() {return true;}
-        if let Some(surf) = surface_anchor(anchors, s.bone) {
-            // Project world -Z onto the surface tangent plane so drips slide DOWN skin without
-            // sinking into her face or floating off her chest!
-            let down_w = Vec3::new(0.0, 0.0, -1.0);
-            let tangent_down = down_w.sub(surf.normal.scale(down_w.dot(surf.normal)));
-            if tangent_down.len_sq() > 1e-4 {
-                // Preserve the slope magnitude. A near-horizontal patch should barely
-                // move. Ease out over the lifetime so a decal stays near its landmark.
-                let local_slide = surf.coordinates(tangent_down);
-                let remaining = 1.0 - s.age_s / s.max_life_s;
-                let next = s.local_pos.add(local_slide.scale(s.drip_rate * dt * remaining.powi(2)));
-                let limit = match surf.profile {
-                    Profile::Rounded(r) => r * 0.65,
-                    _ => 0.125,
-                };
-                if next.len_sq() <= limit * limit { s.local_pos = next; }
-            }
-            s.half_h = (s.half_h + s.drip_rate * 0.40 * dt).min(s.half_w * 2.0);
-            if s.age_s < 10.0 && rt.rand01() < dt * 0.35 {
-                let wpos = surf.pos.add(surf.offset(s.local_pos));
-                let cell = (rt.next_u32() & 15) as u8;
-                let vx = rt.rand_range(-0.025, 0.025);
-                let vy = rt.rand_range(-0.025, 0.025);
-                drip_from_splats.push(CumDroplet {
-                    pos: wpos,
-                    vel: Vec3::new(vx, vy, -0.14),
-                    size_m: 0.007 * scale_m,
-                    cell,
-                    age_s: 0.0,
-                    max_life_s: 0.42,
-                });
-            }
-        }
-        true
-    });
-    rt.splatters = splatters;
+    let mut stick = std::mem::replace(&mut rt.stick, crate::ocumstick::OcumStick::new());
+    let drip_from_splats = stick.step(anchors, dt, scale_m, &mut || rt.rand01());
+    rt.stick = stick;
     for d in drip_from_splats {
         rt.push_droplet(d);
     }
@@ -1587,7 +1533,7 @@ fn step_physics(rt: &mut ClimaxRuntime, anchors: &LiveAnchors, dt: f32) {
         }
     }
 
-    let any = !rt.projectiles.is_empty() || !rt.droplets.is_empty() || !rt.splatters.is_empty();
+    let any = !rt.projectiles.is_empty() || !rt.droplets.is_empty() || !rt.stick.is_empty();
     HAS_ACTIVE_VISUALS.store(any, Ordering::Release);
 }
 
@@ -1683,7 +1629,7 @@ pub fn tick_main(now_ms: u64, game_paused: bool, clip_finished: Option<bool>) ->
                 reset_atomic_outputs();
                 tracing::info!(
                     "intimacy[climax]: OCum 3D climax sequence completed (active splatters={})",
-                    rt.splatters.len()
+                    rt.stick.len()
                 );
             }
         }
@@ -1691,10 +1637,15 @@ pub fn tick_main(now_ms: u64, game_paused: bool, clip_finished: Option<bool>) ->
         // Always step physics while projectiles, droplets, or lingering sticky splatters remain!
         if !rt.projectiles.is_empty()
             || !rt.droplets.is_empty()
-            || !rt.splatters.is_empty()
+            || !rt.stick.is_empty()
             || rt.climax_active
         {
-            step_physics(&mut rt, &anchors, dt);
+            if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                step_physics(&mut rt, &anchors, dt);
+            })) {
+                let msg = if let Some(s) = e.downcast_ref::<&str>() { *s } else if let Some(s) = e.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
+                crate::ocumstick::toast_error("OCUM CLIMAX ERROR", "step_physics", msg);
+            }
         }
     } else {
         return ClimaxTickEvent::None;
@@ -1726,7 +1677,16 @@ pub fn snapshot_render_batch(cam: &LiveCamera, extents: &[MeshExtent; 3]) -> Opt
     }
     let anchors = ANCHORS.try_lock().ok().map(|a| *a)?;
     let rt = RUNTIME.try_lock().ok()?;
-    build_render_batch(cam, extents, &anchors, &rt)
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        build_render_batch(cam, extents, &anchors, &rt)
+    })) {
+        Ok(batch) => batch,
+        Err(e) => {
+            let msg = if let Some(s) = e.downcast_ref::<&str>() { *s } else if let Some(s) = e.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
+            crate::ocumstick::toast_error("OCUM CLIMAX ERROR", "snapshot_render_batch", msg);
+            None
+        }
+    }
 }
 
 fn build_render_batch(
@@ -1735,7 +1695,7 @@ fn build_render_batch(
     anchors: &LiveAnchors,
     rt: &ClimaxRuntime,
 ) -> Option<OcumRenderBatch> {
-    if rt.projectiles.is_empty() && rt.droplets.is_empty() && rt.splatters.is_empty() {
+    if rt.projectiles.is_empty() && rt.droplets.is_empty() && rt.stick.is_empty() {
         return None;
     }
 
@@ -1802,7 +1762,7 @@ fn build_render_batch(
 
     // 2. Collect camera-facing droplets (`CumDrops4x4`) + bone-anchored sticky splatters (`DecalCumSplash`)
     let mut sortable: Vec<(f32, SpriteInstanceGpu)> =
-        Vec::with_capacity(rt.droplets.len() + GRID * GRID * rt.splatters.len());
+        Vec::with_capacity(rt.droplets.len() + GRID * GRID * rt.stick.len());
 
     for d in &rt.droplets {
         let rel = d.pos.sub(cam.pos);
@@ -1839,64 +1799,7 @@ fn build_render_batch(
     }
 
     let foreground = crate::skeleton::foreground_body();
-    for s in &rt.splatters {
-        let Some(surf) = surface_anchor(anchors, s.bone) else { continue };
-        let wpos = surf.pos.add(surf.offset(s.local_pos));
-        let rel = wpos.sub(cam.pos);
-        let depth = rel.dot(cam.fwd);
-        if depth <= cam.near_clip || depth > 30.0 {
-            continue;
-        }
-        if foreground.is_some_and(|body| blocked(cam.pos, rel, body)) { continue; }
-        let life_u = (s.age_s / s.max_life_s).clamp(0.0, 1.0);
-        let life_alpha = if s.age_s < 0.06 {
-            (s.age_s / 0.06).clamp(0.0, 1.0)
-        } else if life_u > 0.82 {
-            ((1.0 - life_u) / 0.18).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        if let Some(patch)=&s.patch {
-            if let Some(mesh)=crate::live_mesh::current(anchors.female_ped,s.bone as usize) {
-                mesh.emit(patch,cam.pos,cam.fwd,cam.near_clip,s.quadrant,life_alpha,&mut sortable);
-            }
-            continue;
-        }
-        let u0 = (s.quadrant & 1) as f32 * 0.5;
-        let v0 = ((s.quadrant >> 1) & 1) as f32 * 0.5;
-        let origin = surf.pos.sub(cam.pos);
-        let step = 1.0 / GRID as f32;
-        let mut grid = [[Vec3::ZERO; GRID+1]; GRID+1];
-        for (y, row) in grid.iter_mut().enumerate() {
-            for (x, p) in row.iter_mut().enumerate() {
-                let uv = s.local_pos.add(Vec3::new(
-                    (2.0*x as f32*step-1.0)*s.half_w,
-                    (1.0-2.0*y as f32*step)*s.half_h, 0.0));
-                *p = origin.add(surf.offset(uv));
-            }
-        }
-        for y in 0..GRID {
-            for x in 0..GRID {
-                let p = grid[y][x];
-                let u = grid[y][x+1].sub(p);
-                let v = grid[y+1][x].sub(p);
-                let mixed = grid[y+1][x+1].sub(p).sub(u).sub(v);
-                let n = u.cross(v).normalize();
-                let sign = if n.dot(surf.normal) < 0.0 { -1.0 } else { 1.0 };
-                let facing = -sign*n.dot(p.normalize());
-                if facing <= 0.0 || p.dot(cam.fwd) <= cam.near_clip { continue; }
-                let du = 0.5*step;
-                // Pack all four corners in the existing instance stride.
-                sortable.push((p.dot(cam.fwd), SpriteInstanceGpu {
-                    center_scale: [p.x, p.y, p.z, mixed.x],
-                    axis_u_h: [u.x, u.y, u.z, mixed.y],
-                    axis_v_a: [v.x, v.y, v.z, life_alpha],
-                    uv_rect: [u0+x as f32*du, v0+y as f32*du, du, du],
-                    meta: [1.0, 1.0, mixed.z, sign],
-                }));
-            }
-        }
-    }
+    rt.stick.emit_render_sprites(cam, anchors, foreground, &mut sortable);
 
     // Sort sprites back-to-front (largest depth first) for clean alpha compositing
     sortable.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -2109,8 +2012,8 @@ mod tests {
                 }
             }
         }
-        assert!(rt.splatters.len() >= 4, "expected facial & chest splatters");
-        for s in &rt.splatters {
+        assert!(rt.stick.len() >= 4, "expected facial & chest splatters");
+        for s in rt.stick.marks() {
             let surf = surface_anchor(&anchors, s.bone).unwrap();
             let wpos = surf.pos.add(surf.offset(s.local_pos));
             // Every splatter must hug skin (< 12 cm from anchor, < 1.5 cm off surface normal!)
@@ -2124,7 +2027,7 @@ mod tests {
 }
 
 // Conservative camera segment test against overlapping torso and head spheres.
-fn blocked(cam: Vec3, ray: Vec3, [pelvis, chest, head]: [Vec3; 3]) -> bool {
+pub(crate) fn blocked(cam: Vec3, ray: Vec3, [pelvis, chest, head]: [Vec3; 3]) -> bool {
     let len = ray.len_sq().sqrt();
     if len <= 0.001 { return false; }
     let dir = ray.scale(1.0/len);

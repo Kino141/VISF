@@ -237,12 +237,29 @@ fn load_ocum_assets_from_dir(dir: &Path) -> Result<OcumAssets, String> {
         .map_err(|e| format!("read ocum_textures.bin: {e}"))?;
     let meshes = parse_ocum_meshes(&mesh_bytes)?;
     let mut textures = parse_ocum_textures(&tex_bytes)?;
-    let data=fs::read(dir.join("contact-mask.bc7.linear")).map_err(|e|format!("read contact mask: {e}"))?;
-    if data.len()!=87376 || (textures[1].width,textures[1].height)!=(256,256) {
-        return Err("expected a 256-square seven-level linear BC7 mask".into())
+    let mask_path = dir.join("contact-mask.bc7.linear");
+    if let Err(panic_err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        match fs::read(&mask_path) {
+            Ok(data) => {
+                if data.len() == 87376 && (textures[1].width, textures[1].height) == (256, 256) {
+                    textures[1].bc7 = data;
+                    tracing::info!("visf[mesh] loaded BC7 contact mask 256x256 levels=7");
+                } else {
+                    crate::ocumstick::toast_error(
+                        "OCUM D3D12 ERROR",
+                        "contact-mask.bc7.linear",
+                        &format!("invalid len={} (using RGBA8 fallback)", data.len()),
+                    );
+                }
+            }
+            Err(e) => {
+                tracing::warn!("intimacy[ocum_d3d12]: contact-mask.bc7.linear not found ({e}), using RGBA8 splash");
+            }
+        }
+    })) {
+        let msg = if let Some(s) = panic_err.downcast_ref::<&str>() { *s } else if let Some(s) = panic_err.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
+        crate::ocumstick::toast_error("OCUM D3D12 ERROR", "load contact-mask", msg);
     }
-    textures[1].bc7=data;
-    tracing::info!("visf[mesh] loaded BC7 contact mask 256x256 levels=7");
     Ok(OcumAssets { meshes, textures })
 }
 
@@ -1107,8 +1124,8 @@ fn wide_z(s: &str) -> Vec<u16> {
 }
 
 fn install_worker() {
-    match load_ocum_assets() {
-        Ok((dir, assets)) => {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(load_ocum_assets)) {
+        Ok(Ok((dir, assets))) => {
             tracing::info!(
                 "intimacy[ocum_d3d12]: loaded OCum Ascended assets from {} (DropL={}i DropM={}i DropS={}i, 3x {}x{} RGBA8)",
                 dir.display(),
@@ -1120,8 +1137,13 @@ fn install_worker() {
             );
             let _ = OCUM_ASSETS.set(assets);
         }
-        Err(e) => {
-            tracing::error!("intimacy[ocum_d3d12]: failed to load OCum assets: {e}");
+        Ok(Err(e)) => {
+            crate::ocumstick::toast_error("OCUM D3D12 ERROR", "load_ocum_assets", &e);
+            return;
+        }
+        Err(panic_err) => {
+            let msg = if let Some(s) = panic_err.downcast_ref::<&str>() { *s } else if let Some(s) = panic_err.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
+            crate::ocumstick::toast_error("OCUM D3D12 ERROR", "load_ocum_assets panic", msg);
             return;
         }
     }
@@ -1373,8 +1395,10 @@ fn on_present_common(swap_chain: *mut c_void) {
         }
         return;
     };
-    match render_overlay(&mut guard, swap_chain, queue, &cam, &batch) {
-        Ok(()) => {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        render_overlay(&mut guard, swap_chain, queue, &cam, &batch)
+    })) {
+        Ok(Ok(())) => {
             if !FIRST_DRAW_LOGGED.swap(true, Ordering::Relaxed) {
                 let m_tot: usize = batch.meshes.iter().map(Vec::len).sum();
                 tracing::info!(
@@ -1383,9 +1407,15 @@ fn on_present_common(swap_chain: *mut c_void) {
                 );
             }
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             if !INIT_FAILED_LOGGED.swap(true, Ordering::Relaxed) {
-                tracing::error!("intimacy[ocum_d3d12]: render_overlay failed: {e}");
+                crate::ocumstick::toast_error("OCUM D3D12 ERROR", "render_overlay", &e);
+            }
+        }
+        Err(panic_err) => {
+            if !INIT_FAILED_LOGGED.swap(true, Ordering::Relaxed) {
+                let msg = if let Some(s) = panic_err.downcast_ref::<&str>() { *s } else if let Some(s) = panic_err.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
+                crate::ocumstick::toast_error("OCUM D3D12 ERROR", "render_overlay panic", msg);
             }
         }
     }
@@ -2737,11 +2767,17 @@ fn upload_static_assets(
     // 2. Lay out texture staging offsets (512-byte placement alignment, 256-byte row pitch alignment).
     let mut staging_total = (geo_total + 511) & !511;
     let mut tex_staging:[Vec<(usize,u32,u32,u32)>;3]=Default::default();
-    let formats=[DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_BC7_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM];
+    let has_bc7_mask = !assets.textures[1].bc7.is_empty();
+    let formats=[
+        DXGI_FORMAT_R8G8B8A8_UNORM,
+        if has_bc7_mask { DXGI_FORMAT_BC7_UNORM } else { DXGI_FORMAT_R8G8B8A8_UNORM },
+        DXGI_FORMAT_R8G8B8A8_UNORM,
+    ];
     for (i,t) in assets.textures.iter().enumerate(){
-        for m in 0..if i==1 {7}else{1}{
-            let row=(t.width>>m)*4; // BC7 is 16 bytes per 4x4 block
-            let rows=(t.height>>m)/if i==1{4}else{1};
+        let is_bc7 = i == 1 && has_bc7_mask;
+        for m in 0..if is_bc7 {7} else {1}{
+            let row=(t.width>>m)*4; // BC7 is 16 bytes per 4x4 block; RGBA8 is 4 bytes per pixel
+            let rows=(t.height>>m)/if is_bc7 {4} else {1};
             let pitch=(row+255)&!255;
             let off=(staging_total+511)&!511;
             tex_staging[i].push((off,pitch,row,rows));
@@ -2786,7 +2822,7 @@ fn upload_static_assets(
         }
     }
     for (i, t) in assets.textures.iter().enumerate() {
-        let data=if i==1{&t.bc7}else{&t.rgba};
+        let data=if i==1 && has_bc7_mask{&t.bc7}else{&t.rgba};
         let mut cursor=0;
         for &(off,pitch,row,rows) in &tex_staging[i]{
             for y in 0..rows as usize{

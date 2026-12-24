@@ -61,6 +61,7 @@ mod mouse;
 mod npc_sex;
 mod native_ui;
 mod ocum_d3d12;
+mod ocumstick;
 mod outfit;
 mod feed;
 mod notice;
