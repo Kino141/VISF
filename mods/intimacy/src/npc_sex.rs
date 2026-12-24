@@ -37,6 +37,8 @@ const PUMP_EVERY_MS: u64 = 250;
 const ASK_M: f32 = 1.6;
 /// How long he talks before she answers.
 const ASK_MS: u64 = 1_500;
+/// How long the knockdown lasts before she accepts.
+const KNOCKDOWN_MS: u64 = 1_500;
 /// Walk-over task: re-issued this often, or when she moved this far.
 const RETASK_MS: u64 = 2_000;
 const RETASK_MOVED_M: f32 = 1.5;
@@ -87,6 +89,7 @@ struct Pair {
 enum Phase {
     Idle,
     Approaching { pair: Pair, since_ms: u64, tasked_ms: u64, tasked_to: Vec3 },
+    KnockingDown { pair: Pair, until_ms: u64 },
     Asking { pair: Pair, until_ms: u64 },
     Prompt { pair: Pair, until_ms: u64 },
     /// `spot`: a clear, flat place near her (standing height, see [`find_clear_spot`]).
@@ -581,6 +584,33 @@ fn pair_ok(pair: Pair) -> bool {
 }
 
 /// # Safety
+/// Plays the aggressive knockdown action on `pair` when he reaches her.
+///
+/// # Safety
+/// Both peds must be live; script thread, under `RVA_NATIVES_LOCK`.
+unsafe fn start_knockdown_locked(pair: Pair, t: &Tuning) {
+    unsafe {
+        rva::task_turn_ped_to_face_entity_locked(pair.male.ped, pair.female.ped, (KNOCKDOWN_MS + 500) as i32);
+        rva::clear_ped_tasks_immediately_real_locked(pair.female.ped, false);
+        for (ped, anim) in [(pair.male.ped, t.hurt_male), (pair.female.ped, t.hurt_female)] {
+            if anim.is_complete() && rva::does_anim_dict_exist_locked(anim.dict) {
+                if !rva::has_anim_dict_loaded_locked(anim.dict) {
+                    rva::request_anim_dict_locked(anim.dict);
+                }
+                if rva::has_anim_dict_loaded_locked(anim.dict) {
+                    let _ = rva::task_scripted_anim_locked(ped, anim.dict, anim.clip, KNOCKDOWN_MS as i32, 0, 0, 0.2, 0.25);
+                }
+            }
+        }
+    }
+    audio::request_ambient_speech(pair.male.ped, &[audio::CTX_GENERIC_CURSE_HIGH]);
+    audio::request_ambient_speech(
+        pair.female.ped,
+        &[audio::CTX_PAIN_LOW, audio::CTX_SCREAM_PANIC_SHORT, audio::CTX_GENERIC_SHOCKED],
+    );
+    crate::slap::trigger(1.0);
+}
+
 /// Script thread, under `RVA_NATIVES_LOCK`.
 unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
     match st.phase {
@@ -615,16 +645,25 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 return;
             };
             if mpos.dist(fpos) <= ASK_M {
-                // SAFETY: both live, script thread, lock held.
-                unsafe {
-                    rva::task_turn_ped_to_face_entity_locked(pair.male.ped, pair.female.ped, (ASK_MS + 1_000) as i32);
-                    if !pair.player {
-                        rva::task_turn_ped_to_face_entity_locked(pair.female.ped, pair.male.ped, (ASK_MS + 1_000) as i32);
+                if !pair.player || t.npc_sex_knockdown_player {
+                    // SAFETY: both live, script thread, lock held.
+                    unsafe { start_knockdown_locked(pair, t) };
+                    st.phase = Phase::KnockingDown { pair, until_ms: now_ms + KNOCKDOWN_MS };
+                    tracing::info!(
+                        "intimacy[npc_sex]: man {:#x} knocks down {} {:#x}",
+                        pair.male.ped,
+                        if pair.player { "Lucia" } else { "woman" },
+                        pair.female.ped
+                    );
+                } else {
+                    // SAFETY: both live, script thread, lock held.
+                    unsafe {
+                        rva::task_turn_ped_to_face_entity_locked(pair.male.ped, pair.female.ped, (ASK_MS + 1_000) as i32);
                     }
+                    audio::request_ambient_speech(pair.male.ped, &[audio::CTX_GREET_FRIENDLY]);
+                    st.phase = Phase::Asking { pair, until_ms: now_ms + ASK_MS };
+                    tracing::info!("intimacy[npc_sex]: man {:#x} asks woman {:#x}", pair.male.ped, pair.female.ped);
                 }
-                audio::request_ambient_speech(pair.male.ped, &[audio::CTX_GREET_FRIENDLY]);
-                st.phase = Phase::Asking { pair, until_ms: now_ms + ASK_MS };
-                tracing::info!("intimacy[npc_sex]: man {:#x} asks woman {:#x}", pair.male.ped, pair.female.ped);
             } else if now_ms >= tasked_ms + RETASK_MS || fpos.dist(tasked_to) > RETASK_MOVED_M {
                 // SAFETY: live ped, script thread, lock held.
                 unsafe {
@@ -632,6 +671,24 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 }
                 st.phase = Phase::Approaching { pair, since_ms, tasked_ms: now_ms, tasked_to: fpos };
             }
+        }
+        Phase::KnockingDown { pair, until_ms } => {
+            if off || crate::is_scene_active() || !pair_ok(pair) {
+                let why = pair_problem(pair).unwrap_or(if off { "switched off" } else { "another scene started" });
+                st.finish(pair, now_ms, t, 0, &format!("interrupted during knockdown: {why}"));
+                return;
+            }
+            if now_ms < until_ms {
+                return;
+            }
+            // SAFETY: both live, script thread, lock held.
+            unsafe {
+                rva::task_turn_ped_to_face_entity_locked(pair.male.ped, pair.female.ped, (ASK_MS + 1_000) as i32);
+                if !pair.player {
+                    rva::task_turn_ped_to_face_entity_locked(pair.female.ped, pair.male.ped, (ASK_MS + 1_000) as i32);
+                }
+            }
+            st.phase = Phase::Asking { pair, until_ms: now_ms };
         }
         Phase::Asking { pair, until_ms } => {
             if off || crate::is_scene_active() || !pair_ok(pair) {
@@ -831,6 +888,11 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
     }
     INVOLVED[0].store(male.ped, Ordering::Release);
     INVOLVED[1].store(female.ped, Ordering::Release);
+    for anim in [t.hurt_male, t.hurt_female] {
+        if anim.is_complete() && unsafe { rva::does_anim_dict_exist_locked(anim.dict) } {
+            unsafe { rva::request_anim_dict_locked(anim.dict) };
+        }
+    }
     st.phase = Phase::Approaching { pair, since_ms: now_ms, tasked_ms: now_ms, tasked_to: fpos };
     tracing::info!(
         "intimacy[npc_sex]: man {:#x} walks over to {} {:#x} ({:.1} m, kept from cleanup: {})",
