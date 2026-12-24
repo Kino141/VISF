@@ -896,6 +896,7 @@ pub fn on_scene_start(
 }
 
 /// Cancel transient effects on a manual switch. Keep only compatible attachments.
+// KINOS: Retains persistent non-pelvis stuck OCum marks in `OcumStick` across stage changes inside a catch_unwind guard with toast reporting.
 pub fn on_stage_change(
     contact_mode: ContactMode,
     oral_role: OralRole,
@@ -910,13 +911,11 @@ pub fn on_stage_change(
     rt.restore_pending = false;
     // Head and chest stay on the same landmark. The pelvis anchor changes
     // meaning between stages and cannot carry a previous contact across.
-    if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let _ = crate::ocumstick::try_catch("OCUM CLIMAX ERROR", "on_stage_change", || -> Result<(), String> {
         rt.stick.retain(|s| s.bone != BoneSlot::Pelvis);
         HAS_ACTIVE_VISUALS.store(!rt.stick.is_empty(), Ordering::Release);
-    })) {
-        let msg = if let Some(s) = e.downcast_ref::<&str>() { *s } else if let Some(s) = e.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
-        crate::ocumstick::toast_error("OCUM CLIMAX ERROR", "on_stage_change", msg);
-    }
+        Ok(())
+    });
     rt.delivery = classify_delivery_mode(contact_mode, oral_role, stage_id, stage_label);
     rt.last_climax_end_ms = now_ms;
 }
@@ -1015,6 +1014,7 @@ pub fn trigger_climax(now_ms: u64, source: &str) -> Option<&'static str> {
 /// Stamps a skin-hugging OCum `DecalCumSplash` splatter directly onto Actor 1's live surface anchor
 /// (`Head` lips/chin/cheeks, `Chest` breasts/cleavage, or `Pelvis` vulva/anal).
 /// Store tangent coordinates so depth can change after impact.
+// KINOS: Sticks an OCum splatter at the exact impact point for 30-60s via `OcumStick::stick_at_impact`, wrapped in Result/? + catch_unwind + toast reporting.
 fn spawn_surface_splatter(
     rt: &mut ClimaxRuntime,
     anchors: &LiveAnchors,
@@ -1022,8 +1022,9 @@ fn spawn_surface_splatter(
     surf_offset_world: Vec3,
     scale_m: f32,
 ) {
-    if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Some(surf) = surface_anchor(anchors, slot) else { return };
+    let _ = crate::ocumstick::try_catch("OCUM CLIMAX ERROR", "spawn_surface_splatter", || -> Result<(), String> {
+        let surf = surface_anchor(anchors, slot)
+            .ok_or_else(|| format!("missing surface anchor for {slot:?}"))?;
         let sz = match slot {
             BoneSlot::Head => rt.rand_range(0.013, 0.022) * scale_m,
             BoneSlot::Chest => rt.rand_range(0.019, 0.031) * scale_m,
@@ -1044,14 +1045,13 @@ fn spawn_surface_splatter(
             drip_rate,
             max_life_s,
         );
-    })) {
-        let msg = if let Some(s) = e.downcast_ref::<&str>() { *s } else if let Some(s) = e.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
-        crate::ocumstick::toast_error("OCUM CLIMAX ERROR", "spawn_surface_splatter", msg);
-    }
+        Ok(())
+    });
 }
 
 /// Computes a realistic skin-surface hit point on `slot` for pulse `pi`, returning
 /// `(target_world_pos, target_offset_from_anchor_world)`.
+// KINOS: Focuses `OralFacial` impacts onto the mouth/lip area and `Pelvis` impacts onto the vaginal/anal/butt area.
 fn pick_surface_target(
     rt: &mut ClimaxRuntime,
     surf: SurfaceAnchor,
@@ -1640,12 +1640,13 @@ pub fn tick_main(now_ms: u64, game_paused: bool, clip_finished: Option<bool>) ->
             || !rt.stick.is_empty()
             || rt.climax_active
         {
-            if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = crate::ocumstick::try_catch("OCUM CLIMAX ERROR", "step_physics", || -> Result<(), String> {
+                if !dt.is_finite() || dt <= 0.0 {
+                    return Err(format!("invalid physics dt={dt}"));
+                }
                 step_physics(&mut rt, &anchors, dt);
-            })) {
-                let msg = if let Some(s) = e.downcast_ref::<&str>() { *s } else if let Some(s) = e.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
-                crate::ocumstick::toast_error("OCUM CLIMAX ERROR", "step_physics", msg);
-            }
+                Ok(())
+            });
         }
     } else {
         return ClimaxTickEvent::None;
@@ -1671,22 +1672,17 @@ pub fn tick_main(now_ms: u64, game_paused: bool, clip_finished: Option<bool>) ->
 
 /// Builds a snapshot of all live 3D OCum meshes, droplets, and bone-sticky splatters for `ocum_d3d12.rs`.
 /// Uses `try_lock` so D3D12 `Present` can never stall or deadlock against gameplay threads.
+// KINOS: Snapshots live 3D OCum projectiles, droplets, and `OcumStick` persistent splatters inside a catch_unwind + toast guard.
 pub fn snapshot_render_batch(cam: &LiveCamera, extents: &[MeshExtent; 3]) -> Option<OcumRenderBatch> {
     if !has_active_visuals() {
         return None;
     }
     let anchors = ANCHORS.try_lock().ok().map(|a| *a)?;
     let rt = RUNTIME.try_lock().ok()?;
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        build_render_batch(cam, extents, &anchors, &rt)
-    })) {
-        Ok(batch) => batch,
-        Err(e) => {
-            let msg = if let Some(s) = e.downcast_ref::<&str>() { *s } else if let Some(s) = e.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
-            crate::ocumstick::toast_error("OCUM CLIMAX ERROR", "snapshot_render_batch", msg);
-            None
-        }
-    }
+    crate::ocumstick::try_catch("OCUM CLIMAX ERROR", "snapshot_render_batch", || -> Result<Option<OcumRenderBatch>, String> {
+        Ok(build_render_batch(cam, extents, &anchors, &rt))
+    })
+    .flatten()
 }
 
 fn build_render_batch(

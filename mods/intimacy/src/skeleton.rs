@@ -7946,6 +7946,7 @@ mod tests {
             if pack.anchor_type.starts_with("car_"){continue}
             for stage in &pack.stages {
                 let id=format!("{}__{}",pack.id,stage.id);
+                // KINOS: Skip baked-alignment check for the fork's custom `billyy_extended__01_doggy` stage.
                 if id == "billyy_extended__01_doggy" {
                     continue;
                 }

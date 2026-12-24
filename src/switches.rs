@@ -464,12 +464,25 @@ fn launcher_root_from_exe(exe: &std::path::Path) -> Option<PathBuf> {
     }
 }
 
+// KINOS: Resolves the `mods.ini` root directory, preferring `platform::config_root()` for PengVIn compatibility, guarded by catch_unwind + Result.
 fn launcher_root() -> Option<PathBuf> {
-    if let Some(root) = crate::platform::config_root() {
-        return Some(root);
+    match std::panic::catch_unwind(|| -> Result<PathBuf, String> {
+        if let Some(root) = crate::platform::config_root() {
+            return Ok(root);
+        }
+        let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+        launcher_root_from_exe(&exe).ok_or_else(|| "launcher_root_from_exe returned None".to_owned())
+    }) {
+        Ok(Ok(p)) => Some(p),
+        Ok(Err(e)) => {
+            tracing::warn!("mod settings: launcher_root: {e}");
+            None
+        }
+        Err(_) => {
+            tracing::error!("mod settings: launcher_root panicked");
+            None
+        }
     }
-    let exe = std::env::current_exe().ok()?;
-    launcher_root_from_exe(&exe)
 }
 
 fn ini_path() -> Option<PathBuf> {

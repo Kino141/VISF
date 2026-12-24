@@ -230,6 +230,7 @@ fn ocum_dir_candidates() -> Vec<PathBuf> {
     out
 }
 
+// KINOS: Loads `ocum_meshes.bin`, `ocum_textures.bin`, and optional `contact-mask.bc7.linear` (RGBA8 fallback + catch_unwind/toast guard).
 fn load_ocum_assets_from_dir(dir: &Path) -> Result<OcumAssets, String> {
     let mesh_bytes = fs::read(dir.join("ocum_meshes.bin"))
         .map_err(|e| format!("read ocum_meshes.bin: {e}"))?;
@@ -238,28 +239,22 @@ fn load_ocum_assets_from_dir(dir: &Path) -> Result<OcumAssets, String> {
     let meshes = parse_ocum_meshes(&mesh_bytes)?;
     let mut textures = parse_ocum_textures(&tex_bytes)?;
     let mask_path = dir.join("contact-mask.bc7.linear");
-    if let Err(panic_err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let _ = crate::ocumstick::try_catch("OCUM D3D12 ERROR", "load contact-mask", || -> Result<(), String> {
         match fs::read(&mask_path) {
             Ok(data) => {
                 if data.len() == 87376 && (textures[1].width, textures[1].height) == (256, 256) {
                     textures[1].bc7 = data;
                     tracing::info!("visf[mesh] loaded BC7 contact mask 256x256 levels=7");
                 } else {
-                    crate::ocumstick::toast_error(
-                        "OCUM D3D12 ERROR",
-                        "contact-mask.bc7.linear",
-                        &format!("invalid len={} (using RGBA8 fallback)", data.len()),
-                    );
+                    return Err(format!("invalid len={} (using RGBA8 fallback)", data.len()));
                 }
             }
             Err(e) => {
                 tracing::warn!("intimacy[ocum_d3d12]: contact-mask.bc7.linear not found ({e}), using RGBA8 splash");
             }
         }
-    })) {
-        let msg = if let Some(s) = panic_err.downcast_ref::<&str>() { *s } else if let Some(s) = panic_err.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
-        crate::ocumstick::toast_error("OCUM D3D12 ERROR", "load contact-mask", msg);
-    }
+        Ok(())
+    });
     Ok(OcumAssets { meshes, textures })
 }
 
@@ -1123,30 +1118,21 @@ fn wide_z(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+// KINOS: Background D3D12 hook installer; wraps `load_ocum_assets` in catch_unwind and shows an in-game toast on failure.
 fn install_worker() {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(load_ocum_assets)) {
-        Ok(Ok((dir, assets))) => {
-            tracing::info!(
-                "intimacy[ocum_d3d12]: loaded OCum Ascended assets from {} (DropL={}i DropM={}i DropS={}i, 3x {}x{} RGBA8)",
-                dir.display(),
-                assets.meshes[0].index_count,
-                assets.meshes[1].index_count,
-                assets.meshes[2].index_count,
-                assets.textures[0].width,
-                assets.textures[0].height,
-            );
-            let _ = OCUM_ASSETS.set(assets);
-        }
-        Ok(Err(e)) => {
-            crate::ocumstick::toast_error("OCUM D3D12 ERROR", "load_ocum_assets", &e);
-            return;
-        }
-        Err(panic_err) => {
-            let msg = if let Some(s) = panic_err.downcast_ref::<&str>() { *s } else if let Some(s) = panic_err.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
-            crate::ocumstick::toast_error("OCUM D3D12 ERROR", "load_ocum_assets panic", msg);
-            return;
-        }
-    }
+    let Some((dir, assets)) = crate::ocumstick::try_catch("OCUM D3D12 ERROR", "load_ocum_assets", load_ocum_assets) else {
+        return;
+    };
+    tracing::info!(
+        "intimacy[ocum_d3d12]: loaded OCum Ascended assets from {} (DropL={}i DropM={}i DropS={}i, 3x {}x{} RGBA8)",
+        dir.display(),
+        assets.meshes[0].index_count,
+        assets.meshes[1].index_count,
+        assets.meshes[2].index_count,
+        assets.textures[0].width,
+        assets.textures[0].height,
+    );
+    let _ = OCUM_ASSETS.set(assets);
 
     let d3d12_w = wide_z("d3d12.dll");
     let dxgi_w = wide_z("dxgi.dll");
@@ -1342,6 +1328,7 @@ pub(super) fn subscribe(cb: Option<crate::bbc_video::Frame>) -> bool {
     ok
 }
 
+// KINOS: Renders the OCum D3D12 overlay during `Present`, guarding `render_overlay` with catch_unwind + toast error reporting.
 fn on_present_common(swap_chain: *mut c_void) {
     if swap_chain.is_null() || RESIZES_IN_FLIGHT.load(Ordering::Acquire) != 0 {
         return;
@@ -1395,29 +1382,21 @@ fn on_present_common(swap_chain: *mut c_void) {
         }
         return;
     };
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        render_overlay(&mut guard, swap_chain, queue, &cam, &batch)
-    })) {
-        Ok(Ok(())) => {
-            if !FIRST_DRAW_LOGGED.swap(true, Ordering::Relaxed) {
-                let m_tot: usize = batch.meshes.iter().map(Vec::len).sum();
-                tracing::info!(
-                    "intimacy[ocum_d3d12]: first placement batch submitted (meshes={m_tot}, sprites={})",
-                    batch.sprites.len()
-                );
-            }
+    if crate::ocumstick::try_catch("OCUM D3D12 ERROR", "render_overlay", || -> Result<(), String> {
+        render_overlay(&mut guard, swap_chain, queue, &cam, &batch)?;
+        Ok(())
+    })
+    .is_some()
+    {
+        if !FIRST_DRAW_LOGGED.swap(true, Ordering::Relaxed) {
+            let m_tot: usize = batch.meshes.iter().map(Vec::len).sum();
+            tracing::info!(
+                "intimacy[ocum_d3d12]: first placement batch submitted (meshes={m_tot}, sprites={})",
+                batch.sprites.len()
+            );
         }
-        Ok(Err(e)) => {
-            if !INIT_FAILED_LOGGED.swap(true, Ordering::Relaxed) {
-                crate::ocumstick::toast_error("OCUM D3D12 ERROR", "render_overlay", &e);
-            }
-        }
-        Err(panic_err) => {
-            if !INIT_FAILED_LOGGED.swap(true, Ordering::Relaxed) {
-                let msg = if let Some(s) = panic_err.downcast_ref::<&str>() { *s } else if let Some(s) = panic_err.downcast_ref::<String>() { s.as_str() } else { "unknown panic" };
-                crate::ocumstick::toast_error("OCUM D3D12 ERROR", "render_overlay panic", msg);
-            }
-        }
+    } else {
+        INIT_FAILED_LOGGED.store(true, Ordering::Relaxed);
     }
 }
 
@@ -2743,6 +2722,7 @@ fn create_psos(
 }
 
 #[allow(clippy::too_many_arguments)]
+// KINOS: Uploads static OCum meshes and textures to the GPU, using `BC7_UNORM` if `contact-mask.bc7.linear` loaded or `RGBA8` otherwise.
 fn upload_static_assets(
     device: *mut c_void,
     queue: *mut c_void,

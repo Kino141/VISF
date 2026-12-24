@@ -982,6 +982,7 @@ fn open_escort_booking_chat_from(ad_idx: usize, from_news: bool) {
 }
 
 // Fappages client texts: a client's reply arrives as a phone text. See `phone/fappages_text.rs`.
+// KINOS: Keeps the fork's Fappages client reply text module (`phone/fappages_text.rs`) alongside upstream's Siren chat below.
 mod fappages_text;
 pub use fappages_text::post_fappages_client_text;
 pub use fappages_text::FAPPAGES_CLIENT_OBJ_ID;
@@ -1012,26 +1013,30 @@ fn prepare_chat(chat: i32, name_hash: u32, portrait: u64) {
     }
 }
 
+// KINOS: Wraps Siren WhatUp! chat opening in Result/? + catch_unwind + toast reporting so phone UI errors never crash the game.
 pub(crate) fn open_siren_chat(chat: i32) {
-    if !siren::is_chat(chat) || !siren::owns_player() { return; }
-    let Some(info) = active_partner_info(chat) else { return };
-    let home = local_player_ped().and_then(crate::rva::entity_world_pos).is_some_and(|p|
-        crate::bootycall::select_spawn_mode_live(p) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
-    for (hash, text) in [
-        (TXT_ESCORT_OPENING, info.chat_opening_cstr),
-        (TXT_ESCORT_RESP, info.chat_resp_cstr),
-        (TXT_ESCORT_JASON_MSG, info.chat_jason_cstr),
-        (TXT_ESCORT_REPLY, if home { info.chat_reply_crib_cstr } else { info.chat_reply_spot_cstr }),
-        (TXT_ESCORT_RESP_AGAIN, info.chat_resp_again_cstr),
-    ] {
-        bbc_mods::pause_entries::set_label(hash, Some(text));
-    }
-    SIREN_MOUNTED.store(false, Ordering::Release);
-    SIREN_ARMED.store(false, Ordering::Release);
-    SIREN_CHAT_DEADLINE.store(crate::now_ms().saturating_add(6500), Ordering::Release);
-    prepare_chat(chat, info.name_label_hash, info.portrait_tex_id);
-    queue_deferred_transition(TRANS_TO_APP_TEXT_MESSENGER, TRANS_TO_TEXT_MESSENGER_CHATROOM, DEFERRED_TRANSITION_STEP_MS);
-    tracing::info!("intimacy/siren: requested WhatUp! slot={chat} fee={}", info.companion_spec.rate_usd);
+    let _ = crate::ocumstick::try_catch("PHONE ERROR", "open_siren_chat", || -> Result<(), String> {
+        if !siren::is_chat(chat) || !siren::owns_player() { return Ok(()); }
+        let info = active_partner_info(chat).ok_or_else(|| format!("missing partner info for chat {chat}"))?;
+        let home = local_player_ped().and_then(crate::rva::entity_world_pos).is_some_and(|p|
+            crate::bootycall::select_spawn_mode_live(p) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
+        for (hash, text) in [
+            (TXT_ESCORT_OPENING, info.chat_opening_cstr),
+            (TXT_ESCORT_RESP, info.chat_resp_cstr),
+            (TXT_ESCORT_JASON_MSG, info.chat_jason_cstr),
+            (TXT_ESCORT_REPLY, if home { info.chat_reply_crib_cstr } else { info.chat_reply_spot_cstr }),
+            (TXT_ESCORT_RESP_AGAIN, info.chat_resp_again_cstr),
+        ] {
+            bbc_mods::pause_entries::set_label(hash, Some(text));
+        }
+        SIREN_MOUNTED.store(false, Ordering::Release);
+        SIREN_ARMED.store(false, Ordering::Release);
+        SIREN_CHAT_DEADLINE.store(crate::now_ms().saturating_add(6500), Ordering::Release);
+        prepare_chat(chat, info.name_label_hash, info.portrait_tex_id);
+        queue_deferred_transition(TRANS_TO_APP_TEXT_MESSENGER, TRANS_TO_TEXT_MESSENGER_CHATROOM, DEFERRED_TRANSITION_STEP_MS);
+        tracing::info!("intimacy/siren: requested WhatUp! slot={chat} fee={}", info.companion_spec.rate_usd);
+        Ok(())
+    });
 }
 
 fn cancel_siren_chat() {
@@ -1052,12 +1057,15 @@ fn cancel_siren_chat() {
     SIREN_ARMED.store(false, Ordering::Release);
 }
 
+// KINOS: Wraps Siren reset in Result/? + catch_unwind + toast reporting.
 pub(crate) fn reset_siren() {
-    siren::reset();
-    cancel_siren_chat();
-    if let Ok(mut q) = INVITES.lock() {
+    let _ = crate::ocumstick::try_catch("PHONE ERROR", "reset_siren", || -> Result<(), String> {
+        siren::reset();
+        cancel_siren_chat();
+        let mut q = INVITES.lock().map_err(|_| "INVITES lock poisoned".to_owned())?;
         q.0.retain(|(_, _, spec)| !siren::is_guest(spec));
-    }
+        Ok(())
+    });
 }
 
 /// Opens a live native WhatUp! chatroom for a matched Pester date (`profile_idx`, free meetup!).

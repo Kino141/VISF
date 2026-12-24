@@ -1744,6 +1744,7 @@ fn cancel_outfit_input() {
 }
 
 /// Runs once per frame from the `PropagateFrame` camera tick.
+// KINOS: Polls `extra_ini`, resets Siren if disabled, runs `climax::tick_main` + `getup::scene_frame`, and reads speeds from `extra_switches`.
 fn tick_frame() {
     let now = now_ms();
     let prev = LAST_TICK_MS.swap(now, Ordering::Relaxed);
@@ -1760,7 +1761,10 @@ fn tick_frame() {
         return;
     }
 
-    extra_ini::poll();
+    let _ = ocumstick::try_catch("INTIMACY ERROR", "tick_frame/extra_ini", || -> Result<(), String> {
+        extra_ini::poll();
+        Ok(())
+    });
     sounds::tick(now_ms());
     phone::tick();
     fappages::tick();
@@ -1794,10 +1798,19 @@ fn tick_frame() {
             apply_scene_nudge(Vec3::ZERO, 0.0, true, true);
         }
         // Finisher and get-up (getup.rs): may end the scene, and may drive the speed.
-        let Some(speed) = getup::scene_frame(now, actor0, actor1, speed) else { return };
+        let Some(speed) = ocumstick::try_catch("INTIMACY ERROR", "getup::scene_frame", || -> Result<Option<f32>, String> {
+            Ok(getup::scene_frame(now, actor0, actor1, speed))
+        })
+        .flatten() else {
+            return;
+        };
         let paused = rva::is_game_paused();
         let clip_finished = clip_active.then(skeleton::reached_last_frame);
-        match climax::tick_main(now, paused, clip_finished) {
+        let climax_ev = ocumstick::try_catch("OCUM CLIMAX ERROR", "climax::tick_main", || -> Result<climax::ClimaxTickEvent, String> {
+            Ok(climax::tick_main(now, paused, clip_finished))
+        })
+        .unwrap_or(climax::ClimaxTickEvent::None);
+        match climax_ev {
             climax::ClimaxTickEvent::AutoTriggered(lbl) => {
                 activate_climax_body_clip(now);
                 scene_toast("CLIMAX", lbl, 2.5);
@@ -2901,7 +2914,11 @@ fn register_switches() {
         get: ambient::enabled,
         set: ambient::set_enabled,
     });
-    fork_settings::register_npc_sex();
+    // KINOS: Registers fork NPC-sex Mod Settings switches (`fork_settings::register_npc_sex`).
+    let _ = ocumstick::try_catch("INTIMACY ERROR", "register_npc_sex", || -> Result<(), String> {
+        fork_settings::register_npc_sex();
+        Ok(())
+    });
     register(Switch {
         group: "Intimacy",
         key: "intimacy.strip_club_job",
@@ -3544,10 +3561,14 @@ pub fn feed_mouse(buttons: u8, dx: i32, dy: i32, wheel_notches: i32) {
 }
 
 /// Installs the Intimacy Framework hooks before the title starts.
+// KINOS: Initializes `extra_ini` text settings and registers `extra_switches` Mod Settings tabs alongside upstream hooks.
 pub fn install(base: usize) {
     let _ = START_INSTANT.set(Instant::now());
     keybinds::init();
-    extra_ini::init();
+    let _ = ocumstick::try_catch("INTIMACY ERROR", "extra_ini::init", || -> Result<(), String> {
+        extra_ini::init();
+        Ok(())
+    });
     if env_on("BBC_MOD_INTIMACY") == Some(false) {
         tracing::info!("intimacy: disabled by BBC_MOD_INTIMACY=0 (no hooks placed)");
         return;
@@ -3923,7 +3944,10 @@ pub fn install(base: usize) {
     let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
     strangers_textures::install(base);
     register_switches();
-    extra_switches::register();
+    let _ = ocumstick::try_catch("INTIMACY ERROR", "extra_switches::register", || -> Result<(), String> {
+        extra_switches::register();
+        Ok(())
+    });
     apply_haptics_setting();
     let _ = Duration::from_millis(0);
     let ini_display = bbc_mods::switches::resolved_ini_path()
