@@ -181,11 +181,6 @@ pub fn is_involved(ped: usize) -> bool {
     ped != 0 && INVOLVED.iter().any(|s| s.load(Ordering::Acquire) == ped)
 }
 
-/// The Flirt prompt shows this module's Accept label right now.
-pub fn owns_flirt_prompt() -> bool {
-    PROMPT_SHOWN.load(Ordering::Acquire)
-}
-
 /// One atomic load or two: called on every natives unlock.
 pub fn has_script_work() -> bool {
     (enabled() || PROMPT_SHOWN.load(Ordering::Relaxed)) && crate::now_ms() >= NEXT_PUMP_MS.load(Ordering::Acquire)

@@ -11,7 +11,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
-use crate::rva::{is_valid_ptr, rd};
+use crate::rva::{ActiveProtagonist, is_valid_ptr, rd};
 
 pub static ORIG_UI_EVENT_DISPATCH: AtomicUsize = AtomicUsize::new(0);
 
@@ -112,6 +112,7 @@ const TXT_CANCEL: u32 = 0xBEBE_5054;
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
 static MODAL_FROM_MISSION: AtomicBool = AtomicBool::new(false);
+static CHOICE_TARGET: AtomicU32 = AtomicU32::new(0);
 static MODAL_KIND: AtomicU8 = AtomicU8::new(MODAL_KIND_CRIB);
 static PENDING_CHOICE: AtomicU8 = AtomicU8::new(CHOICE_NONE);
 
@@ -204,7 +205,7 @@ pub(crate) fn map_feed_event_hash(hash: u32) -> Option<KitchenChoice> {
 
 /// Returns true if our native kitchen choice modal is currently open or queued to open.
 pub fn is_modal_open() -> bool {
-    MODAL_HANDLE.load(Ordering::Acquire) != 0 || MODAL_PENDING_OPEN.load(Ordering::Acquire)
+    MODAL_HANDLE.load(Ordering::Acquire) != 0 || MODAL_PENDING_OPEN.load(Ordering::Acquire) || crate::notice::occupied()
 }
 
 pub fn has_unconsumed_choice() -> bool {
@@ -228,11 +229,13 @@ pub fn take_guest_choice() -> Option<KitchenChoice> {
 }
 
 /// Queues opening the game's native Modal Choice Dialog on the next script-thread pump.
-pub fn open_kitchen_choice_modal(from_mission: bool) {
+pub fn open_kitchen_choice_modal(handle: u32) {
+    let from_mission = true;
     if is_modal_open() {
         return;
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    CHOICE_TARGET.store(handle,Ordering::Release);
     MODAL_FROM_MISSION.store(from_mission, Ordering::Release);
     MODAL_KIND.store(if from_mission { MODAL_KIND_MISSION } else { MODAL_KIND_CRIB }, Ordering::Release);
     MODAL_PENDING_OPEN.store(true, Ordering::Release);
@@ -247,21 +250,23 @@ pub fn open_kitchen_choice_modal(from_mission: bool) {
 }
 
 /// Queues opening the game's native Modal Choice Dialog for any companion safehouse hangout (`from_mission = false`).
-pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_male_partner: bool) {
-    open_companion_choice(display_name, is_mandy, is_male_partner, None);
+pub(crate) fn open_companion_crib_choice_modal(identity: crate::choice::Target) {
+    open_companion_choice(identity, None);
 }
 
 static PAIR_SELECTION: std::sync::Mutex<Option<crate::bootycall::GuestSelection>> = std::sync::Mutex::new(None);
 
-pub fn open_companion_choice(
-    display_name: &str, is_mandy: bool, is_male_partner: bool, selection: Option<crate::bootycall::GuestSelection>,
+pub(crate) fn open_companion_choice(
+    identity: crate::choice::Target,
+    selection: Option<crate::bootycall::GuestSelection>,
 ) {
     if is_modal_open() { return; }
     let Ok(mut pair) = PAIR_SELECTION.lock() else { return };
     *pair = selection;
     drop(pair);
-    if is_mandy {
-        open_crib_choice_modal();
+    let (display_name, is_male_partner) = (identity.name, identity.male);
+    if identity.mandy {
+        open_crib_choice_modal(identity);
         return;
     }
     if let Ok(title) = std::ffi::CString::new(display_name.to_uppercase()) {
@@ -276,6 +281,7 @@ pub fn open_companion_choice(
     let accept_lbl = if is_male_partner { TXT_CHOICE_KEEP_OUTFITS_MALE } else { TXT_CHOICE_KEEP_OUTFIT };
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
+    CHOICE_TARGET.store(identity.handle,Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
     MODAL_PENDING_OPEN.store(true, Ordering::Release);
     crate::undress::request_open_modal(
@@ -324,8 +330,13 @@ pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32, walk_up: b
     );
 }
 
-/// Queues opening the game's native Modal Choice Dialog for Jason's Club or Street Flirt interaction.
-pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>, approached: bool) {
+/// Queues opening the game's native Modal Choice Dialog for a Club or Street Flirt interaction.
+pub fn open_flirt_choice_modal(
+    is_club: bool,
+    club_name: Option<&str>,
+    flirter: ActiveProtagonist,
+    approached: bool,
+) {
     if is_modal_open() {
         return;
     }
@@ -344,27 +355,34 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>, approache
         (true, _) => c"CLUB FLIRT",
         (false, _) => c"VICE CITY FLIRT",
     };
-    let body_cstr: &'static std::ffi::CStr = if approached {
-        c"She walks up to you with a smile. How do you respond?"
-    } else if is_club {
-        c"She catches your eye across the club floor. How do you make your move?"
-    } else {
-        c"You catch her eye on the street. Shoot your shot:"
-    };
-    let smooth_cstr: &'static std::ffi::CStr = if approached {
-        c"Play It Smooth — Offer Her a Drink"
-    } else if is_club {
-        c"Smooth Line — Offer a Drink & Invite Her Out"
-    } else {
-        c"Smooth Compliment — Spit Game & Invite Her"
-    };
-    let bold_cstr: &'static std::ffi::CStr = if approached {
-        c"Be Bold — Invite Her Back to Yours"
-    } else if is_club {
-        c"Bold Move — Ask to Take Her Straight Home"
-    } else {
-        c"Bold Move — Invite Her Straight Back to Yours"
-    };
+    let (body_cstr, smooth_cstr, bold_cstr): (&'static std::ffi::CStr, &'static std::ffi::CStr, &'static std::ffi::CStr) =
+        match (flirter, is_club) {
+            (ActiveProtagonist::Jason, true) if approached => (
+                c"She walks up to you with a smile. How do you respond?",
+                c"Play It Smooth — Offer Her a Drink",
+                c"Be Bold — Invite Her Back to Yours",
+            ),
+            (ActiveProtagonist::Jason, true) => (
+                c"She catches your eye across the club floor. How do you make your move?",
+                c"Smooth Line — Offer a Drink & Invite Her Out",
+                c"Bold Move — Ask to Take Her Straight Home",
+            ),
+            (ActiveProtagonist::Jason, false) => (
+                c"You catch her eye on the street. Shoot your shot:",
+                c"Smooth Compliment — Spit Game & Invite Her",
+                c"Bold Move — Invite Her Straight Back to Yours",
+            ),
+            (ActiveProtagonist::Lucia, true) => (
+                c"He catches your eye across the club floor. How do you make your move?",
+                c"Smooth Line — Let Him Buy You a Drink & Invite Him Out",
+                c"Bold Move — Ask Him to Come Straight Home With You",
+            ),
+            (ActiveProtagonist::Lucia, false) => (
+                c"You catch his eye on the street. Shoot your shot:",
+                c"Smooth Compliment — Flirt a Little & Invite Him",
+                c"Bold Move — Invite Him Straight Back to Yours",
+            ),
+        };
     bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(title_cstr));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(body_cstr));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(smooth_cstr));
@@ -380,13 +398,15 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>, approache
         TXT_FLIRT_BOLD,
         TXT_FLIRT_BACK,
     );
-    tracing::info!("intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?})");
+    tracing::info!(
+        "intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?}, flirter={flirter:?})"
+    );
 }
 
-/// Queues one round of the "work for it" chat after she turned Jason down: her line and two replies.
+/// Queues one round of the "work for it" chat after the target turned the player down: their line and two replies.
 pub fn open_flirt_chat_modal(
     title: &'static std::ffi::CStr,
-    her_line: &'static std::ffi::CStr,
+    target_line: &'static std::ffi::CStr,
     accept: &'static std::ffi::CStr,
     option: &'static std::ffi::CStr,
 ) {
@@ -394,7 +414,7 @@ pub fn open_flirt_chat_modal(
         return;
     }
     bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(title));
-    bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(her_line));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(target_line));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(accept));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(option));
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
@@ -600,12 +620,13 @@ pub fn open_incall_standing_modal(client_name: &str, rate_usd: u32, already_paid
 }
 
 /// Queues opening the game's native Modal Choice Dialog for Mandy's safehouse hangout (`from_mission = false`).
-pub fn open_crib_choice_modal() {
+fn open_crib_choice_modal(identity: crate::choice::Target) {
     if is_modal_open() {
         return;
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
+    CHOICE_TARGET.store(identity.handle,Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
     MODAL_PENDING_OPEN.store(true, Ordering::Release);
     crate::undress::request_open_modal(
@@ -647,9 +668,9 @@ pub fn dismiss_kitchen_choice_modal() {
     }
 }
 
-/// Takes any completed player choice from the native modal dialog: `(choice, from_mission)`.
+/// Takes any completed player choice from the native modal dialog: `(choice, from_mission, expected_handle, selected_pair)`.
 /// Only consumes Mission/Crib choices (leaves StreetEscort, Flirt & StripClub choices for their own consumers).
-pub fn take_choice() -> Option<(KitchenChoice, bool, Option<crate::bootycall::GuestSelection>)> {
+pub fn take_choice() -> Option<(KitchenChoice, bool, u32, Option<crate::bootycall::GuestSelection>)> {
     let kind = MODAL_KIND.load(Ordering::Acquire);
     if kind != MODAL_KIND_CRIB && kind != MODAL_KIND_MISSION {
         return None;
@@ -663,7 +684,7 @@ pub fn take_choice() -> Option<(KitchenChoice, bool, Option<crate::bootycall::Gu
     };
     let mission = MODAL_FROM_MISSION.load(Ordering::Acquire);
     let selection = PAIR_SELECTION.lock().ok()?.take().filter(|_| !mission);
-    Some((choice, mission, selection))
+    Some((choice, mission, CHOICE_TARGET.swap(0, Ordering::AcqRel), selection))
 }
 
 /// Takes any completed player choice from the native Club / Street Flirt modal dialog.
@@ -742,13 +763,20 @@ pub fn take_incall_standing_choice() -> Option<KitchenChoice> {
 /// choice modal is open, records the chosen option, dismisses the modal cleanly, and swallows the
 /// event so no vanilla feed handler reacts to our custom modal.
 pub extern "win64" fn hook_ui_event_dispatch(bus: usize, event: usize) {
-    if is_modal_open() && is_valid_ptr(event) {
+    let script_dialog=crate::notice::occupied();
+    if (script_dialog || MODAL_HANDLE.load(Ordering::Acquire)!=0 ||
+            MODAL_PENDING_OPEN.load(Ordering::Acquire)) && is_valid_ptr(event) {
         let channel = unsafe { rd::<u32>(event + 0x08) }.unwrap_or(u32::MAX);
         if channel == UI_CHANNEL_FEED {
             let data = unsafe { rd::<usize>(event + 0x18) }.unwrap_or(0);
             if is_valid_ptr(data) {
                 let hash = unsafe { rd::<u32>(data + 0x08) }.unwrap_or(0);
-                if let Some(choice) = map_feed_event_hash(hash) {
+                if script_dialog {
+                    let button=match hash {
+                        HASH_FEED_ACCEPT=>1,HASH_FEED_OPTION=>2,HASH_FEED_BACK=>3,_=>0
+                    };
+                    if crate::notice::input(button) {return;}
+                } else if let Some(choice) = map_feed_event_hash(hash) {
                     let code = match choice {
                         KitchenChoice::Bikini => CHOICE_BIKINI,
                         KitchenChoice::Nude => CHOICE_NUDE,

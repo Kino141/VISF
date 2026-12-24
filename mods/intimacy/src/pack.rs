@@ -123,6 +123,14 @@ pub struct Stage {
     pub clip: PanimClip,
 }
 
+impl Stage {
+    /// Published finish clips target a two-person M/F rig at the original root offsets.
+    /// Keep new casts on their own loop during the existing timed finish.
+    pub fn uses_paired_finish(&self) -> bool {
+        !self.baked_alignment && self.clip.actors.len() == 2
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct AnimPack {
@@ -779,6 +787,39 @@ pub fn load_all_packs() -> Vec<AnimPack> {
     packs
 }
 
+/// Loads the optional dedicated Skyrim OStim climax `.panim` animation library (`mods/intimacy/climax/pack.json`).
+/// Kept separate from `load_all_packs()` so climax clips never pollute normal stage/pack cycling.
+pub fn load_climax_pack() -> Option<AnimPack> {
+    let mut dirs = Vec::new();
+    for p in packs_dir_candidates() {
+        if let Some(parent) = p.parent() {
+            let c = parent.join("climax");
+            if !dirs.contains(&c) {
+                dirs.push(c);
+            }
+        }
+    }
+    for dir in dirs {
+        if dir.is_dir() && dir.join("pack.json").is_file() {
+            match load_pack_dir(&dir) {
+                Ok(pack) => {
+                    tracing::info!(
+                        "intimacy: loaded climax animation library ({} clips) from {}",
+                        pack.stages.len(),
+                        dir.display()
+                    );
+                    return Some(pack);
+                }
+                Err(e) => {
+                    tracing::warn!("intimacy: failed loading climax library {}: {e}", dir.display());
+                }
+            }
+        }
+    }
+    tracing::info!("intimacy: no external climax/ library found (using in-pose climax effects)");
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -894,7 +935,7 @@ mod tests {
                 assert_eq!(ids.len(), count);
             }
             for stage in pack.stages {
-                assert!(stage.baked_alignment && stage.clip.looping);
+                assert!(stage.baked_alignment && stage.clip.looping && !stage.uses_paired_finish());
                 assert_eq!(stage.contact_mode, ContactMode::None);
                 assert_eq!(stage.oral_role, OralRole::None);
                 let actors = &stage.clip.actors;
@@ -926,7 +967,7 @@ mod tests {
 
     #[test]
     fn bundled_packs_parse_with_exact_oral_roles() {
-        let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packs");
+        let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packs");
         if !packs_root.is_dir() {
             return;
         }
@@ -996,7 +1037,7 @@ mod tests {
 
     #[test]
     fn contact_mode_classifies_boobjob_foreplay_oral_and_vaginal_cleanly() {
-        let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packs");
+        let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packs");
         if !packs_root.is_dir() {
             return;
         }
@@ -1012,7 +1053,7 @@ mod tests {
 
     #[test]
     fn only_sfm_pov_pack_enables_first_person_pack_flag() {
-        let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packs");
+        let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packs");
         if !packs_root.is_dir() {
             return;
         }

@@ -113,6 +113,8 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
     if let Ok(mut s) = SESSION.lock() {
         *s = SceneSession {
             active: true,
+            climax_clip_active: false,
+            outfits: outfit::Controls::new(),
             from_mandy_sink: false,
             bikini_mode: false,
             player_is_actor1: false,

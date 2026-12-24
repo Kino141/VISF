@@ -436,6 +436,9 @@ struct AudioState {
     /// Own-voice failures per context (indexes into [`own_voice_contexts`]).
     own_fail: [[u8; OWN_VOICE_MAX]; 2],
     own_silent_logged: [bool; 2],
+    forced_ctx0: u32,
+    forced_ctx1: u32,
+    force_cut_speech: bool,
 }
 
 // Own-voice fallback: NPC partners that reject the VOFX banks moan in their own in-game voice. See `audio/own_voice.rs`.
@@ -486,6 +489,9 @@ impl AudioState {
             vofx_oks: [0; 2],
             own_fail: [[0; OWN_VOICE_MAX]; 2],
             own_silent_logged: [false; 2],
+            forced_ctx0: 0,
+            forced_ctx1: 0,
+            force_cut_speech: false,
         }
     }
 
@@ -771,6 +777,28 @@ pub fn set_enabled(on: bool) {
     AUDIO_ENABLED.store(on, Ordering::Relaxed);
 }
 
+/// Queue the peak or recovery on the main audio thread.
+pub fn trigger_climax_vocal(now_ms: u64, is_peak: bool) {
+    let Ok(mut s) = STATE.lock() else { return };
+    if !s.active || !AUDIO_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    if is_peak {
+        s.forced_ctx1 = CTX_MOAN_INTIMATE;
+        s.forced_ctx0 = CTX_MOAN_INTIMATE;
+        s.force_cut_speech = true;
+        s.next_actor1_ms = now_ms;
+        s.next_actor0_ms = now_ms.saturating_add(140);
+    } else {
+        // Both pinned actor1 banks rejected the forced high sigh (0x41).
+        // Keep the normal stage cadence and its actor-specific context choices.
+        s.forced_ctx1 = 0;
+        s.forced_ctx0 = CTX_SIGH_LOW;
+        s.force_cut_speech = false;
+        s.next_actor0_ms = now_ms.saturating_add(450);
+    }
+}
+
 /// Returns `(envelope 0.0..=1.0, partial_ctx_hash)` for an actor's active vocalization pulse
 /// so `face.rs` can modulate mouth parting, eye flutter, and brow lift in sync with live moans.
 #[inline]
@@ -904,6 +932,10 @@ pub fn update_stage(
             return;
         }
         let mood_changed = s.mood != mood || s.oral_role != oral_role;
+        // Never carry queued cues or an interruption into a newly selected stage.
+        s.forced_ctx0 = 0;
+        s.forced_ctx1 = 0;
+        s.force_cut_speech = false;
         s.mood = mood;
         s.oral_role = oral_role;
         s.speed = speed.clamp(0.4, 2.5);
@@ -1447,6 +1479,9 @@ pub fn tick_on_main_thread(now_ms: u64) {
             ms.store(0, Ordering::Relaxed);
         }
         SCENE_VOCALS_LIVE.store(false, Ordering::Relaxed);
+        s.forced_ctx0 = 0;
+        s.forced_ctx1 = 0;
+        s.force_cut_speech = false;
         tracing::info!(
             "intimacy[audio]: stopped native vocalizations & released VOFX banks cleanly (played_ok={}, played_fail={}, intense_ok={}, intense_fail={}, routes: {})",
             s.played_ok,
@@ -1502,6 +1537,16 @@ pub fn tick_on_main_thread(now_ms: u64) {
     if s.probe0_at_ms != 0 && now_ms >= s.probe0_at_ms {
         s.probe0_at_ms = 0;
         unsafe { log_live_handle_probe(b, "actor0", &s.handle0) };
+    }
+
+    if s.force_cut_speech {
+        s.force_cut_speech = false;
+        s.verify = [None; 2];
+        unsafe {
+            let st = &mut *s;
+            stop_and_release_handle(b, &mut st.handle0);
+            stop_and_release_handle(b, &mut st.handle1);
+        }
     }
 
     s.update_heat(now_ms);
@@ -1634,9 +1679,12 @@ fn schedule_beat(
     mut play: impl FnMut(u32, u32, u32, &mut SpeechHandle) -> i32,
 ) {
     let slot = usize::from(slot1);
-    let mut intense = if fallback { None } else { select_intense_beat(st, slot1, now_ms, slots, vocal_intensity()) };
+    let forced = if slot1 { std::mem::take(&mut st.forced_ctx1) } else { std::mem::take(&mut st.forced_ctx0) };
+    let mut intense = if fallback || forced != 0 { None } else { select_intense_beat(st, slot1, now_ms, slots, vocal_intensity()) };
     loop {
-        let (ctx, delay) = if let Some((cue, _)) = intense {
+        let (ctx, delay) = if forced != 0 {
+            (forced, st.pick_context_and_delay(slot1).1.min(1800))
+        } else if let Some((cue, _)) = intense {
             let ctx = intense_cue(st.voice_female(slot1), cue).ctx;
             let hold = if ctx == CTX_SCREAM_PANIC { 1800 } else { 1100 };
             (ctx, st.pick_context_and_delay(slot1).1.max(hold))

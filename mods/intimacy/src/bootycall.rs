@@ -1257,6 +1257,25 @@ pub fn active_scene_partner_ped() -> Option<usize> {
     active_companion_ped().or_else(live_partner_protag_ped)
 }
 
+pub(crate) fn choice_identity(ped: usize) -> Option<crate::choice::Target> {
+    if !is_ped_live(ped) || crate::rva::is_ped_dead_or_dying(ped) || local_player_ped()==Some(ped) {
+        return None;
+    }
+    let handle = entity_handle(ped)?;
+    let info = if active_companion_ped()==Some(ped) {
+        let st = STATE.lock().ok()?;
+        if ACTIVE_MANDY_HANDLE.load(Ordering::Acquire)!=handle { return None; }
+        (st.active_spec.display_name,st.active_spec.is_male())
+    } else if live_partner_protag_ped()==Some(ped) {
+        if crate::rva::is_lucia_ped(ped) { ("Lucia",false) }
+        else if crate::rva::is_jason_ped(ped) { ("Jason",true) }
+        else { return None; }
+    } else {
+        return None;
+    };
+    crate::choice::Target::identify(handle,crate::rva::is_mandy_ped(ped),Some(info))
+}
+
 /// Returns the display name of the currently active companion or nearby partner protagonist (or `"Partner"`).
 pub fn active_companion_name() -> &'static str {
     if active_companion_ped().is_some() {
@@ -1292,9 +1311,9 @@ pub fn request_start_companion(spec: CompanionSpec) {
     }
 }
 
-/// Adopts an ALREADY-LIVE world female ped (e.g. a woman Jason successfully flirted with inside a
+/// Adopts an ALREADY-LIVE world ped (a woman Jason or a man Lucia successfully flirted with inside a
 /// Vice City club or on the street) straight into VISF's native companion follow / car-ride /
-/// 15-safehouse / intimacy pipeline without respawning her.
+/// 15-safehouse / intimacy pipeline without respawning them.
 pub fn request_adopt_live_companion(ped: usize, display_name: &'static str, is_club: bool) {
     if ped == 0 {
         return;
@@ -1321,6 +1340,10 @@ pub struct GuestId {
 }
 
 impl GuestId {
+    pub(crate) fn matches_dialog(self, ped: usize, target: crate::choice::Target) -> bool {
+        self.ped == ped && target.matches(self.handle, false)
+    }
+
     pub fn live(self) -> bool {
         is_tracked_companion(self.ped, self.handle, self.key) && !is_ped_dead_or_dying(self.ped)
     }
@@ -1738,23 +1761,6 @@ pub fn tick_frame(
         && !crate::native_ui::is_modal_open()
         && !crate::rva::is_cellphone_active();
 
-    let resolve_prompt_partner = || -> (&'static str, bool, bool) {
-        if ACTIVE_MANDY_PED.load(Ordering::Acquire) != 0 {
-            STATE
-                .lock()
-                .map(|s| (s.active_spec.display_name, s.active_spec.is_mandy_bootycall, s.active_spec.is_male()))
-                .unwrap_or(("Mandy", true, false))
-        } else if LIVE_PARTNER_PED.load(Ordering::Acquire) != 0 {
-            if LIVE_PARTNER_IS_MALE.load(Ordering::Acquire) {
-                ("Jason", false, true)
-            } else {
-                ("Lucia", false, false)
-            }
-        } else {
-            ("Mandy", true, false)
-        }
-    };
-
     // 2a. Handle context-specific native furniture / public wall / car sex prompts
     if ui_free && furniture_prompt_visible() && (furn_primary || furn_secondary) {
         if let Some((prim, sec)) = crate::furniture::active_targets() {
@@ -1789,14 +1795,15 @@ pub fn tick_frame(
                         }
                     }
                 }
+                let Some(identity) = active_scene_partner_ped().and_then(choice_identity) else { return; };
+                let name = identity.name;
                 crate::furniture::arm_pending_scene(target);
                 if target.kind == crate::furniture_catalog::FurnitureKind::Bed
                     && open_guest_selection(GuestStart::Bed)
                 {
                     return;
                 }
-                let (name, is_mandy, is_male) = resolve_prompt_partner();
-                crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
+                crate::native_ui::open_companion_crib_choice_modal(identity);
                 tracing::info!(
                     "intimacy/bootycall: player selected 'Use {} with {name}' (anchor_type='{}', key={:#018x}, anchor=({:.2},{:.2},{:.2}), yaw={:.2}) -> opening native modal",
                     target.kind.prompt_noun(),
@@ -1823,8 +1830,9 @@ pub fn tick_frame(
                 crate::native_ui::open_incall_standing_modal(name, rate, paid, 250);
                 return;
             }
-            let (name, is_mandy, is_male) = resolve_prompt_partner();
-            crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
+            let Some(identity) = active_scene_partner_ped().and_then(choice_identity) else { return; };
+            let name = identity.name;
+            crate::native_ui::open_companion_crib_choice_modal(identity);
             tracing::info!("intimacy/bootycall: player selected 'Spend Time With {name}' -> opening native modal");
         } else if secondary_pressed && DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire) {
             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
@@ -2469,7 +2477,7 @@ unsafe fn pump_guest_locked(
         return;
     }
 
-    // 1b. Handle adopting a live world female ped recruited via native Club / Street Flirting!
+    // 1b. Handle adopting a live world ped recruited via native Club / Street Flirting!
     if let Some((ped, display_name, is_club)) = st.pending_adopt.take() {
         if !matches!(st.phase, Phase::Idle) {
             unsafe { cleanup_all_locked(&mut st, true, "restarting for live flirt adoption") };
@@ -2497,9 +2505,23 @@ unsafe fn pump_guest_locked(
             return;
         };
 
-        let profile = crate::undress::detect_female_profile_for_ped(ped);
-        crate::undress::register_ped_nude_profile(ped, profile);
-        let display_name = crate::strangers::remember(ped, model_key, mpos, is_club).unwrap_or(display_name);
+        let is_male = crate::rva::is_ped_male_human(ped);
+        let (female_profile, male_profile) = if is_male {
+            let male_profile = crate::undress::detect_male_profile_for_ped(ped);
+            crate::undress::register_ped_male_nude_profile(ped, male_profile);
+            (FemaleNudeProfile::lucia_default(), Some(male_profile))
+        } else {
+            let female_profile = crate::undress::detect_female_profile_for_ped(ped);
+            crate::undress::register_ped_nude_profile(ped, female_profile);
+            (female_profile, None)
+        };
+        crate::undress::set_protected_companion_ped(ped);
+        // Strangers is an app on Jason's phone.
+        let display_name = if protag == ActiveProtagonist::Jason {
+            crate::strangers::remember(ped, model_key, mpos, is_club).unwrap_or(display_name)
+        } else {
+            display_name
+        };
 
         let spec = CompanionSpec {
             source: CompanionSource::Flirt,
@@ -2514,8 +2536,8 @@ unsafe fn pump_guest_locked(
             rate_usd: 0,
             is_paying_client: false,
             client_request_kind: None,
-            nude_profile: profile,
-            male_nude_profile: None,
+            nude_profile: female_profile,
+            male_nude_profile: male_profile,
         };
         st.owner_protagonist = protag;
         st.active_spec = spec;
@@ -2558,8 +2580,9 @@ unsafe fn pump_guest_locked(
             last_log_ms: now_ms,
         };
         tracing::info!(
-            "intimacy/bootycall: ADOPTED live world woman '{display_name}' (ped={ped:#x}, handle={mandy_handle:#x}, model={model_key:#018x}, is_club={is_club}, genitals={:#x}, blip={blip_id}, crib_blip={crib_blip_id})",
-            profile.genitals
+            "intimacy/bootycall: ADOPTED live world {} '{display_name}' (ped={ped:#x}, handle={mandy_handle:#x}, model={model_key:#018x}, is_club={is_club}, genitals={:#x}, blip={blip_id}, crib_blip={crib_blip_id})",
+            if is_male { "man" } else { "woman" },
+            male_profile.map_or(female_profile.genitals, |male| male.genitals)
         );
     }
 
@@ -4035,6 +4058,15 @@ mod tests {
         assert_eq!(g.others.len(), 2);
         assert!(g.others.iter().all(|s| s.pending_start && !s.focused));
         assert_eq!(g.current.pending_spec.unwrap().display_name, crate::pester::PESTER_PROFILES[2].display_name);
+    }
+
+    #[test]
+    fn pair_confirmation_is_bound_to_the_guest_and_handle_generation() {
+        let guest = GuestId { ped: 10, handle: 0x10007, key: 42, male: false, name: "Valeria" };
+        let target = crate::choice::Target::identify(guest.handle, false, Some((guest.name, guest.male))).unwrap();
+        assert!(guest.matches_dialog(10, target));
+        assert!(!guest.matches_dialog(11, target));
+        assert!(!guest.matches_dialog(10, crate::choice::Target { handle: 0x20007, ..target }));
     }
 
     #[test]

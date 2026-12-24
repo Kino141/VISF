@@ -54,7 +54,6 @@ const RVA_CB2_INVOKE: usize = 0x0279_9220;
 const RVA_CB2_COPY: usize = 0x013B_41F0;
 const RVA_CB_NOOP: usize = 0x0000_4380;
 
-pub static ORIG_UNLOCK: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_EVERY_FRAME_STREAM: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_PED_SET_MATRIX: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_ENTITY_SET_POSITION: AtomicUsize = AtomicUsize::new(0);
@@ -155,6 +154,7 @@ static BLOCKED_CAN_DELETE: AtomicU64 = AtomicU64::new(0);
 static BLOCKED_QUEUE_DESTROY: AtomicU64 = AtomicU64::new(0);
 static BLOCKED_DESTROY_PED: AtomicU64 = AtomicU64::new(0);
 static BLOCKED_DESTROY_VEHICLE: AtomicU64 = AtomicU64::new(0);
+
 /// Active stripped scene actor `CPed*` pointers whose unauthorized external `APPLY_OUTFIT`
 /// (`0x142778520`) re-dresses (such as the game's companion-protagonist outfit script re-applying
 /// tank top + denim shorts + necklace onto stripped NPC Lucia every ~300 ms) are rejected cleanly
@@ -259,6 +259,110 @@ fn is_protected_scene_ped(ped: usize) -> bool {
             || PROTECTED_ESCORT_PED.load(Ordering::Acquire) == ped
             || PROTECTED_ESCORT_VEH.load(Ordering::Acquire) == ped
             || PROTECTED_COMPANION_PED.load(Ordering::Acquire) == ped)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DancerId {
+    ped: usize,
+    handle: u32,
+}
+
+impl DancerId {
+    fn live(ped: usize) -> Option<Self> {
+        if !is_ped_live(ped) {
+            return None;
+        }
+        Some(Self { ped, handle: crate::rva::entity_handle(ped)? })
+    }
+}
+
+#[derive(Default)]
+struct EncoreCleanup {
+    active: Option<DancerId>,
+    requested: bool,
+    follow_up: Option<DancerId>,
+}
+
+impl EncoreCleanup {
+    fn begin(&mut self, dancer: Option<DancerId>) {
+        self.active = dancer;
+        self.requested = false;
+        self.follow_up = None;
+    }
+
+    fn defer(&mut self, ped: usize) {
+        if self.active.is_some_and(|id| id.ped == ped) {
+            self.requested = true;
+        }
+    }
+
+    fn finish(&mut self, ped: usize) -> Option<DancerId> {
+        let id = self.active.filter(|id| id.ped == ped)?;
+        self.active = None;
+        self.follow_up = Some(id);
+        std::mem::take(&mut self.requested).then_some(id)
+    }
+}
+
+static ENCORE_CLEANUP: Mutex<EncoreCleanup> = Mutex::new(EncoreCleanup {
+    active: None,
+    requested: false,
+    follow_up: None,
+});
+
+pub(super) fn track_encore_dancer(ped: usize) {
+    let dancer = DancerId::live(ped);
+    if dancer.is_none() {
+        tracing::warn!("intimacy[club-patron]: VIP dancer has no live handle ped={ped:#x}");
+    }
+    if let Ok(mut state) = ENCORE_CLEANUP.lock() {
+        state.begin(dancer);
+    }
+}
+
+pub(super) fn cancel_encore_dancer(ped: usize) {
+    if let Ok(mut state) = ENCORE_CLEANUP.lock() {
+        if state.active.is_some_and(|id| id.ped == ped) {
+            state.begin(None);
+        }
+    }
+}
+
+// Only defer actual removal attempts. Eligibility queries have no cleanup to replay.
+// The destroy hooks can run on other threads, so never call game functions under this mutex.
+fn defer_encore_removal(ped: usize) {
+    if let Ok(mut state) = ENCORE_CLEANUP.lock() {
+        state.defer(ped);
+    }
+}
+
+fn finish_encore_dancer(ped: usize) {
+    let Some(id) = ENCORE_CLEANUP.lock().ok().and_then(|mut state| state.finish(ped)) else {
+        return;
+    };
+    if DancerId::live(ped) != Some(id)
+        || is_protected_scene_ped(ped) || is_locked_pos_ped(ped)
+        || crate::rva::local_player_ped().is_none_or(|player| player == ped)
+        || is_jason_ped(ped) || is_lucia_ped(ped) || is_mandy_ped(ped)
+    {
+        tracing::warn!("intimacy[club-patron]: skipped deferred VIP removal, actor changed or protected {id:?}");
+        return;
+    }
+    let accepted = crate::rva::dismiss_ambient_ped_native(ped);
+    tracing::info!(
+        "intimacy[club-patron]: VIP deferred dancer removal ped={ped:#x} handle={:#x} accepted={accepted}",
+        id.handle
+    );
+}
+
+pub(super) fn check_encore_exit() -> Option<usize> {
+    let id = ENCORE_CLEANUP.lock().ok()?.follow_up.take()?;
+    let still_live = DancerId::live(id.ped) == Some(id);
+    tracing::info!(
+        "intimacy[club-patron]: VIP post-exit dancer ped={:#x} handle={:#x} still_live={still_live}",
+        id.ped, id.handle
+    );
+    (!still_live).then_some(id.ped)
 }
 
 pub fn despawn_block_counts() -> (u64, u64, u64, u64) {
@@ -463,6 +567,112 @@ impl MaleNudeProfile {
     pub const fn fair_asian() -> Self {
         Self { genitals: ITEM_MALE_GENITALS_FAIR, genitals_variant: BASE_VARIANT, is_jason: false }
     }
+}
+
+/// Wardrobe slots and `ItemDef` tag keys VI Body Studio (`vi-body`) reads to match skin across characters.
+const SLOT_HEADS: u32 = 0x378A_D10C;
+const SLOT_BODYUPPERS: u32 = 0x3817_131D;
+const SLOT_SKINTONE: u32 = 0x2B7F_9BC8;
+const TAG_KEY_SKIN_TONE: u32 = 0x0D6D_E047;
+
+/// `skin_tone` tag of `item`'s `ItemDef`, walking up to 5 parents (`def + 0x04`).
+/// Same layout `vi-body` reads: tags at `def + 0x30` (count `u16` at `+0x38`), `0x18`-byte entries
+/// with the key at `+0x00`, value count at `+0x0C` and values at `+0x10`.
+fn item_skin_tone(mut item: u32) -> Option<u32> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    let item_def: extern "win64" fn(u8, u32) -> usize = unsafe { std::mem::transmute(b + crate::rva::RVA_ITEM_DEF) };
+    for _ in 0..6 {
+        if item == 0 {
+            return None;
+        }
+        let def = item_def(0, item);
+        if !is_valid_ptr(def) {
+            return None;
+        }
+        unsafe {
+            let tag_count = rd::<u16>(def + 0x38)? as usize;
+            let tags = rd::<usize>(def + 0x30)?;
+            if tag_count <= 256 && is_valid_ptr(tags) {
+                for entry in (0..tag_count).map(|i| tags + i * 0x18) {
+                    if rd::<u32>(entry) != Some(TAG_KEY_SKIN_TONE) {
+                        continue;
+                    }
+                    let value_count = rd::<u32>(entry + 0x0C)?;
+                    let values = rd::<usize>(entry + 0x10)?;
+                    if value_count > 0 && is_valid_ptr(values) {
+                        return rd::<u32>(values);
+                    }
+                }
+            }
+            item = rd::<u32>(def + 0x04)?;
+        }
+    }
+    None
+}
+
+/// Live melanin (`0.0` porcelain .. `~0.45` deep ebony) of a `CSkinTone` hash: base record + tone delta,
+/// mirroring `vi-body` `read_live_skin_chromo`.
+fn skin_tone_melanin(tone_hash: u32) -> Option<f32> {
+    use crate::rva::{
+        ENTRY_LOOKUP_SKIN_BASE_RECORD, ENTRY_LOOKUP_SKIN_TONE_RECORD, RVA_LOOKUP_SKIN_BASE_RECORD,
+        RVA_LOOKUP_SKIN_TONE_RECORD, check_bytes,
+    };
+    let b = base();
+    if b == 0
+        || tone_hash == 0
+        || !check_bytes(b + RVA_LOOKUP_SKIN_TONE_RECORD, ENTRY_LOOKUP_SKIN_TONE_RECORD)
+        || !check_bytes(b + RVA_LOOKUP_SKIN_BASE_RECORD, ENTRY_LOOKUP_SKIN_BASE_RECORD)
+    {
+        return None;
+    }
+    let lookup_tone: unsafe extern "system" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_LOOKUP_SKIN_TONE_RECORD) };
+    let lookup_base: unsafe extern "system" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_LOOKUP_SKIN_BASE_RECORD) };
+    unsafe {
+        let tone = lookup_tone(tone_hash);
+        if !is_valid_ptr(tone) {
+            return None;
+        }
+        let base_record = lookup_base(rd::<u32>(tone + 0x20)?);
+        if !is_valid_ptr(base_record) {
+            return None;
+        }
+        let melanin = rd::<f32>(base_record + 0x28)? + rd::<f32>(tone + 0x24)?;
+        melanin.is_finite().then(|| melanin.clamp(0.0, 1.0))
+    }
+}
+
+/// Melanin cut-offs for the four available skin tones.
+fn male_profile_for_melanin(melanin: f32) -> MaleNudeProfile {
+    if melanin < 0.045 {
+        MaleNudeProfile::fair_asian()
+    } else if melanin < 0.15 {
+        MaleNudeProfile::caucasian()
+    } else if melanin < 0.34 {
+        MaleNudeProfile::tan_latino()
+    } else {
+        MaleNudeProfile::deep_brown()
+    }
+}
+
+/// Skin-tone-matched `MaleNudeProfile` for any live world man, read from his worn skin-tone piece, head or
+/// upper body. Falls back to `tan_latino`, the street-client default.
+pub fn detect_male_profile_for_ped(ped: usize) -> MaleNudeProfile {
+    if is_jason_ped(ped) {
+        return MaleNudeProfile::jason_native();
+    }
+    let worn = worn_pieces(ped);
+    let melanin = [SLOT_SKINTONE, SLOT_HEADS, SLOT_BODYUPPERS]
+        .iter()
+        .flat_map(|&slot| worn.iter().filter(move |piece| piece.slot == slot))
+        .find_map(|piece| item_skin_tone(piece.item).and_then(skin_tone_melanin));
+    let profile = melanin.map_or(MaleNudeProfile::tan_latino(), male_profile_for_melanin);
+    tracing::info!("intimacy: male skin profile on ped={ped:#x} -> melanin={melanin:?} genitals={:#x}", profile.genitals);
+    profile
 }
 
 #[derive(Clone, Copy)]
@@ -676,8 +886,11 @@ fn resolve_male_profile(ped: usize) -> MaleNudeProfile {
     MaleNudeProfile::caucasian()
 }
 
-#[derive(Clone, Copy, Debug)]
+pub(crate) mod scene;
+
+#[derive(Clone, Debug)]
 struct ActiveTarget {
+    custom: Option<scene::Wardrobe>,
     ped: usize,
     is_female: bool,
     profile: FemaleNudeProfile,
@@ -883,6 +1096,7 @@ struct ToastMsg {
 }
 
 struct DressState {
+    menu: scene::Menu,
     atomic_batches: VecDeque<AtomicClothBatch>,
     saved: Vec<(usize, Vec<Piece>)>,
     added_nude: Vec<(usize, Vec<Piece>)>,
@@ -917,20 +1131,27 @@ const POV_UPPER_HIDE_SLOTS: &[u32] = &[
     0x781E_392C, // bodyhairback
 ];
 
-static STATE: Mutex<DressState> = Mutex::new(DressState {
-    atomic_batches: VecDeque::new(),
-    saved: Vec::new(),
-    added_nude: Vec::new(),
-    targets: Vec::new(),
-    entity_cmds: VecDeque::new(),
-    locked: Vec::new(),
-    locked_vehicle: None,
-    prop_cmds: VecDeque::new(),
-    hidden_objects: Vec::new(),
-    toasts: VecDeque::new(),
-    modal_cmds: VecDeque::new(),
-    pov_hidden_upper: None,
-});
+impl DressState {
+    const fn new() -> Self {
+        Self {
+            menu: scene::Menu::new(),
+            atomic_batches: VecDeque::new(),
+            saved: Vec::new(),
+            added_nude: Vec::new(),
+            targets: Vec::new(),
+            entity_cmds: VecDeque::new(),
+            locked: Vec::new(),
+            locked_vehicle: None,
+            prop_cmds: VecDeque::new(),
+            hidden_objects: Vec::new(),
+            toasts: VecDeque::new(),
+            modal_cmds: VecDeque::new(),
+            pov_hidden_upper: None,
+        }
+    }
+}
+
+static STATE: Mutex<DressState> = Mutex::new(DressState::new());
 
 /// Reads all worn clothing/body pieces on `ped` (works for both player and NPC peds).
 pub fn worn_pieces(ped: usize) -> Vec<Piece> {
@@ -1135,21 +1356,7 @@ fn required_male_pieces(profile: MaleNudeProfile, cur_worn: &[Piece], level: Str
     need
 }
 
-/// Queues stripping `ped` down to `level`, recording every removed piece for clean exit restoration,
-/// and adding skin-tone-matched nipples/areolas + `fr1` female genitals (for female NPCs) or
-/// skin-tone-matched `mr1` male genitals (for non-Jason male NPCs) with `BASE_VARIANT`.
-pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
-    if level == StripLevel::None || !is_ped_live(ped) {
-        return;
-    }
-    let is_local_stage_shift =
-        level == StripLevel::StageLingerie && crate::rva::local_player_ped() == Some(ped);
-    if is_local_stage_shift {
-        // Never block the player's own Wardrobe or Undress Wheel `APPLY_OUTFIT` during a free-roam shift.
-        clear_outfit_locked_ped(ped);
-    } else {
-        add_outfit_locked_ped(ped);
-    }
+fn prepare_target(ped: usize, level: StripLevel, is_female: bool) -> ActiveTarget {
     let profile = if is_female {
         resolve_female_profile(ped)
     } else {
@@ -1177,6 +1384,26 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
         }
     }
 
+    ActiveTarget { ped, level, is_female, profile, male_profile, nude_retries: 0, custom: None }
+}
+
+/// Queues stripping `ped` down to `level`, recording every removed piece for clean exit restoration,
+/// and adding skin-tone-matched nipples/areolas + `fr1` female genitals (for female NPCs) or
+/// skin-tone-matched `mr1` male genitals (for non-Jason male NPCs) with `BASE_VARIANT`.
+pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
+    if level == StripLevel::None || !is_ped_live(ped) {
+        return;
+    }
+    let is_local_stage_shift =
+        level == StripLevel::StageLingerie && crate::rva::local_player_ped() == Some(ped);
+    if is_local_stage_shift {
+        // Never block the player's own Wardrobe or Undress Wheel `APPLY_OUTFIT` during a free-roam shift.
+        clear_outfit_locked_ped(ped);
+    } else {
+        add_outfit_locked_ped(ped);
+    }
+    let target = prepare_target(ped, level, is_female);
+    let (profile, male_profile) = (target.profile, target.male_profile);
     let pieces = worn_pieces(ped);
     let mut to_remove: Vec<Piece> = pieces
         .iter()
@@ -1219,15 +1446,22 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     let st = &mut *st;
     st.atomic_batches.retain(|b| b.ped != ped || b.label == "pov_restore_upper");
     if let Some(t) = st.targets.iter_mut().find(|t| t.ped == ped) {
-        t.level = level;
-        t.is_female = is_female;
-        t.profile = profile;
-        t.male_profile = male_profile;
-        t.nude_retries = 0;
+        *t = target;
     } else {
-        st.targets.push(ActiveTarget { ped, is_female, profile, male_profile, level, nude_retries: 0 });
+        st.targets.push(target);
+    }
+    queue_changes(st, ped, to_remove, to_add, "strip");
+    if waiting_stage_defs {
+        tracing::info!(
+            "intimacy: StageLingerie waiting for stripper pack stream (ped={ped:#x}, is_mandy={})",
+            profile.is_mandy
+        );
     }
 
+    HAS_WORK.store(true, Ordering::Release);
+}
+
+fn queue_changes(st: &mut DressState, ped: usize, to_remove: Vec<Piece>, to_add: Vec<Piece>, label: &'static str) {
     let mut steps: Vec<(u32, u32, bool)> = Vec::new();
     if !to_remove.is_empty() {
         let added_snapshot: Vec<Piece> = st
@@ -1259,7 +1493,9 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
             &mut st.added_nude.last_mut().unwrap().1
         };
         for p in to_add {
-            if !entry.iter().any(|a| a.item == p.item) {
+            if !st.saved.iter().any(|(id, list)| *id == ped && list.iter().any(|s| s.item == p.item))
+                && !entry.iter().any(|a| a.item == p.item)
+            {
                 entry.push(p);
             }
             let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
@@ -1268,15 +1504,8 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     }
 
     if !steps.is_empty() {
-        st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label: "strip" });
-    } else if waiting_stage_defs {
-        tracing::info!(
-            "intimacy: StageLingerie waiting for stripper pack stream (ped={ped:#x}, is_mandy={})",
-            profile.is_mandy
-        );
+        st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label });
     }
-
-    HAS_WORK.store(true, Ordering::Release);
 }
 
 /// Preloads the native stripper lingerie pack (`packs.rpf@3c74010` / `@387e010`) onto `ped` on the
@@ -1535,8 +1764,54 @@ pub fn request_pole_unlock(ped: usize, exit_pos: Vec3, exit_yaw: f32) {
     HAS_WORK.store(true, Ordering::Release);
 }
 
+struct ActiveToast {
+    handle: u32,
+    until: u64,
+    timed_offer: bool,
+}
+
+static LAST_TOAST: Mutex<Option<ActiveToast>> = Mutex::new(None);
+
+fn take_toast(slot: &mut Option<ActiveToast>, now: u64, only_offer: bool) -> Option<u32> {
+    slot.take_if(|msg| !only_offer || msg.timed_offer)
+        .filter(|msg| now < msg.until)
+        .map(|msg| msg.handle)
+}
+
+fn dismiss_toast_locked(now: u64, only_offer: bool) {
+    let handle = take_toast(&mut LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()), now, only_offer);
+    if let Some(handle) = handle {
+        unsafe { dismiss_feed_toast_locked(handle) };
+    }
+}
+
+fn post_toast_locked(msg: &ToastMsg, now: u64, timed_offer: bool) {
+    dismiss_toast_locked(now, false);
+    let handle = unsafe { post_feed_toast_locked(&msg.title, &msg.body, msg.duration) };
+    if handle != 0 {
+        let until = now.saturating_add((msg.duration.clamp(1.5, 15.0) * 1000.0) as u64);
+        *LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveToast { handle, until, timed_offer });
+    } else {
+        tracing::debug!("intimacy: feed toast skipped (feed system not initialized yet)");
+    }
+}
+
+pub(crate) const VIP_ACCEPT_HINT: &str = "Hold X (Xbox) or B (keyboard) to accept.";
+
+pub(crate) fn set_timed_offer_locked(label: Option<&str>, now: u64) {
+    let Some(label) = label else {
+        dismiss_toast_locked(now, true);
+        return;
+    };
+    let Ok(title) = CString::new(bbc_mods::lang::tr(label).as_bytes()) else { return };
+    let Ok(body) = CString::new(bbc_mods::lang::tr(VIP_ACCEPT_HINT).as_bytes()) else { return };
+    post_toast_locked(&ToastMsg { title, body, duration: 5.0 }, now, true);
+}
+
 /// Queues a native in-game Type 1 on-screen feed notification to display on the next script tick.
 pub fn request_toast(title: &str, body: &str, duration_secs: f32) {
+    let title = bbc_mods::lang::tr(title);
+    let body = bbc_mods::lang::tr(body);
     let Ok(t) = CString::new(title.replace('\0', "")) else { return };
     let Ok(b) = CString::new(body.replace('\0', "")) else { return };
     let Ok(mut st) = STATE.lock() else { return };
@@ -1672,7 +1947,7 @@ pub fn sync_pov_hide_upper(ped: usize, hide: bool) {
 pub fn request_restore_ped(ped: usize) {
     clear_outfit_locked_ped(ped);
     let Ok(mut st) = STATE.lock() else { return };
-    st.atomic_batches.retain(|b| b.ped != ped);
+    st.atomic_batches.retain(|b| b.ped != ped || matches!(b.label, "restore" | "pov_restore_upper"));
     st.targets.retain(|t| t.ped != ped);
     let mut steps: Vec<(u32, u32, bool)> = Vec::new();
     if let Some((hp, pieces)) = st.pov_hidden_upper.take() {
@@ -1708,18 +1983,14 @@ pub fn request_restore_ped(ped: usize) {
 mod restore_keep;
 pub use restore_keep::{request_restore_all_keep_nude, request_restore_all_keeping_locks};
 
-/// Queues removing any injected nude pieces and putting back every clothing piece removed during the scene
-/// using ONE atomic game clothing request per ped (`put_pieces_atomic_locked`), retrying cleanly if `flags_busy`.
-pub fn request_restore_all() {
-    clear_all_outfit_locked_peds();
-    // Allow subsequent scenes to re-pin the male skin-tone genital pack in VRAM after removal.
-    LAST_PRELOADED_MALE_SIG.store(u64::MAX, Ordering::Relaxed);
-    let Ok(mut st) = STATE.lock() else { return };
-    st.atomic_batches.clear();
+fn queue_restore_all(st: &mut DressState) {
+    // A reset may still be waiting for a busy actor when the scene ends.
+    // Once saved/added are drained, the pending batch is the only copy.
+    st.atomic_batches.retain(|b| matches!(b.label, "restore" | "pov_restore_upper"));
     st.targets.clear();
+    st.menu.reset();
     // Test-button women stay as they are (undress/test_nude.rs).
-    let (added, mut saved) = test_nude::take_restorable(&mut st);
-    LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
+    let (added, mut saved) = test_nude::take_restorable(st);
     if let Some((hp, upper_pieces)) = st.pov_hidden_upper.take() {
         if let Some((_, list)) = saved.iter_mut().find(|(p, _)| *p == hp) {
             for up in upper_pieces {
@@ -1771,8 +2042,18 @@ pub fn request_restore_all() {
             st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label: "restore" });
         }
     }
+}
 
+/// Queue one atomic clothing request per actor, retrying if the game is busy.
+pub fn request_restore_all() {
+    clear_all_outfit_locked_peds();
+    // Allow subsequent scenes to re-pin the male skin-tone genital pack in VRAM after removal.
+    LAST_PRELOADED_MALE_SIG.store(u64::MAX, Ordering::Relaxed);
+    let Ok(mut st) = STATE.lock() else { return };
+    LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
+    queue_restore_all(&mut st);
     if !st.atomic_batches.is_empty()
+        || st.menu.pending()
         || !st.entity_cmds.is_empty()
         || !st.prop_cmds.is_empty()
         || !st.hidden_objects.is_empty()
@@ -2017,7 +2298,14 @@ fn enforce_keep_stripped(now_ms: u64) {
         st.targets.clone()
     };
     for t in targets {
-        if !is_ped_live(t.ped) || t.level == StripLevel::None {
+        if !is_ped_live(t.ped) {
+            continue;
+        }
+        if t.custom.is_some() {
+            scene::maintain(&t);
+            continue;
+        }
+        if t.level == StripLevel::None {
             continue;
         }
         let cur = worn_pieces(t.ped);
@@ -2074,57 +2362,15 @@ fn enforce_keep_stripped(now_ms: u64) {
         }
         if !re_strip.is_empty() || !re_add.is_empty() {
             if let Ok(mut st) = STATE.lock() {
-                let st = &mut *st;
-                let mut steps: Vec<(u32, u32, bool)> = Vec::new();
-                if !re_strip.is_empty() {
-                    let added_snapshot: Vec<Piece> = st
-                        .added_nude
-                        .iter()
-                        .find(|(p, _)| *p == t.ped)
-                        .map(|(_, l)| l.clone())
-                        .unwrap_or_default();
-                    let saved_entry = if let Some((_, list)) = st.saved.iter_mut().find(|(p, _)| *p == t.ped) {
-                        list
-                    } else {
-                        st.saved.push((t.ped, Vec::new()));
-                        &mut st.saved.last_mut().unwrap().1
-                    };
-                    for p in re_strip {
-                        if !added_snapshot.iter().any(|a| a.item == p.item)
-                            && !saved_entry.iter().any(|s| s.item == p.item)
-                        {
-                            saved_entry.push(p);
-                        }
-                        steps.push((p.item, p.variant, false));
-                    }
+                let Some(at) = st.targets.iter_mut().find(|x| x.ped == t.ped) else { continue };
+                if at.custom.is_some() || at.level != t.level {
+                    continue;
                 }
                 if !re_add.is_empty() {
-                    if let Some(at) = st.targets.iter_mut().find(|x| x.ped == t.ped) {
-                        at.nude_retries = at.nude_retries.saturating_add(1);
-                    }
-                    let added_entry = if let Some((_, list)) = st.added_nude.iter_mut().find(|(p, _)| *p == t.ped) {
-                        list
-                    } else {
-                        st.added_nude.push((t.ped, Vec::new()));
-                        &mut st.added_nude.last_mut().unwrap().1
-                    };
-                    for p in re_add {
-                        if !added_entry.iter().any(|a| a.item == p.item) {
-                            added_entry.push(p);
-                        }
-                        let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
-                        steps.push((p.item, var, true));
-                    }
+                    at.nude_retries = at.nude_retries.saturating_add(1);
                 }
-                if !steps.is_empty() {
-                    st.atomic_batches.push_back(AtomicClothBatch {
-                        ped: t.ped,
-                        steps,
-                        retries: 0,
-                        label: "keep_stripped",
-                    });
-                    HAS_WORK.store(true, Ordering::Release);
-                }
+                queue_changes(&mut st, t.ped, re_strip, re_add, "keep_stripped");
+                HAS_WORK.store(true, Ordering::Release);
             }
         }
     }
@@ -2396,6 +2642,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                         after.z
                     );
                 }
+                finish_encore_dancer(ped);
             }
             EntityCmd::LockVehicle { veh } => {
                 unsafe { freeze_vehicle_locked(veh, true) };
@@ -2411,20 +2658,8 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     // 2) Drain queued the Xbox title native Type 1 feed toasts and Channel 7 native modal choice dialogs.
     let names = toast_names::Personalizer::new(!toasts.is_empty());
     for msg in toasts {
-        // Only cancel our own previous Type 1 toast while it could still be live.
-        static LAST_TOAST: std::sync::Mutex<Option<(u32, u64)>> = std::sync::Mutex::new(None);
-        let last = LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some((old, _)) = last.filter(|&(_, until)| now_ms < until) {
-            unsafe { dismiss_feed_toast_locked(old) };
-        }
         let Some((title, body)) = names.apply(&msg.title, &msg.body) else { continue };
-        let handle = unsafe { post_feed_toast_locked(&title, &body, msg.duration) };
-        if handle != 0 {
-            let until = now_ms.saturating_add((msg.duration.clamp(1.5, 15.0) * 1000.0) as u64);
-            *LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((handle, until));
-        } else {
-            tracing::debug!("intimacy: feed toast skipped (feed system not initialized yet)");
-        }
+        post_toast_locked(&ToastMsg { title, body, duration: msg.duration }, now_ms, false);
     }
     for mc in modal_cmds {
         match mc {
@@ -2443,6 +2678,9 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
         enforce_keep_locked(now_ms);
     }
 
+    if allow_entity_cmds {
+        scene::pump(now_ms);
+    }
     enforce_keep_stripped(now_ms);
 
     // 4) Drain atomic clothing batches (strip, keep_stripped, and post-exit restore — 1 atomic
@@ -2500,6 +2738,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     let still_busy = {
         let Ok(st) = STATE.lock() else { return };
         !st.atomic_batches.is_empty()
+            || st.menu.pending()
             || !st.targets.is_empty()
             || !st.locked.is_empty()
             || !st.entity_cmds.is_empty()
@@ -2512,8 +2751,10 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
 }
 
 /// Runs `f` on the main script thread (`tid == 0`) while holding `RVA_NATIVES_LOCK` safely
-/// (re-entrancy guarded via `IN_HOOK` and releasing via `ORIG_UNLOCK`).
-pub(crate) fn with_natives_lock(f: impl FnOnce()) {
+/// (re-entrancy guarded via `IN_HOOK` and releasing via the native unlock routine).
+pub(crate) fn with_natives_lock(f: impl FnOnce()) { lock_scope(f,false); }
+pub(crate) fn with_frame_lock(f: impl FnOnce()) { lock_scope(f,true); }
+fn lock_scope(f: impl FnOnce(), frame:bool) {
     let b = base();
     if b == 0 {
         return;
@@ -2531,35 +2772,18 @@ pub(crate) fn with_natives_lock(f: impl FnOnce()) {
     }
     let lock_ptr = b + RVA_NATIVES_LOCK;
     let lock_fn: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(b + RVA_LOCK) };
-    let unlock_addr = ORIG_UNLOCK.load(Ordering::Acquire);
-    let unlock_fn: unsafe extern "win64" fn(usize) =
-        unsafe { std::mem::transmute(if unlock_addr != 0 { unlock_addr } else { b + RVA_UNLOCK }) };
+    let unlock_fn: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(b + RVA_UNLOCK) };
     unsafe {
         lock_fn(lock_ptr);
         f();
-        unlock_fn(lock_ptr);
+        let release=if frame { bbc_mods::frame::release_fn(unlock_fn) } else { unlock_fn };
+        release(lock_ptr);
     }
     IN_HOOK.with(|flag| flag.set(false));
 }
 
-/// Pumps the intimacy script-thread command queue (and safe `tid == 0` escort task/transform
-/// queue) directly from `scrThread::UpdateAll` while zero parallel ped-task workers are running.
-/// Acquires `RVA_NATIVES_LOCK` via `RVA_LOCK`, runs both pumps, and releases via `ORIG_UNLOCK`.
-pub(crate) fn pump_under_natives_lock() {
-    let undress_work = HAS_WORK.load(Ordering::Acquire);
-    let escort_t0 = crate::escort::has_tid0_work();
-    if !undress_work && !escort_t0 {
-        return;
-    }
-    with_natives_lock(|| {
-        let now = crate::now_ms();
-        if undress_work {
-            pump_one_locked(now, true);
-        }
-        if escort_t0 || crate::escort::has_tid0_work() {
-            unsafe { crate::escort::pump_tid0_locked(now) };
-        }
-    });
+pub(crate) fn pump_tid0_locked(now_ms: u64) {
+    pump_one_locked(now_ms, true);
 }
 
 /// Detour of the every-frame main-thread streaming-safe tick (`0x140C4CE10`, same frame site
@@ -2760,6 +2984,7 @@ pub extern "win64" fn hook_can_ped_be_deleted(ped: usize, allow_flag: u8) -> u8 
 /// as the function's built-in already-queued guard).
 pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
     if is_protected_scene_ped(entity) {
+        defer_encore_removal(entity);
         let n = BLOCKED_QUEUE_DESTROY.fetch_add(1, Ordering::Relaxed);
         if n < 4 {
             tracing::info!(
@@ -2802,6 +3027,7 @@ pub extern "win64" fn hook_destroy_ped(ped: usize, flag: u8) -> u8 {
         forget_destroyed_ped(ped);
         tracing::info!("intimacy[npc_sex]: game deletes NPC scene ped={ped:#x} (flag={flag}); scene ends");
     } else if is_protected_scene_ped(ped) {
+        defer_encore_removal(ped);
         let n = BLOCKED_DESTROY_PED.fetch_add(1, Ordering::Relaxed);
         if n < 4 {
             tracing::info!(
@@ -2902,77 +3128,40 @@ pub extern "win64" fn hook_apply_outfit(
     }
 }
 
-/// Standalone detour of `RVA_UNLOCK` (`0x04D9_DAB0`).
-/// Runs our clothing/nude-piece queue on the game's script thread right before `RVA_NATIVES_LOCK` is released.
-/// Zero cost (single pointer compare + atomic load) when idle, and zero edits to `larp-mods/src/undress.rs`.
-pub extern "win64" fn hook_unlock(mtx: usize) {
-    let b = base();
-    if b != 0 && mtx == b + RVA_NATIVES_LOCK {
-        let undress_work = HAS_WORK.load(Ordering::Acquire);
-        let bootycall_work = crate::bootycall::has_script_work();
-        let fappages_prompt_work = crate::fappages::has_prompt_work();
-        let pester_prompt_work = crate::pester::has_prompt_work();
-        let escort_work = crate::escort::has_script_work();
-        let flirt_work = crate::flirt::has_script_work();
-        let strip_club_work = crate::strip_club::has_script_work();
-        let strangers_work = crate::strangers::has_script_work();
-        let fork_work = fork_pump::has_work();
-        if undress_work
-            || bootycall_work
-            || fappages_prompt_work
-            || pester_prompt_work
-            || escort_work
-            || flirt_work
-            || strip_club_work
-            || strangers_work
-            || fork_work
-        {
-            let entered = IN_HOOK.with(|f| {
-                if f.get() {
-                    false
-                } else {
-                    f.set(true);
-                    true
-                }
-            });
-            if entered {
-                if undress_work {
-                    pump_one_locked(crate::now_ms(), false);
-                }
-                if bootycall_work {
-                    unsafe { crate::bootycall::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if fappages_prompt_work {
-                    crate::fappages::pump_prompt_script_thread_locked();
-                }
-                if pester_prompt_work {
-                    crate::pester::pump_prompt_script_thread_locked();
-                }
-                if escort_work {
-                    unsafe { crate::escort::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if flirt_work {
-                    unsafe { crate::flirt::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if strip_club_work {
-                    unsafe { crate::strip_club::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if strangers_work {
-                    crate::strangers::pump_script_thread_locked(crate::now_ms());
-                }
-                if fork_work {
-                    // SAFETY: script thread, natives lock held (this hook).
-                    unsafe { fork_pump::pump_locked(crate::now_ms()) };
-                }
-                IN_HOOK.with(|f| f.set(false));
-            }
-        }
+/// Called with the native mutex held by the shared frame service.
+pub(crate) extern "C" fn script_frame() {
+    let undress_work = HAS_WORK.load(Ordering::Acquire);
+    let bootycall_work = crate::bootycall::has_script_work();
+    let fappages_prompt_work = crate::fappages::has_prompt_work();
+    let pester_prompt_work = crate::pester::has_prompt_work();
+    let escort_work = crate::escort::has_script_work();
+    let strip_club_work = crate::strip_club::has_script_work();
+    let strangers_work = crate::strangers::has_script_work();
+    let fork_work = fork_pump::has_work();
+    if undress_work {
+        pump_one_locked(crate::now_ms(), false);
     }
-
-    let orig_addr = ORIG_UNLOCK.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: extern "win64" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
-        orig(mtx);
+    if bootycall_work {
+        unsafe { crate::bootycall::pump_script_thread_locked(crate::now_ms()) };
+    }
+    if fappages_prompt_work {
+        crate::fappages::pump_prompt_script_thread_locked();
+    }
+    if pester_prompt_work {
+        crate::pester::pump_prompt_script_thread_locked();
+    }
+    if escort_work {
+        unsafe { crate::escort::pump_script_thread_locked(crate::now_ms()) };
+    }
+    if strip_club_work {
+        unsafe { crate::strip_club::pump_script_thread_locked(crate::now_ms()) };
+    }
+    if strangers_work {
+        crate::strangers::pump_script_thread_locked(crate::now_ms());
+    }
+    if fork_work {
+        // SAFETY: script thread, natives lock held (shared frame service).
+        unsafe { fork_pump::pump_locked(crate::now_ms()) };
     }
 }
 
@@ -3019,6 +3208,75 @@ mod tests {
         assert_eq!(remove, [VALERIA_BODY[2]]);
         assert_eq!(add, [layer, VALERIA_BODY[2]]);
         clear_ped_nude_profile(ped);
+    }
+
+    #[test]
+    fn leaving_the_dance_choice_only_dismisses_its_own_live_banner_once() {
+        let mut slot = Some(ActiveToast { handle: 41, until: 5000, timed_offer: true });
+        assert_eq!(take_toast(&mut slot, 1000, true), Some(41));
+        assert_eq!(take_toast(&mut slot, 1010, true), None);
+        slot = Some(ActiveToast { handle: 42, until: 5000, timed_offer: false });
+        assert_eq!(take_toast(&mut slot, 1020, true), None);
+        assert_eq!(take_toast(&mut slot, 1030, false), Some(42));
+        slot = Some(ActiveToast { handle: 43, until: 5000, timed_offer: true });
+        assert_eq!(take_toast(&mut slot, 5000, true), None);
+    }
+
+    #[test]
+    fn encore_only_finishes_the_requested_dancer_once() {
+        let id = DancerId { ped: 41, handle: 10 };
+        let mut state = EncoreCleanup::default();
+        state.begin(Some(id));
+        state.defer(42);
+        assert_eq!(state.finish(41), None);
+        state.begin(Some(id));
+        state.defer(41);
+        state.defer(41);
+        assert_eq!(state.finish(42), None);
+        assert_eq!(state.finish(41), Some(id));
+        assert_eq!(state.finish(41), None);
+        assert_eq!(state.follow_up, Some(id));
+    }
+
+    #[test]
+    fn encore_does_not_transfer_cleanup_to_another_booking() {
+        let mut state = EncoreCleanup::default();
+        let a = DancerId { ped: 41, handle: 10 };
+        let b = DancerId { ped: 41, handle: 11 };
+        state.begin(Some(a));
+        state.defer(a.ped);
+        state.begin(None);
+        assert_eq!(state.finish(a.ped), None);
+        state.begin(Some(a));
+        state.defer(a.ped);
+        let old = state.finish(a.ped);
+        assert_eq!(old, Some(a));
+        assert_ne!(old, Some(b));
+        state.begin(Some(b));
+        assert_eq!(state.finish(b.ped), None);
+    }
+
+    #[test]
+    fn exiting_after_outfit_reset_preserves_pending_restores_and_retries() {
+        let mut st = DressState::new();
+        let shoes = Piece { item: 0x3009_898D, variant: 0x1E2F_0834, slot: SLOT_SHOES };
+        for ped in [11, 22] {
+            queue_changes(&mut st, ped, vec![shoes], vec![], "scene clothing");
+        }
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 2);
+        st.atomic_batches[1].retries = 3;
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 2);
+        for (batch, ped) in st.atomic_batches.iter().zip([11, 22]) {
+            assert_eq!(batch.ped, ped);
+            assert_eq!(batch.label, "restore");
+            assert_eq!(batch.steps, [(shoes.item, shoes.variant, true)]);
+        }
+        st.atomic_batches.pop_front();
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 1);
+        assert_eq!((st.atomic_batches[0].ped, st.atomic_batches[0].retries), (22, 3));
     }
 
     #[test]
@@ -3086,6 +3344,16 @@ mod tests {
             !beach_req.iter().any(|p| p.slot == SLOT_FEMALE_GENITALS),
             "already-nude ambient beach ped should keep her native genitals"
         );
+    }
+
+    #[test]
+    fn melanin_picks_matching_male_skin_tone() {
+        // Melanin tiers from `vi-body`'s calibration points.
+        assert_eq!(male_profile_for_melanin(0.020), MaleNudeProfile::fair_asian());
+        assert_eq!(male_profile_for_melanin(0.110), MaleNudeProfile::caucasian()); // Jason
+        assert_eq!(male_profile_for_melanin(0.202), MaleNudeProfile::tan_latino()); // Latino
+        assert_eq!(male_profile_for_melanin(0.312), MaleNudeProfile::tan_latino()); // South Asian
+        assert_eq!(male_profile_for_melanin(0.431), MaleNudeProfile::deep_brown()); // African
     }
 
     #[test]

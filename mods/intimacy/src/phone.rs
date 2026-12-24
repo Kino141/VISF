@@ -549,6 +549,75 @@ const RAW_RESP_INVITE_AGAIN: &CStr = c"Still down to come over?";
 const RAW_PREVIEW_FOLLOWUP: &CStr = c"That was amazing... text me anytime for round two ;)";
 const RAW_MSG_FOLLOWUP: &CStr = c"That was amazing, Jason... text me anytime you want round two ;)";
 
+fn tr_cs(s: &'static CStr) -> *const i8 {
+    bbc_mods::lang::static_label(s).as_ptr()
+}
+
+fn raw_text_for_label(label: u32, partner: Option<&ActivePartnerInfo>, near_crib: bool) -> Option<*const i8> {
+    let raw = match label {
+        TXT_PREVIEW_IDLE => RAW_PREVIEW_IDLE,
+        TXT_PREVIEW_INVITED => RAW_PREVIEW_INVITED,
+        TXT_PREVIEW_FOLLOWUP => RAW_PREVIEW_FOLLOWUP,
+        TXT_MSG_OPENING => RAW_MSG_OPENING,
+        TXT_MSG_FOLLOWUP => RAW_MSG_FOLLOWUP,
+        TXT_MSG_JASON_INVITE => RAW_MSG_JASON_INVITE,
+        TXT_MSG_MANDY_REPLY => RAW_MSG_MANDY_REPLY,
+        TXT_MSG_TYPING_STATUS => RAW_MSG_TYPING,
+        TXT_RESP_INVITE => RAW_RESP_INVITE,
+        TXT_RESP_INVITE_AGAIN => RAW_RESP_INVITE_AGAIN,
+        TXT_ESCORT_OPENING => partner?.chat_opening_cstr,
+        TXT_ESCORT_RESP => partner?.chat_resp_cstr,
+        TXT_ESCORT_JASON_MSG => partner?.chat_jason_cstr,
+        TXT_ESCORT_RESP_AGAIN => partner?.chat_resp_again_cstr,
+        TXT_ESCORT_REPLY => {
+            if near_crib { partner?.chat_reply_crib_cstr } else { partner?.chat_reply_spot_cstr }
+        }
+        _ => return None,
+    };
+    Some(tr_cs(raw))
+}
+
+/// Re-applies the current UI language to the DataModel raw-text fields that were filled at compile
+/// time (contact rows, WhatUp! conversation rows and chat bubbles).
+fn relocalize_raw_texts() {
+    let partner = active_partner_info(ACTIVE_ESCORT_IDX.load(Ordering::Acquire));
+    let near_crib = local_player_ped()
+        .and_then(crate::rva::entity_world_pos)
+        .is_some_and(|pos| crate::bootycall::select_spawn_mode_live(pos) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
+    unsafe {
+        let root = &mut *ROOT_DATA.get();
+        root.conv.header_raw_text = tr_cs(RAW_NAME_MANDY);
+        if let Some(raw) = raw_text_for_label(root.conv.body_label, partner.as_ref(), near_crib) {
+            root.conv.body_raw_text = raw;
+        }
+        for i in 0..STORY_MALE_COUNT {
+            root.story_convs[i].header_raw_text = tr_cs(STORY_MALE_CONTACTS[i].display_name_cstr);
+            root.story_convs[i].body_raw_text = tr_cs(STORY_MALE_CONTACTS[i].preview_cstr);
+        }
+        root.jason_lucia_conv.header_raw_text = tr_cs(RAW_LUCIA_NAME);
+        root.jason_lucia_conv.body_raw_text = tr_cs(RAW_LUCIA_PREVIEW);
+        for i in 0..root.bodies.len() {
+            if let Some(raw) = raw_text_for_label(root.bodies[i].primary_text, partner.as_ref(), near_crib) {
+                root.bodies[i].primary_raw_text = raw;
+            }
+        }
+        if let Some(raw) = raw_text_for_label(root.resp0.response_text, partner.as_ref(), near_crib) {
+            root.resp0.response_raw_text = raw;
+        }
+    }
+}
+
+static LOCALIZED_LANG_ZH: AtomicU8 = AtomicU8::new(0);
+
+/// Re-translates the phone's raw-text fields when the selected UI language has changed.
+fn relocalize_raw_texts_on_lang_change() {
+    let zh = u8::from(bbc_mods::lang::is_zh());
+    if LOCALIZED_LANG_ZH.swap(zh, Ordering::AcqRel) == zh {
+        return;
+    }
+    relocalize_raw_texts();
+}
+
 /// Conversation progression state for Mandy's WhatUp! thread.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1060,14 +1129,14 @@ pub fn on_hangout_completed() {
     unsafe {
         let root = &mut *ROOT_DATA.get();
         root.conv.body_label = TXT_PREVIEW_FOLLOWUP;
-        root.conv.body_raw_text = RAW_PREVIEW_FOLLOWUP.as_ptr();
+        root.conv.body_raw_text = tr_cs(RAW_PREVIEW_FOLLOWUP);
         root.conv.has_unread = 1;
         root.bodies[0].primary_text = TXT_MSG_FOLLOWUP;
-        root.bodies[0].primary_raw_text = RAW_MSG_FOLLOWUP.as_ptr();
+        root.bodies[0].primary_raw_text = tr_cs(RAW_MSG_FOLLOWUP);
         root.bodies[2].primary_text = TXT_MSG_TYPING_STATUS;
-        root.bodies[2].primary_raw_text = RAW_MSG_TYPING.as_ptr();
+        root.bodies[2].primary_raw_text = tr_cs(RAW_MSG_TYPING);
         root.resp0.response_text = TXT_RESP_INVITE;
-        root.resp0.response_raw_text = RAW_RESP_INVITE.as_ptr();
+        root.resp0.response_raw_text = tr_cs(RAW_RESP_INVITE);
     }
     play_text_alert_sound();
     notify_datamodel_property(&[HASH_ROOT_MANDY, HASH_FIELD_CONV, HASH_BODY_LABEL]);
@@ -1091,14 +1160,14 @@ fn reset_chat_for_save_switch() {
     unsafe {
         let root = &mut *ROOT_DATA.get();
         root.conv.body_label = TXT_PREVIEW_IDLE;
-        root.conv.body_raw_text = RAW_PREVIEW_IDLE.as_ptr();
+        root.conv.body_raw_text = tr_cs(RAW_PREVIEW_IDLE);
         root.conv.has_unread = 0;
         root.bodies[0].primary_text = TXT_MSG_OPENING;
-        root.bodies[0].primary_raw_text = RAW_MSG_OPENING.as_ptr();
+        root.bodies[0].primary_raw_text = tr_cs(RAW_MSG_OPENING);
         root.bodies[2].primary_text = TXT_MSG_TYPING_STATUS;
-        root.bodies[2].primary_raw_text = RAW_MSG_TYPING.as_ptr();
+        root.bodies[2].primary_raw_text = tr_cs(RAW_MSG_TYPING);
         root.resp0.response_text = TXT_RESP_INVITE;
-        root.resp0.response_raw_text = RAW_RESP_INVITE.as_ptr();
+        root.resp0.response_raw_text = tr_cs(RAW_RESP_INVITE);
     }
 }
 
@@ -2570,6 +2639,7 @@ pub unsafe extern "win64" fn hook_ui_datamodel_path_canonicalize(path_ptr: usize
 
 /// Instantiates a native prefab item bound to `[IntimacyMandyRoot, field_hash]` and inserts it into
 /// `target_container` at `index` using Rockstar's own `CreateAndInsertUIItem` (`0x141998390`).
+include!("contact_ui.rs");
 unsafe fn insert_native_ui_item_ex(
     b: usize,
     creator: usize,
@@ -2579,11 +2649,15 @@ unsafe fn insert_native_ui_item_ex(
     index: u32,
     is_selected: u8,
 ) {
+    unsafe { insert_at_root(b,creator,target_container,HASH_ROOT_MANDY,field_hash,template_hash,index,is_selected) };
+}
+unsafe fn insert_at_root(b:usize,creator:usize,target_container:usize,root:u32,field_hash:u32,
+                        template_hash:u32,index:u32,is_selected:u8) {
     let mut ctx = PathDataContext {
         vtable: b + RVA_UI_PATH_DATA_CONTEXT_VTABLE,
         refcount: 1,
         _pad: 0,
-        path: UiDataModelPathBuf::pair(HASH_ROOT_MANDY, field_hash),
+        path: UiDataModelPathBuf::pair(root, field_hash),
     };
     ctx.path.fix_span_ptr();
 
@@ -2638,28 +2712,28 @@ unsafe fn populate_mandy_chatroom(b: usize, creator: usize, container: usize) {
             let reply_cstr = if near_crib { p.chat_reply_crib_cstr } else { p.chat_reply_spot_cstr };
             (
                 TXT_ESCORT_OPENING,
-                p.chat_opening_cstr.as_ptr(),
+                tr_cs(p.chat_opening_cstr),
                 TXT_ESCORT_RESP,
-                p.chat_resp_cstr.as_ptr(),
+                tr_cs(p.chat_resp_cstr),
                 TXT_ESCORT_JASON_MSG,
-                p.chat_jason_cstr.as_ptr(),
+                tr_cs(p.chat_jason_cstr),
                 TXT_ESCORT_REPLY,
-                reply_cstr.as_ptr(),
+                tr_cs(reply_cstr),
                 TXT_ESCORT_RESP_AGAIN,
-                p.chat_resp_again_cstr.as_ptr(),
+                tr_cs(p.chat_resp_again_cstr),
             )
         } else {
             (
                 TXT_MSG_OPENING,
-                RAW_MSG_OPENING.as_ptr(),
+                tr_cs(RAW_MSG_OPENING),
                 TXT_RESP_INVITE,
-                RAW_RESP_INVITE.as_ptr(),
+                tr_cs(RAW_RESP_INVITE),
                 TXT_MSG_JASON_INVITE,
-                RAW_MSG_JASON_INVITE.as_ptr(),
+                tr_cs(RAW_MSG_JASON_INVITE),
                 TXT_MSG_MANDY_REPLY,
-                RAW_MSG_MANDY_REPLY.as_ptr(),
+                tr_cs(RAW_MSG_MANDY_REPLY),
                 TXT_RESP_INVITE_AGAIN,
-                RAW_RESP_INVITE_AGAIN.as_ptr(),
+                tr_cs(RAW_RESP_INVITE_AGAIN),
             )
         };
     let mut idx = 0u32;
@@ -2839,6 +2913,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
             unsafe {
                 crate::fappages::inject_homescreen_tile(b, creator, container);
                 crate::pester::inject_homescreen_tile(b, creator, container);
+                crate::pester::script_tiles(b, creator, container);
             }
             IN_REFRESH_HOOK.with(|c| c.set(false));
         }
@@ -2848,7 +2923,10 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
     let expose_mandy = should_expose_mandy();
     let expose_jason_lucia = should_expose_jason_lucia();
     let expose_lucia = should_expose_lucia_contacts();
-    if (!expose_mandy && !expose_jason_lucia && !expose_lucia) || !ensure_registered_ui_thread() {
+    let script_slots = if root_hash == HASH_UI_CONTACTS_APP && prop_hash == HASH_CONTACTS_DATA_LIST {
+        routes::LIST.lock().map_or(0,|mut s|s.refresh())
+    } else {0};
+    if (!expose_mandy && !expose_jason_lucia && !expose_lucia && script_slots==0) || !ensure_registered_ui_thread() {
         return ret;
     }
 
@@ -2880,6 +2958,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
                         insert_native_ui_item(b, creator, container, HASH_FIELD_CONTACT, 0, idx);
                     }
                 }
+                script_contacts(b,creator,container,script_slots);
             }
             IN_REFRESH_HOOK.with(|c| c.set(false));
             let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
@@ -3150,6 +3229,12 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         }
     };
 
+    if channel_hash==0x7ee5dfb9 && is_valid_ptr(event_ptr)
+        && let Some(choose)=crate::MAP_KEY.get()
+        && let Some(row)=unsafe{rd::<UiScriptEvent>(event_ptr)}
+        && row.hash_param==0x2992cae8 && row.int_param>=0
+        && choose(row.event_hash,row.int_param as u32)==1
+    { return; }
     if IN_EVENT_HOOK.with(|c| c.get()) || !is_cellphone_channel(channel_hash) || !is_valid_ptr(event_ptr) {
         call_orig();
         return;
@@ -3166,11 +3251,13 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         return;
     }
 
+    if contact_input(ev.event_hash,ev.hash_param) {return;}
     // Route home screen Fappages & Pester tile + app events cleanly before Mandy's classifier.
     let chat_open = MANDY_CHAT_OPEN.load(Ordering::Acquire);
     if !chat_open || crate::fappages::is_open() || crate::pester::is_open() {
         IN_EVENT_HOOK.with(|c| c.set(true));
-        let handled = crate::fappages::handle_cellphone_event(ev.event_hash, ev.hash_param)
+        let handled = crate::pester::script_input(ev.event_hash,ev.hash_param)
+            || crate::fappages::handle_cellphone_event(ev.event_hash, ev.hash_param)
             || crate::pester::handle_cellphone_event(ev.event_hash, ev.hash_param);
         IN_EVENT_HOOK.with(|c| c.set(false));
         if handled {
@@ -3319,6 +3406,7 @@ pub fn tick() {
     if !enabled() || !crate::is_enabled() {
         return;
     }
+    relocalize_raw_texts_on_lang_change();
     let now = crate::now_ms();
 
     // 1. Refresh native unlock & mission guards every 500 ms
@@ -3522,7 +3610,7 @@ pub fn tick() {
                 unsafe {
                     let root = &mut *ROOT_DATA.get();
                     root.bodies[2].primary_text = TXT_ESCORT_REPLY;
-                    root.bodies[2].primary_raw_text = reply_cstr.as_ptr();
+                    root.bodies[2].primary_raw_text = tr_cs(reply_cstr);
                 }
                 play_text_alert_sound();
                 sync_chat_header_props(false, true);
@@ -3542,10 +3630,10 @@ pub fn tick() {
                 unsafe {
                     let root = &mut *ROOT_DATA.get();
                     root.conv.body_label = TXT_PREVIEW_INVITED;
-                    root.conv.body_raw_text = RAW_PREVIEW_INVITED.as_ptr();
+                    root.conv.body_raw_text = tr_cs(RAW_PREVIEW_INVITED);
                     root.conv.has_unread = u8::from(!MANDY_CHAT_OPEN.load(Ordering::Acquire));
                     root.bodies[2].primary_text = TXT_MSG_MANDY_REPLY;
-                    root.bodies[2].primary_raw_text = RAW_MSG_MANDY_REPLY.as_ptr();
+                    root.bodies[2].primary_raw_text = tr_cs(RAW_MSG_MANDY_REPLY);
                 }
                 play_text_alert_sound();
                 sync_chat_header_props(false, true);

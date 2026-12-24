@@ -119,6 +119,11 @@ const UIPROMPT_MODE_OFF: usize = 0xC40;
 /// `1` -> `stack_70[0]` and `2` -> `stack_70[1]` coexist in `ResolveControlBucket` (`0x1406FA844..0x1406FA871`)
 /// while cleanly evicting exclusive vanilla prompts in `stack_70[2..3]`.
 const UIPROMPT_CONTROL_SLOT_MASK_OFF: usize = 0xC7A;
+/// `CUiPrompt::m_flags` bitset (`u64[]`, flag 0 = visible, flag 1 = script prompt).
+const UIPROMPT_FLAGS_OFF: usize = 0xC0;
+/// `CPromptSystem` registered prompt pool (`CUiPrompt**` + count/cap), verified in `Register`.
+const PROMPT_SYSTEM_POOL_OFF: usize = 0x128;
+const PROMPT_SYSTEM_POOL_COUNT_OFF: usize = 0x130;
 /// `CUiPrompt::m_runtimeFlags` (`u8`), bit `0x02` triggers `CPromptSystem::BeginFrame` (`0x14097C340` -> `0x1456E1B90`)
 /// to rebuild all control buckets cleanly after live control updates.
 const UIPROMPT_RUNTIME_FLAGS_OFF: usize = 0xC7C;
@@ -194,6 +199,8 @@ struct PromptManager {
     init_attempted: bool,
     prologues_ok: bool,
     slots: [PromptSlot; 10],
+    /// Label requested for `slot[6]`, kept while the Flirt prompt borrows its `[Y]` input.
+    escort_primary_label: Option<String>,
 }
 
 impl PromptManager {
@@ -313,6 +320,7 @@ impl PromptManager {
                     pad_matched: true,
                 },
             ],
+            escort_primary_label: None,
         }
     }
 }
@@ -358,6 +366,71 @@ fn get_prompt_system(base: usize) -> Option<usize> {
     }
     let active = unsafe { rd::<u8>(sys + 0xE8)? };
     (active == 1).then_some(sys)
+}
+
+pub(super) fn read<const N: usize>(addr: usize) -> Option<[u8; N]> {
+    let mut dst = [0; N];
+    copy_bytes(addr, &mut dst).then_some(dst)
+}
+
+fn copy_bytes(addr: usize, dst: &mut [u8]) -> bool {
+    use windows_sys::Win32::System::{Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess};
+    if !is_valid_ptr(addr) { return false }
+    let mut n = 0;
+    let ok = unsafe {
+        ReadProcessMemory(GetCurrentProcess(), addr as *const _, dst.as_mut_ptr().cast(), dst.len(), &mut n)
+    };
+    ok != 0 && n == dst.len()
+}
+
+// The game stores up to 14 bytes and a terminator inline. A heap string uses +8 instead.
+fn string_bytes(header: &[u8; 16]) -> Option<(usize, bool)> {
+    let inline = header[15] & 0x80 != 0;
+    let len = if inline {
+        usize::from(header[15] & 0x7f)
+    } else {
+        usize::from(u16::from_le_bytes([header[8], header[9]]))
+    };
+    (len != 0 && len <= if inline { 14 } else { 96 }).then_some((len, inline))
+}
+
+fn decode_game_string(header: [u8; 16]) -> Option<String> {
+    let (len, inline) = string_bytes(&header)?;
+    let bytes = if inline {
+        header[..len].to_vec()
+    } else {
+        let ptr = usize::from_le_bytes(header[..8].try_into().ok()?);
+        let mut bytes = vec![0; len];
+        if !copy_bytes(ptr, &mut bytes) { return None }
+        bytes
+    };
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.chars().any(char::is_control)).then_some(text)
+}
+
+pub(super) fn visible_prompt_texts() -> (Vec<String>, crate::encore::Rows) {
+    let mut out = Vec::new();
+    let mut rows = crate::encore::Rows::default();
+    let base = BASE.load(Ordering::Acquire);
+    if base != 0 && let Some(sys) = get_prompt_system(base) {
+        let count = read(sys + PROMPT_SYSTEM_POOL_COUNT_OFF).map(u16::from_le_bytes).unwrap_or_default() as usize;
+        if count <= 1024 && let Some(pool) = read(sys + PROMPT_SYSTEM_POOL_OFF).map(usize::from_le_bytes)
+            && is_valid_ptr(pool)
+        {
+            for i in 0..count {
+                let Some(p) = read(pool + i * 8).map(usize::from_le_bytes).filter(|p| is_valid_ptr(*p)) else { continue };
+                let Some([flags]) = read(p + UIPROMPT_FLAGS_OFF) else { continue };
+                if flags & 1 == 0 { continue }
+                if let Some(data) = read::<20>(p + 0x30) {
+                    rows.include(&data[..16], u32::from_le_bytes(data[16..].try_into().unwrap()));
+                }
+                if let Some(label) = read(p + UIPROMPT_TEXT_OFF).and_then(decode_game_string) {
+                    out.push(label);
+                }
+            }
+        }
+    }
+    (out, rows)
 }
 
 unsafe fn resolve_control_input(base: usize, candidates: &[(&'static str, u32)]) -> Option<(&'static str, u16, u8)> {
@@ -453,7 +526,7 @@ unsafe fn create_and_register_slot(
             std::ptr::write_volatile((prompt + UIPROMPT_USE_EXPLICIT_ORDER_OFF) as *mut u8, 1);
             std::ptr::write_volatile((prompt + UIPROMPT_SORT_ORDER_CACHE_OFF) as *mut i32, SORT_ORDER_UNSET);
         }
-        set_prompt_text_cstr(base, prompt, initial_label);
+        set_prompt_text_cstr(base, prompt, &bbc_mods::lang::tr(initial_label));
         set_prompt_enabled(base, prompt, false);
         register(sys, prompt);
 
@@ -572,6 +645,8 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     }
     match text {
         Some(lbl) if !lbl.is_empty() => {
+            let shown = bbc_mods::lang::tr(lbl);
+            let lbl = shown.as_ref();
             if slot.last_text != lbl {
                 unsafe { set_prompt_text_cstr(base, slot.ptr, lbl) };
                 slot.last_text.clear();
@@ -599,6 +674,12 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
             }
         }
     }
+}
+
+/// `slot[6]` and the Flirt prompt (`slot[9]`) share `[Y]`, so the escort label only shows while Flirt is hidden.
+fn apply_escort_primary(base: usize, mgr: &mut PromptManager) {
+    let label = mgr.escort_primary_label.as_deref().filter(|_| !mgr.slots[9].visible);
+    apply_slot(base, &mut mgr.slots[6], label);
 }
 
 #[inline]
@@ -1011,16 +1092,20 @@ pub fn set_prompts_with_binds(
 }
 
 /// Immediately hides all crib & furniture native bottom-right `CUiPrompt` slots (leaving Fappages `slot[2]` untouched).
+// npc_sex.rs "Accept His Offer" on the Flirt slot. See `prompt/npc_offer.rs`.
+mod npc_offer;
+pub use npc_offer::{poll_flirt_triggered, set_flirt_prompt};
+
 pub fn hide_all() {
     set_prompts_with_binds(None, PadBind::NONE, None, PadBind::NONE);
 }
 
-/// Returns `true` if any Escort / Strip Club prompt slot (`slot[6..9]`) is currently visible.
-pub fn has_visible_escort_prompts() -> bool {
+/// Returns `true` if any Escort / Strip Club prompt slot (`slot[6..9]`) is visible or waiting for the Flirt prompt to hide.
+pub fn has_escort_prompts() -> bool {
     let Ok(mgr) = PROMPTS.try_lock() else {
         return false;
     };
-    mgr.slots[6..9].iter().any(|s| s.visible)
+    mgr.escort_primary_label.is_some() || mgr.slots[6..9].iter().any(|s| s.visible)
 }
 
 /// Shows or hides native bottom-right `CUiPrompt` slots for Lucia's Pole Dance, Street Twerk,
@@ -1035,11 +1120,12 @@ pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel
     let Ok(mut mgr) = PROMPTS.try_lock() else {
         return false;
     };
+    mgr.escort_primary_label = primary.map(str::to_owned);
     if primary.is_none() && secondary.is_none() && cancel.is_none() {
         if !mgr.init_attempted {
             return true;
         }
-        apply_slot(base, &mut mgr.slots[6], None);
+        apply_escort_primary(base, &mut mgr);
         apply_slot(base, &mut mgr.slots[7], None);
         apply_slot(base, &mut mgr.slots[8], None);
         return true;
@@ -1047,7 +1133,7 @@ pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel
     if !ensure_initialized(&mut mgr, base) {
         return true;
     }
-    apply_slot(base, &mut mgr.slots[6], primary);
+    apply_escort_primary(base, &mut mgr);
     apply_slot(base, &mut mgr.slots[7], secondary);
     apply_slot(base, &mut mgr.slots[8], cancel);
     true
@@ -1081,54 +1167,89 @@ pub fn reset_escort_latches() {
     }
 }
 
-/// Shows or hides Jason's native Club / Street Flirt `CUiPrompt` (`slot[9]`, bound to `INPUT_CONTEXT_Y`).
-/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
-pub fn set_flirt_prompt(label: Option<&str>) {
+// Jason borrows the dance context row while the frame thread handles the hold.
+pub(super) fn set_vip_prompt(label: Option<&str>) -> bool {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 {
-        return;
+        return label.is_none();
     }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return;
-    };
-    if label.is_none() {
-        if !mgr.init_attempted {
-            return;
-        }
+    let Ok(mut mgr) = PROMPTS.try_lock() else { return false };
+    if label.is_some() && !ensure_initialized(&mut mgr, base) {
+        return false;
+    }
+    let slot = &mut mgr.slots[7];
+    apply_slot(base, slot, label);
+    slot.visible == label.is_some()
+}
+
+/// Run under the script barrier. A failed try_lock leaves the previous prompt
+/// intact, so the caller retries before accepting any input.
+pub fn hide_flirt_prompt() -> bool {
+    let Ok(mut mgr) = PROMPTS.try_lock() else { return false };
+    if mgr.init_attempted {
+        let base = BASE.load(Ordering::Acquire);
         apply_slot(base, &mut mgr.slots[9], None);
-        return;
+        apply_escort_primary(base, &mut mgr);
     }
-    if !ensure_initialized(&mut mgr, base) {
-        return;
-    }
-    apply_slot(base, &mut mgr.slots[9], label);
+    true
 }
 
-/// Polls the game's native `CStandardPromptMode` for Jason's Club / Street Flirt prompt (`slot[9]`).
-pub fn poll_flirt_triggered() -> bool {
-    if !READY.load(Ordering::Acquire) {
-        return false;
+pub fn update_flirt_prompt(club: Option<&str>, changed: bool) -> Option<bool> {
+    let base = BASE.load(Ordering::Acquire);
+    let mut mgr = PROMPTS.try_lock().ok()?;
+    if base == 0 || !ensure_initialized(&mut mgr, base) {
+        return None;
     }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return false;
-    };
-    poll_slot_triggered(&mut mgr.slots[9], "Flirt", false)
+    let slot = &mut mgr.slots[9];
+    if changed || !slot.visible {
+        let label = club.map(|name| format!("Flirt ({name})"));
+        apply_slot(base, slot, Some(label.as_deref().unwrap_or("Flirt")));
+        if !slot.visible {
+            return None;
+        }
+        tracing::info!("intimacy/flirt: focused native prompt {:?}", slot.last_text);
+    }
+    let pressed = poll_flirt_slot(slot, changed);
+    if pressed {
+        apply_slot(base, slot, None);
+    }
+    apply_escort_primary(base, &mut mgr);
+    Some(pressed)
 }
 
-/// Clears trigger latch on Jason's Flirt prompt (`slot[9]`).
-pub fn reset_flirt_latch() {
-    if !READY.load(Ordering::Acquire) {
-        return;
+fn poll_flirt_slot(slot: &mut PromptSlot, target_changed: bool) -> bool {
+    if target_changed {
+        slot.prev_pressed = false;
+        slot.armed_release = false;
     }
-    if let Ok(mut mgr) = PROMPTS.try_lock() {
-        mgr.slots[9].prev_pressed = false;
-        mgr.slots[9].armed_release = false;
-    }
+    poll_slot_triggered(slot, "Flirt", false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_focus_requires_a_fresh_press_even_if_the_label_is_unchanged() {
+        let mut mode = [0u8; STD_MODE_PROGRESS_OFF + 4];
+        let mut prompt = [0usize; UIPROMPT_MODE_OFF / 8 + 1];
+        prompt[UIPROMPT_MODE_OFF / 8] = mode.as_mut_ptr() as usize;
+        let mut manager = PromptManager::new();
+        let slot = &mut manager.slots[9];
+        slot.ptr = prompt.as_ptr() as usize;
+        slot.visible = true;
+        assert!(!poll_flirt_slot(slot, true));
+        assert!(slot.armed_release);
+        mode[STD_MODE_PRESSED_BITS_OFF] = 1;
+        assert!(!poll_flirt_slot(slot, true));
+        assert!(!poll_flirt_slot(slot, false));
+        mode[STD_MODE_PRESSED_BITS_OFF] = 0;
+        assert!(!poll_flirt_slot(slot, false));
+        mode[STD_MODE_PRESSED_BITS_OFF] = 1;
+        assert!(poll_flirt_slot(slot, false));
+        assert!(!poll_flirt_slot(slot, false));
+        std::hint::black_box((&mode, &prompt));
+    }
 
     #[test]
     fn prompt_params_is_16_byte_aligned() {
@@ -1214,5 +1335,37 @@ mod tests {
         assert_eq!(control_slot_mask(0, true), 1);
         assert_eq!(control_slot_mask(1, true), 2);
         assert_eq!(control_slot_mask(2, true), 0);
+    }
+}
+
+#[cfg(test)]
+mod vip_string_tests {
+    use super::*;
+
+    #[test]
+    fn inline_prompt_length_is_in_the_tag_not_the_text() {
+        for label in ["ВЫХОД", "Exit", "Continue", "Encore", "12345678901234"] {
+            let mut field = [0; 16];
+            field[..label.len()].copy_from_slice(label.as_bytes());
+            field[15] = 0x80 | label.len() as u8;
+            assert_eq!(decode_game_string(field), Some(label.to_owned()));
+        }
+    }
+
+    #[test]
+    fn pointer_prompt_is_bounded_and_invalid_fields_fail_closed() {
+        let label = "ПРОДОЛЖИТЬ";
+        let mut field = [0; 16];
+        field[..8].copy_from_slice(&(label.as_ptr() as usize).to_le_bytes());
+        field[8..10].copy_from_slice(&(label.len() as u16).to_le_bytes());
+        assert_eq!(decode_game_string(field), Some(label.to_string()));
+        field[..8].fill(0);
+        assert!(decode_game_string(field).is_none());
+        field[8] = 97;
+        assert!(string_bytes(&field).is_none());
+        for tag in [0x80, 0x8f, 0xff] {
+            field[15] = tag;
+            assert!(string_bytes(&field).is_none());
+        }
     }
 }

@@ -173,6 +173,18 @@ pub(super) fn scene_frame(now: u64, actor0: usize, actor1: usize, speed: f32) ->
     })
 }
 
+/// Climax key mid-scene: starts the finisher (its climax beat fires the OCum effect). Ignored while
+/// the finisher or get-up already runs.
+pub(super) fn start_finisher() {
+    if getup_running() || finisher::is_running() {
+        return;
+    }
+    let (a0, a1, speed) = SESSION.lock().map_or((0, 0, 1.0), |s| (s.actor0, s.actor1, s.speed));
+    if finisher::begin(now_ms(), a0, a1, speed) {
+        scene_toast("INTIMACY", "Finishing... (End Scene again to skip)", 3.0);
+    }
+}
+
 /// End Scene pressed (no exit pending). During the get-up: skips the rest of it. During the
 /// finisher (second press): skips to its end. Otherwise starts the finisher when finishers are
 /// on. Returns `true` when it handled the press; `false` leaves upstream's delayed exit to run.

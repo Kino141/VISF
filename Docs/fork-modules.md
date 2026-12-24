@@ -46,7 +46,7 @@ keep upstream's side and put the hook line back.
 | `undress.rs` | `undress/strip_rules.rs` | Women keep accessories / shoes | `request_strip`, `enforce_keep_stripped` |
 | `undress.rs` | `undress/restore_keep.rs` | Restore all but one nude woman | `stop_scene` |
 | `undress.rs` | `undress/destroyed_ped.rs` | Forget a ped the game deletes | `hook_destroy_ped` |
-| `undress.rs` | `undress/fork_pump.rs` | Script-thread work of fork modules | `hook_unlock` (one `has_work` / `pump_locked` pair) |
+| `undress.rs` | `undress/fork_pump.rs` | Script-thread work of fork modules | `script_frame` (one `has_work` / `pump_locked` pair) |
 | `undress.rs` | `undress/toast_names.rs` | Character names in notifications | `pump_one_locked` |
 | `skeleton.rs` | `skeleton/tremor.rs` | Finisher tremor (clock, per-bone share) | `advance_clock`, `apply_pose_to_skeleton` |
 | `skeleton.rs` | `skeleton/slap_detect.rs` | Hip-contact slap detection | `rebuild_skeleton_with_physics` |
@@ -54,6 +54,9 @@ keep upstream's side and put the hook line back.
 | `escort.rs` | `escort/right_here.rs` | "Do it right here" and `in_paid_scene` | `tick_frame`, `pump_script_thread_locked` |
 | `phone.rs` | `phone/fappages_text.rs` | Fappages client text conversation | phone list refresh / events |
 | `fappages.rs` | `fappages/text_popup.rs` | Text popup body | `tick` |
+| `fappages.rs` | `fappages/client_ping.rs` | Periodic incoming client texts while Lucia's listing is Online (upstream removed its ping toasts) | `tick` (`client_ping::tick`) |
+| `climax.rs` | `climax/ocum_only.rs` | OCum visuals for the finisher; climax's own endings off | `finisher` climax beat, `tick_frame` |
+| `prompt.rs` | `prompt/npc_offer.rs` | Show / hide / poll the Flirt slot for `npc_sex`'s "Accept His Offer" (upstream's flirt prompt is now `update_flirt_prompt` only) | — (re-exported) |
 | `bootycall.rs` | `bootycall/scene_info.rs` | `CompanionSource`, paid-scene checks | — |
 | `strip_club.rs` | `strip_club/paid_scene.rs` | VIP paid-scene check | — |
 
@@ -71,6 +74,25 @@ keep upstream's side and put the hook line back.
   and the core `src/` crate. These change upstream lines in place.
 - **Upstream code generalized for fork callers**: `load_pack_dir` now calls `folder::load_stage`;
   `ThrustImpactTracker::step_with`; `open_escort_booking_chat_from`.
+
+## Upstream sources
+
+The fork merges two upstreams by fxceless:
+
+- **fxceless/VISF** (git remote `upstream`): the standalone VISF repo.
+- **fxceless/bbc-mods** (`D:\CodeStuff\GTAVI-dev-mods\bbc-mods`): carries a newer copy of VISF in
+  `mods/intimacy` and of the core in `src/`. Merge it with a 3-way merge per file: base = the last
+  VISF upstream commit both share, theirs = bbc-mods' `mods/intimacy`, `src/`, `loader/` and
+  `payload/src/self_bootstrap.rs`. VISF keeps its own layout: packs in the repo-root `packs/`,
+  climax clips and OCum assets in `mods/intimacy/climax/` (shipped as `mods\intimacy\climax\`).
+- `payload/src/lib.rs` carries bbc-mods' `bbc_sdk_*` C-ABI exports, so VI-Body, Car Wardrobe and
+  Lucia Emotes DLLs can use VISF's `bbc_mods.dll` as their core. bbc-mods' Classic Mode, First
+  Person and Undress-Wardrobe are not part of VISF's payload.
+- Endings follow the finisher. From upstream's `climax.rs` only the OCum 3D effect is used
+  (`climax/ocum_only.rs`): the finisher's climax beat calls `climax::trigger_visual`, `tick_frame`
+  calls `climax::tick_visuals`. Climax's auto timer, paired body clip, end-scene-after, speed
+  change and vocals are off, and its two Mod Settings rows are not registered. The Climax key
+  (C / LB+RS) starts the finisher (`getup::start_finisher`).
 
 ## Known upstream issue
 

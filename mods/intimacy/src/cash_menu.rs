@@ -647,7 +647,7 @@ pub(crate) fn frame(
         && on_foot
         && crate::escort::is_pole_dancing().is_none()
         && !crate::strip_club::is_lap_dancing()
-        && !crate::prompt::has_visible_escort_prompts();
+        && !crate::prompt::has_escort_prompts();
     // Only D-pad Right alone: with LB / RB / LT / RT held it belongs to other combos and to
     // the game's own lock-on interactions (give weapon, give food, ...).
     let open_exclude = freeroam_mods | gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_LT | gamepad::BTN_RT;

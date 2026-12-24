@@ -147,7 +147,7 @@ impl Schedule {
         pos: Vec3,
         cooldowns: &mut crate::flirt::CooldownList,
     ) -> Option<Candidate> {
-        if !enabled() || !self.due(now) || !guard::free_roam() {
+        if !enabled() || crate::focus::held() || !self.due(now) || !guard::free_roam() {
             return None;
         }
         let club = crate::flirt::detect_club_context(pos);

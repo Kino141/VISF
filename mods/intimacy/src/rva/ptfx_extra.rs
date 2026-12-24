@@ -3,6 +3,14 @@
 
 use super::*;
 
+/// `_START_PARTICLE_FX_NON_LOOPED_ON_ENTITY_BONE` body (`0x143C22240`, from handler `0x143C17950`,
+/// hash `0x57CE79C1E5D77DA6`, verified against 1.0.2.1): `fn(effect, &ent_ref16, bone_index,
+/// &offset4, &rot4, scale, axis_x, axis_y, axis_z, 0)`. Same inner spawn as the coord version
+/// (`0x143C220E0`, entity branch on), so the one-shot tint applies too. The effect is attached to
+/// the bone: it moves with her. Offset and rotation are in the bone's space; `bone_index -1` = root.
+pub const RVA_START_PTFX_NL_ON_ENT_BONE: usize = 0x03C2_2240;
+pub const ENTRY_START_PTFX_NL_ON_ENT_BONE: &[u8] = &[0x56, 0x53, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x84, 0x24, 0xD0, 0x00, 0x00, 0x00];
+
 /// Tints and fades the next non-looped effect spawned (`SET_PARTICLE_FX_NON_LOOPED_COLOUR` /
 /// `_ALPHA`). `rgb[0] < 0` or `alpha < 0` leaves that part as the effect's own. Only plain float
 /// stores in the game; the spawn consumes and resets them.

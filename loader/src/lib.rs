@@ -41,10 +41,34 @@ const TITLE_ENTRY_BYTES: [u8; 14] = [
     0x48, 0x83, 0xC4, 0x28, // add rsp, 0x28
     0xE9, // jmp __scrt_common_main_seh (rel32 follows)
 ];
-/// `RVA_TEXT_LOOKUP` (`bbc_mods::pause_entries`): if already starts with `0xE9`, a legacy
-/// compiled-in modded `larp.exe` already installed mods — skip to avoid double-hooking.
-const RVA_TEXT_LOOKUP: usize = 0x0375_D280;
+/// Legacy compiled-in BBC Mods guard markers (all 4 must be active simultaneously to skip DLL init):
+/// - `RVA_BBC_SETTINGS_TABS` (`0x023A_5590`) starts with `0xE9`
+/// - `SLOT_PAGE_HOST_ENTER` (`0x062F_6DA8`), `SLOT_LAUNCH_NODE_EXEC` (`0x0658_E8D0`), and
+///   `SLOT_SETTINGS_APP_EXIT` (`0x061B_3240`) all differ from their stock game targets.
+///
+/// Checking all 4 together prevents false-skipping on LarpCity v1.4+ ("Settings PC" on `0x0375_D280`)
+/// AND on LARP builds that hook `0x023A_5590` for native PC Settings tabs.
+const RVA_BBC_SETTINGS_TABS: usize = 0x023A_5590;
+const SLOT_PAGE_HOST_ENTER: usize = 0x062F_6DA8;
+const EXP_PAGE_HOST_ENTER: usize = 0x057E_5680;
+const SLOT_LAUNCH_NODE_EXEC: usize = 0x0658_E8D0;
+const EXP_LAUNCH_NODE_EXEC: usize = 0x0403_20F0;
+const SLOT_SETTINGS_APP_EXIT: usize = 0x061B_3240;
+const EXP_SETTINGS_APP_EXIT: usize = 0x0235_0EC0;
 const MIN_TITLE_IMAGE_SIZE: u32 = 0x0A00_0000;
+
+unsafe fn is_legacy_compiled_in_bbc_active(base: usize) -> bool {
+    let tabs_b0 = unsafe { ((base + RVA_BBC_SETTINGS_TABS) as *const u8).read_volatile() };
+    if tabs_b0 != 0xE9 {
+        return false;
+    }
+    let page_enter = unsafe { ((base + SLOT_PAGE_HOST_ENTER) as *const usize).read_volatile() };
+    let launch_exec = unsafe { ((base + SLOT_LAUNCH_NODE_EXEC) as *const usize).read_volatile() };
+    let app_exit = unsafe { ((base + SLOT_SETTINGS_APP_EXIT) as *const usize).read_volatile() };
+    page_enter != base + EXP_PAGE_HOST_ENTER
+        && launch_exec != base + EXP_LAUNCH_NODE_EXEC
+        && app_exit != base + EXP_SETTINGS_APP_EXIT
+}
 
 static SELF_MODULE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_LOAD_LIBRARY_EX_W: AtomicUsize = AtomicUsize::new(0);
@@ -378,9 +402,8 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
     // 2) Load `bin\bbc_mods.dll` and any `<larp_root>\mods\*.dll` once.
     if !MODS_LOADED.swap(true, Ordering::AcqRel) {
         // Guard against double-install if user still has a legacy compiled-in modded `larp.exe`.
-        let text_b0 = unsafe { ((base + RVA_TEXT_LOOKUP) as *const u8).read_volatile() };
-        if text_b0 == 0xE9 {
-            log_line("detected legacy compiled-in mods already active on text lookup; skipping DLL mod init to avoid double-hooking");
+        if unsafe { is_legacy_compiled_in_bbc_active(base) } {
+            log_line("detected legacy compiled-in BBC mods already active on pause/settings hooks; skipping DLL mod init to avoid double-hooking");
         } else {
             load_and_init_mod_dlls(base, tls_idx);
         }
@@ -390,6 +413,26 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
     type Entry = unsafe extern "system" fn(*mut c_void) -> u32;
     let real_entry: Entry = unsafe { std::mem::transmute(entry_addr) };
     unsafe { real_entry(param) }
+}
+
+fn enabled_at_start(name: &str, hook: bool) -> bool {
+    hook || !(name.eq_ignore_ascii_case("BBCVIHook.dll") || name.eq_ignore_ascii_case("zz_BBCVIFrame.dll"))
+}
+
+#[cfg(test)]
+mod hook_tests {
+    use super::enabled_at_start;
+    #[test]
+    fn startup_switch_only_controls_the_hook_pair() {
+        for name in ["BBCVIHook.dll", "ZZ_bbcviFRAME.DLL"] {
+            assert!(!enabled_at_start(name, false));
+            assert!(enabled_at_start(name, true));
+        }
+        for name in ["bbc_mods.dll", "custom_radio.dll", "other.dll"] {
+            assert!(enabled_at_start(name, false));
+            assert!(enabled_at_start(name, true));
+        }
+    }
 }
 
 fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
@@ -441,7 +484,13 @@ fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
     }
 
     type InitFn = unsafe extern "C" fn(usize, u32);
+    let mut hook_enabled = false;
     for dll_path in candidates {
+        let name = dll_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !enabled_at_start(name, hook_enabled) {
+            log_line(&format!("BBCVIHook is off, skipping {name}"));
+            continue;
+        }
         let wide: Vec<u16> = dll_path.as_os_str().encode_wide().chain(Some(0)).collect();
         let h = unsafe { LoadLibraryW(wide.as_ptr()) };
         if h.is_null() {
@@ -459,6 +508,12 @@ fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
                 dll_path.display()
             ));
             unsafe { init(base, tls_idx) };
+            if name.eq_ignore_ascii_case("bbc_mods.dll")
+                && let Some(query) = unsafe { GetProcAddress(h, b"bbc_sdk_hook_enabled_v1\0".as_ptr()) }
+            {
+                let enabled: unsafe extern "C" fn() -> bool = unsafe { std::mem::transmute(query) };
+                hook_enabled = unsafe { enabled() };
+            }
         } else {
             log_line(&format!(
                 "loaded {} (no bbc_mod_init export; DllMain-only plugin)",

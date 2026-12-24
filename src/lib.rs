@@ -3,7 +3,10 @@
 //! Every module is opt-in: nothing happens unless the host calls its `install`. Gameplay mods are
 //! separate crates in `mods/`. See README.md.
 
+pub mod frame;
 pub mod host;
+pub mod lang;
+pub mod lang_table;
 pub mod native_screen;
 pub mod pause_entries;
 pub mod platform;
