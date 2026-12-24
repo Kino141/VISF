@@ -402,8 +402,8 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
             crate::scene_toast("INTIMACY", &format!("{who} finished - {how}"), 3.0);
         }
         start_mess(now_ms, run.female, &t);
-        // OCum 3D effect from upstream's climax.rs, visuals only (climax/ocum_only.rs).
-        crate::climax::trigger_visual(now_ms, "finisher");
+        // Upstream's OCum 3D climax effect (climax.rs public API) at the finisher's climax beat.
+        let _ = crate::climax::trigger_climax(now_ms, "finisher");
         tracing::info!("intimacy[finisher]: climax (male ped {:#x}, her tone {:?})", run.male, run.tone);
     }
     let (yell, follow) = run.tone.partner_lines();

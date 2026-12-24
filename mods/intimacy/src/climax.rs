@@ -948,10 +948,6 @@ pub fn on_scene_stop() {
     rt.clear_visuals();
 }
 
-// Fork: finisher endings, OCum visuals only. See `climax/ocum_only.rs`.
-mod ocum_only;
-pub use ocum_only::{tick_visuals, trigger_visual};
-
 /// Triggers an OCum 3D ejaculation & climax sequence immediately during an active scene.
 pub fn trigger_climax(now_ms: u64, source: &str) -> Option<&'static str> {
     if !enabled() {

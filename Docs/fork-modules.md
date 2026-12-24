@@ -13,6 +13,12 @@ This fork adds features on top of upstream VISF (`fxceless/VISF`). The rule:
 When an upstream merge conflicts in an upstream file, the conflict should be on a hook line only:
 keep upstream's side and put the hook line back.
 
+## Rule for upstream code
+
+Upstream code (fxceless/VISF and fxceless/bbc-mods) is not edited. Fork code goes in fork files and
+uses upstream's public API. Upstream files hold only the hook lines listed below (and the PengVIn
+port lines); merge conflicts are resolved by keeping upstream's code and re-adding the hook.
+
 ## Fork-only files (whole modules)
 
 `finisher.rs`, `tuning.rs`, `sounds.rs`, `npc_sex.rs`, `ini_menu.rs`, `cash_menu.rs`, `slap.rs`,
@@ -55,7 +61,6 @@ keep upstream's side and put the hook line back.
 | `phone.rs` | `phone/fappages_text.rs` | Fappages client text conversation | phone list refresh / events |
 | `fappages.rs` | `fappages/text_popup.rs` | Text popup body | `tick` |
 | `fappages.rs` | `fappages/client_ping.rs` | Periodic incoming client texts while Lucia's listing is Online (upstream removed its ping toasts) | `tick` (`client_ping::tick`) |
-| `climax.rs` | `climax/ocum_only.rs` | OCum visuals for the finisher; climax's own endings off | `finisher` climax beat, `tick_frame` |
 | `prompt.rs` | `prompt/npc_offer.rs` | Show / hide / poll the Flirt slot for `npc_sex`'s "Accept His Offer" (upstream's flirt prompt is now `update_flirt_prompt` only) | — (re-exported) |
 | `bootycall.rs` | `bootycall/scene_info.rs` | `CompanionSource`, paid-scene checks | — |
 | `strip_club.rs` | `strip_club/paid_scene.rs` | VIP paid-scene check | — |
@@ -88,11 +93,12 @@ The fork merges two upstreams by fxceless:
 - `payload/src/lib.rs` carries bbc-mods' `bbc_sdk_*` C-ABI exports, so VI-Body, Car Wardrobe and
   Lucia Emotes DLLs can use VISF's `bbc_mods.dll` as their core. bbc-mods' Classic Mode, First
   Person and Undress-Wardrobe are not part of VISF's payload.
-- Endings follow the finisher. From upstream's `climax.rs` only the OCum 3D effect is used
-  (`climax/ocum_only.rs`): the finisher's climax beat calls `climax::trigger_visual`, `tick_frame`
-  calls `climax::tick_visuals`. Climax's auto timer, paired body clip, end-scene-after, speed
-  change and vocals are off, and its two Mod Settings rows are not registered. The Climax key
-  (C / LB+RS) starts the finisher (`getup::start_finisher`).
+- Endings follow the finisher, and upstream's `climax.rs` / its `tick_frame` block stay exactly as
+  upstream wrote them. From fork files only: `finisher.rs` calls the public
+  `climax::trigger_climax` at its climax beat (OCum effect), and `getup::scene_frame` keeps
+  climax's Auto-Climax Timer on Manual and End Scene After Climax off while finishers are on.
+  Side effects of using only the public API: climax's peak moan and its speed envelope still
+  play with the OCum burst, and the Climax key (C / LB+RS) is still upstream's paired climax clip.
 
 ## Known upstream issue
 

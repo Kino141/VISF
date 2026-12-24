@@ -145,6 +145,12 @@ pub(super) mod getup_tests {
 /// the game's get-up / hurt animations after the scene), the man's tremor, and the speed the
 /// finisher or get-up drives. Returns `None` when the scene ended this frame, else the speed.
 pub(super) fn scene_frame(now: u64, actor0: usize, actor1: usize, speed: f32) -> Option<f32> {
+    // Endings follow the finisher: with finishers on, climax.rs may not end the scene or start one
+    // by timer itself (its public setters; its OCum effect is fired from finisher.rs).
+    if finisher::finishers_enabled() {
+        climax::set_auto_mode(0);
+        climax::set_end_scene_after(false);
+    }
     if finisher::is_running() && finisher::tick(now, false) && !try_start_getup(now) {
         // No built-in get-up: the game's get-up (if set) and hurt animations play after the scene.
         finisher::queue_after_scene_anims(now, actor0, actor1, true);
@@ -171,18 +177,6 @@ pub(super) fn scene_frame(now: u64, actor0: usize, actor1: usize, speed: f32) ->
         None if getup_until != 0 => f32::from_bits(GETUP_SPEED_BITS.load(Ordering::Relaxed)),
         None => speed,
     })
-}
-
-/// Climax key mid-scene: starts the finisher (its climax beat fires the OCum effect). Ignored while
-/// the finisher or get-up already runs.
-pub(super) fn start_finisher() {
-    if getup_running() || finisher::is_running() {
-        return;
-    }
-    let (a0, a1, speed) = SESSION.lock().map_or((0, 0, 1.0), |s| (s.actor0, s.actor1, s.speed));
-    if finisher::begin(now_ms(), a0, a1, speed) {
-        scene_toast("INTIMACY", "Finishing... (End Scene again to skip)", 3.0);
-    }
 }
 
 /// End Scene pressed (no exit pending). During the get-up: skips the rest of it. During the

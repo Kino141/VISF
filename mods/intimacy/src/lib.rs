@@ -1405,7 +1405,6 @@ fn switch_stage(delta: isize, whole_pack: bool) {
 
 /// Smoothly blends the active couple into the best position-matched authored Skyrim OStim
 /// climax `.panim` animation from `mods/intimacy/climax/` (skipping constrained car cabins).
-#[allow(dead_code)] // fork: unused, the finisher runs endings (climax/ocum_only.rs)
 fn activate_climax_body_clip(now: u64) {
     let Some(cpack) = climax_pack() else { return };
     let (actor0, actor1, anchor, anchor_yaw, pack_idx, stage_idx, speed, anchor_filter, car_constraint) = {
@@ -1492,7 +1491,6 @@ fn activate_climax_body_clip(now: u64) {
 }
 
 /// Smoothly blends the couple back into their previous looping stage once the authored climax clip finishes.
-#[allow(dead_code)] // fork: unused, the finisher runs endings (climax/ocum_only.rs)
 fn restore_stage_after_climax(now: u64) {
     let (actor0, actor1, anchor, anchor_yaw, pack_idx, stage_idx, speed, car_constraint) = {
         let Ok(mut s) = SESSION.lock() else { return };
@@ -1758,9 +1756,9 @@ fn tick_frame() {
     npc_sex::tick_frame(now);
 
     // Validate live actors while scene is running.
-    let (active, speed, actor0, actor1, guests, first_female, ambient_until, started_ms) = {
+    let (active, speed, actor0, actor1, clip_active, guests, first_female, ambient_until, started_ms) = {
         let Ok(s) = SESSION.lock() else { return };
-        (s.active, s.speed, s.actor0, s.actor1, s.guests,
+        (s.active, s.speed, s.actor0, s.actor1, s.climax_clip_active, s.guests,
             matches!(s.anchor_filter, Some("trio_fff" | "pair_ff")), s.ambient_until_ms, s.started_ms)
     };
     // Ambient NPC scene (ambient_scene.rs): runs on its own; the player's frame carries on.
@@ -1778,11 +1776,25 @@ fn tick_frame() {
         }
         // Finisher and get-up (getup.rs): may end the scene, and may drive the speed.
         let Some(speed) = getup::scene_frame(now, actor0, actor1, speed) else { return };
-        // Endings follow the finisher; climax.rs only draws the OCum effect (climax/ocum_only.rs).
         let paused = rva::is_game_paused();
-        climax::tick_visuals(now, paused);
+        let clip_finished = clip_active.then(skeleton::reached_last_frame);
+        match climax::tick_main(now, paused, clip_finished) {
+            climax::ClimaxTickEvent::AutoTriggered(lbl) => {
+                activate_climax_body_clip(now);
+                scene_toast("CLIMAX", lbl, 2.5);
+            }
+            climax::ClimaxTickEvent::BodyClipFinished { end_scene } => {
+                if end_scene {
+                    stop_scene("climax complete");
+                    return;
+                }
+                restore_stage_after_climax(now);
+            }
+            climax::ClimaxTickEvent::None => {}
+        }
+        let eff_speed = (speed * climax::speed_multiplier()).clamp(0.35, 3.0);
         if !paused {
-            skeleton::advance_clock(dt, speed);
+            skeleton::advance_clock(dt, eff_speed);
         }
         camera::update_collision_probe();
         undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
@@ -2525,9 +2537,11 @@ fn tick_frame() {
     if climax_kb || climax_pad {
         if !climax::enabled() {
             scene_toast("CLIMAX", "Climax effects are OFF (enable in Mod Settings > Intimacy)", 2.5);
-        } else {
-            // Fork: the Climax key starts the finisher, which fires the OCum effect (getup.rs).
-            getup::start_finisher();
+        } else if SESSION.lock().is_ok_and(|s| s.climax_clip_active) {
+            // Let the current paired clip finish. Manual stage switches still cancel it.
+        } else if let Some(lbl) = climax::trigger_climax(now, if climax_pad { "gamepad" } else { "keyboard" }) {
+            activate_climax_body_clip(now);
+            scene_toast("CLIMAX", lbl, 2.5);
         }
     }
 
@@ -2959,7 +2973,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.climax_effects",
         label: "Ejaculate & Climax Effects",
-        help: "OCum 3D ejaculation, aftermath drips, shaft pulses and climax expression when the finisher climaxes (End Scene, or C / LB+RS mid-scene).",
+        help: "Enable native ejaculation spurts, facial/pelvic aftermath drips, rhythmic shaft pulses, climax expressions, and peak moans (trigger mid-scene with C / LB+RS).",
         get: climax::enabled,
         set: climax::set_enabled,
     });
@@ -2972,7 +2986,23 @@ fn register_switches() {
         get: || climax::intensity() as usize,
         set: climax::set_intensity,
     });
-    // Fork: no Auto-Climax Timer / End Scene After Climax rows; the finisher ends scenes.
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.climax_auto",
+        label: "Auto-Climax Timer",
+        help: "Trigger climax manually anytime (C / LB+RS) or also fire automatically every 30s / 60s during active scenes.",
+        values: || climax::AutoClimaxMode::labels().iter().map(|&s| s.to_owned()).collect(),
+        get: || climax::auto_mode() as usize,
+        set: climax::set_auto_mode,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.climax_end_scene",
+        label: "End Scene After Climax",
+        help: "When OFF (default), returns smoothly to the animation loop after cumming so you can keep going or switch stages. Turn ON to end the scene automatically after climax.",
+        get: climax::end_scene_after,
+        set: climax::set_end_scene_after,
+    });
     register_slider(Slider {
         group: "Intimacy",
         key: "intimacy.breast_physics",
