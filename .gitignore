@@ -13,8 +13,9 @@ vid_reference
 voicebites
 diff.txt
 
-tools\animation_dictionaries.csv
-tools\intimacy\all_name_hashes.csv
-tools\intimacy\anim_hashes.csv
-tools\intimacy\export_all_name_hashes.py
-tools\intimacy\export_anim_hashes.py
+tools/animation_dictionaries.csv
+tools/intimacy/all_name_hashes.csv
+tools/intimacy/anim_hashes.csv
+tools/intimacy/export_all_name_hashes.py
+tools/intimacy/export_anim_hashes.py
+notes.md
