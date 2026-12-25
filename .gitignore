@@ -3,3 +3,6 @@ Cargo.lock
 !/Cargo.lock
 __pycache__/
 *.pyc
+tools-kinos
+diff.txt
+notes.md
