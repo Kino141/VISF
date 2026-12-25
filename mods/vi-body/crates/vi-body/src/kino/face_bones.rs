@@ -30,7 +30,37 @@ fn read_name(ptr: usize) -> Option<String> {
     String::from_utf8(buf).ok()
 }
 
-fn parent_of(skel: usize, bone: i32, part0_count: i32) -> i32 {
+/// Every bone of every part as (index, name, parent), in index order.
+pub fn bone_table(skel: usize) -> Vec<(i32, String, i32)> {
+    let num_parts = unsafe { rd::<i32>(skel + 0x14) }.unwrap_or(0).clamp(0, 16) as usize;
+    let part0_count = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
+    let total = unsafe { rd::<i32>(skel + 0x1D4) }.unwrap_or(0);
+    let mut out = Vec::new();
+    let mut cum = 0i32;
+    for p in 0..num_parts {
+        let sd = unsafe { rd::<usize>(skel + 0x18 + p * 8) }.unwrap_or(0);
+        if !is_valid_ptr(sd) {
+            break;
+        }
+        let cnt = i32::from(unsafe { rd::<u16>(sd + 0x6C) }.unwrap_or(0));
+        let bones_ptr = unsafe { rd::<usize>(sd + 0x28) }.unwrap_or(0);
+        if is_valid_ptr(bones_ptr) {
+            for k in 0..cnt {
+                let idx = cum + k;
+                if idx >= total {
+                    break;
+                }
+                if let Some(name) = read_name(unsafe { rd::<usize>(bones_ptr + k as usize * 0x50 + 0x30) }.unwrap_or(0)) {
+                    out.push((idx, name, parent_of(skel, idx, part0_count)));
+                }
+            }
+        }
+        cum += cnt;
+    }
+    out
+}
+
+pub fn parent_of(skel: usize, bone: i32, part0_count: i32) -> i32 {
     let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
     let part0_parents = if is_valid_ptr(sd0) { unsafe { rd::<usize>(sd0 + 0x40) }.unwrap_or(0) } else { 0 };
     let extra_parents = unsafe { rd::<usize>(skel + 0x198) }.unwrap_or(0);
