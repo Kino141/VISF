@@ -19,6 +19,8 @@ mod detour;
 mod face_lips;
 mod female_skin_table;
 mod hair_makeup;
+// Fork additions (height, face-bone discovery): see kino/mod.rs.
+mod kino;
 mod mod_settings;
 mod morphs;
 mod obody_naked;
@@ -1457,6 +1459,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         state::retain_live_npc_overrides(&live_keys);
         bones::refresh_tracked_skeletons(&bone_entries, &refit_cfg);
         face_lips::refresh_tracked_faces(&face_entries);
+        kino::refresh(&live_peds.iter().filter_map(|r| r.story_slot.map(|s| (s, r.ped))).collect::<Vec<_>>()); // fork
     }
 }
 
@@ -1491,6 +1494,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         accessory_guard::install(base);
         live_preview::install(base);
         mod_settings::register_all();
+        kino::install(base); // fork: after bones::install, so its skeleton hook runs after bones.rs
         // Registration replays saved switches synchronously, before any ped can spawn.
         morphs::update_desired_tiers();
         body_details::update_desired_details();
