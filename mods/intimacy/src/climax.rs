@@ -14,6 +14,10 @@ use crate::math::Vec3;
 use crate::ocum_d3d12::MeshExtent;
 use crate::pack::{ContactMode, OralRole};
 
+// Stuck OCum stays on the recipient after the scene (Kino141 fork). See `climax/linger.rs`.
+mod linger;
+pub use linger::tick as linger_tick;
+
 /// Contraction pulse start times (ms relative to climax onset).
 /// Subtle uses first 4, Standard uses first 5, Heavy uses all 6.
 const PULSE_OFFSETS_MS: [u64; 6] = [0, 320, 680, 1080, 1540, 2060];
@@ -923,6 +927,7 @@ pub fn on_stage_change(
 /// Clears all active OCum 3D globs, droplets, and sticky splatters cleanly on scene exit.
 pub fn on_scene_stop() {
     reset_atomic_outputs();
+    let last_anchors = read_anchors(); // fork: climax/linger.rs
     clear_anchors();
     let Ok(mut rt) = RUNTIME.lock() else { return };
     rt.scene_active = false;
@@ -930,7 +935,9 @@ pub fn on_scene_stop() {
     rt.climax_active = false;
     rt.body_clip_finished_emitted = true;
     rt.pending_audio_burst = false;
-    rt.clear_visuals();
+    if !linger::begin(&mut rt, &last_anchors, crate::now_ms()) {
+        rt.clear_visuals();
+    }
 }
 
 /// Triggers an OCum 3D ejaculation & climax sequence immediately during an active scene.

@@ -112,6 +112,14 @@ impl OcumStick {
         &mut self.marks
     }
 
+    /// Draws every mark on the surface grid instead of a captured skin patch (the scene's mesh
+    /// capture ends with the scene; `climax/linger.rs`).
+    pub fn detach_patches(&mut self) {
+        for m in &mut self.marks {
+            m.patch = None;
+        }
+    }
+
     /// Retains marks matching `pred`.
     pub fn retain<F: FnMut(&StickySplatter) -> bool>(&mut self, pred: F) {
         self.marks.retain(pred);

@@ -79,6 +79,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 | `fappages.rs` | `fappages/text_popup.rs` | Text popup body | `tick` |
 | `fappages.rs` | `fappages/client_ping.rs` | Periodic incoming client texts while Lucia's listing is Online (upstream removed its ping toasts) | `tick` (`client_ping::tick`) |
 | `prompt.rs` | `prompt/npc_offer.rs` | Show / hide / poll the Flirt slot for `npc_sex`'s "Accept His Offer" (upstream's flirt prompt is now `update_flirt_prompt` only) | — (re-exported) |
+| `climax.rs` | `climax/linger.rs` | Stuck OCum stays on the recipient after the scene for its 30-60 s: binds each mark's surface frame to her `SKEL_Head` / `SKEL_Spine3` / `SKEL_Pelvis` and follows the game's live skeleton | `on_scene_stop` calls `linger::begin` instead of wiping; `lib.rs` tick calls `climax::linger_tick(now)` every frame |
 | `bootycall.rs` | `bootycall/scene_info.rs` | `CompanionSource`, paid-scene checks | — |
 | `strip_club.rs` | `strip_club/paid_scene.rs` | VIP paid-scene check | — |
 

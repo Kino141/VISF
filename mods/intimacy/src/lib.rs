@@ -1770,6 +1770,8 @@ fn tick_frame() {
     fappages::tick();
     pester::tick();
     npc_sex::tick_frame(now);
+    // Stuck OCum stays on the recipient after the scene (climax/linger.rs).
+    climax::linger_tick(now);
 
     // Validate live actors while scene is running.
     let (active, speed, actor0, actor1, clip_active, guests, first_female, ambient_until, started_ms) = {
