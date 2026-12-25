@@ -29,17 +29,19 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 - **`extra_switches.rs`**: every fork setting that is a number, on/off or pick is a Mod Settings
   row (`Switch` / `Slider` / `Choice`, the bbc-mods way), saved in `mods.ini` under `visf.<area>.<key>`.
   One tab per area: Scene, Finisher, Get-Up, Rewards, Jason Pays, Lucia Earns, Arrange, Cash Menu,
-  Quick Start, Strip, Mess, Sound, Aftermath, Witness, NPC Sex, Sex Crowd, Camera. Rows hold display
+  Quick Start, Strip, Sound, Aftermath, Witness, NPC Sex, Sex Crowd, Camera. Rows hold display
   units (ms, %, m, cm, $); `extra_switches::get()` returns them as one `Tuning` in game units,
-  clamped. Mess colour is a preset pick (White, Pearl, Cream, White (less blue), Effect's own).
+  clamped.
 - **`extra_ini.rs`** (`intimacy-extras.ini`, next to `intimacy-keys.ini`): the text settings only:
-  `[names]`, `[getup]` / `[hurt_anim]` game animations, `[mess]` effect names, `[sounds]` files.
+  `[names]`, `[getup]` / `[hurt_anim]` game animations, `[sounds]` files.
   Written on first run with every line commented out; re-read when it changes.
 - **Old `intimacy-tuning.ini`**: still read first for its text settings (`intimacy-extras.ini` wins).
   Its numbers are copied into Mod Settings once, when `intimacy-extras.ini` is first created.
-  Its mess `color_red/green/blue` values are not copied (the colour is a preset now).
 - `tuning.rs`, `ini_menu.rs` and the core's `Indexed` switch/choice kinds are gone; `src/switches.rs`
   is upstream's again apart from the PengVIn `config_root` lines.
+
+- **No mess:** the finisher's particle mess and its Mess tab are gone; upstream's OCum (`climax.rs`) is
+  the only climax visual. An old `[mess]` INI section is ignored.
 
 ## Child modules of upstream files
 
@@ -59,7 +61,6 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 | `rva.rs` | `rva/cash.rs` | Cash inventory read / add / remove | — |
 | `rva.rs` | `rva/relationship.rs` | Jason-Lucia relationship score | — |
 | `rva.rs` | `rva/health.rs` | `CHealthData` invincibility (Afterglow) | — |
-| `rva.rs` | `rva/ptfx_extra.rs` | Tinted / checked / bone-attached particle spawns | — |
 | `audio.rs` | `audio/own_voice.rs` | Own-voice fallback for NPCs that reject VOFX banks | `tick_actor` |
 | `audio.rs` | `audio/voice_banks.rs` | Intense cues and bank ranges per voice | — |
 | `audio.rs` | `audio/speech_turns.rs` | One-shot / bark turn-taking timings | — |
@@ -73,7 +74,6 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 | `undress.rs` | `undress/toast_names.rs` | Character names in notifications | `pump_one_locked` |
 | `skeleton.rs` | `skeleton/tremor.rs` | Finisher tremor (clock, per-bone share) | `advance_clock`, `apply_pose_to_skeleton` |
 | `skeleton.rs` | `skeleton/slap_detect.rs` | Hip-contact slap detection | `rebuild_skeleton_with_physics` |
-| `skeleton.rs` | `skeleton/contact.rs` | Contact point / anal-stage check | — |
 | `escort.rs` | `escort/right_here.rs` | "Do it right here" and `in_paid_scene` | `tick_frame`, `pump_script_thread_locked` |
 | `phone.rs` | `phone/fappages_text.rs` | Fappages client text conversation | phone list refresh / events |
 | `fappages.rs` | `fappages/text_popup.rs` | Text popup body | `tick` |

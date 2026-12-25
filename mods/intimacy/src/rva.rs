@@ -1533,7 +1533,6 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("UsePtfxAsset", RVA_USE_PTFX_ASSET, ENTRY_USE_PTFX_ASSET),
         ("StartPtfxNonLoopedCoord", RVA_START_PTFX_NL_COORD, ENTRY_START_PTFX_NL_COORD),
         ("SetPtfxNonLoopedColour", RVA_SET_PTFX_NL_COLOUR, ENTRY_SET_PTFX_NL_COLOUR),
-        ("StartPtfxNonLoopedOnEntityBone", RVA_START_PTFX_NL_ON_ENT_BONE, ENTRY_START_PTFX_NL_ON_ENT_BONE),
         ("SetPtfxNonLoopedAlpha", RVA_SET_PTFX_NL_ALPHA, ENTRY_SET_PTFX_NL_ALPHA),
         ("StartPtfxLoopedCoord", RVA_START_PTFX_LOOPED_COORD, ENTRY_START_PTFX_LOOPED_COORD),
         ("SetPtfxLoopedColour", RVA_SET_PTFX_LOOPED_COLOUR, ENTRY_SET_PTFX_LOOPED_COLOUR),
@@ -5791,9 +5790,6 @@ pub unsafe fn spawn_ptfx_at_coord_locked(
     true
 }
 
-// Extra particle effects: tinted, checked and bone-attached spawns (finisher mess). See `rva/ptfx_extra.rs`.
-mod ptfx_extra;
-pub use ptfx_extra::{RVA_START_PTFX_NL_ON_ENT_BONE, ENTRY_START_PTFX_NL_ON_ENT_BONE, set_next_ptfx_tint_locked, spawn_ptfx_at_coord_checked_locked, spawn_ptfx_on_entity_bone_locked};
 /// Spawns a native non-looped PTFX effect with RGB tint and alpha overrides at exact world
 /// coordinates (`0x03C2_1790` + `0x03C2_3480` + `0x03C2_3490` + `0x03C2_22E0`).
 /// `rot_rad` is in **radians** (verified in `0x1429849E0`: `Mat34V::FromEulersXYZ(rx, ry, rz)`).

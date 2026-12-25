@@ -310,13 +310,13 @@ const SKEL_HEAD_TAG: u32 = 0x34C5_3E77;
 /// Verified `joaat32("SKEL_Pelvis")` (`math.rs`).
 pub(crate) const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
 /// Verified `bodygenitalsgen_fr1_008` vaginal entrance in `SKEL_Pelvis` local space (`core_restofworld.rpf @ 0xb01010`).
-pub(crate) const FR1_VAGINA_IN_PELVIS: Vec3 = Vec3::new(0.1333, 0.0150, 0.0);
+const FR1_VAGINA_IN_PELVIS: Vec3 = Vec3::new(0.1333, 0.0150, 0.0);
 /// Posterior anal canal entry offset in `SKEL_Pelvis` local space (`ContactMode::Anal`).
-pub(crate) const FR1_ANAL_IN_PELVIS: Vec3 = Vec3::new(0.1200, -0.0250, 0.0);
+const FR1_ANAL_IN_PELVIS: Vec3 = Vec3::new(0.1200, -0.0250, 0.0);
 /// Verified deep pelvic canal target in `SKEL_Pelvis` local space (vaginal canal axis points from entrance -> deep).
 const FR1_CANAL_DEEP_IN_PELVIS: Vec3 = Vec3::new(0.0300, -0.0100, 0.0);
 const FB_JAW_TAG: u32 = 0x067C_5ECA;
-pub(crate) const BM_CHIN_TAG: u32 = 0xFBE4_A1C8;
+const BM_CHIN_TAG: u32 = 0xFBE4_A1C8;
 const BM_L_CHEEK_TAG: u32 = 0x318E_D271;
 const BM_R_CHEEK_TAG: u32 = 0x9C2D_2CC4;
 const FB_TONGUE01_TAG: u32 = 0x3C4C_3546;
@@ -2382,9 +2382,6 @@ pub fn last_thrust_impact() -> (u64, f32) {
     (ms, if strength.is_finite() { strength } else { 0.0 })
 }
 
-// Contact point in world space and anal-stage check (finisher mess placement). See `skeleton/contact.rs`.
-mod contact;
-pub use contact::{is_anal_stage, contact_point_world};
 
 /// Returns jitter-free sampled `.panim` pelvis world position for actor `0` or `1`.
 pub fn actor_pelvis_world(idx: usize) -> Option<Vec3> {

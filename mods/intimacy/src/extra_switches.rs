@@ -1,7 +1,7 @@
 //! Mod Settings rows for every VISF fork setting that is a number, an on/off or a pick, one tab
 //! per area (Scene, Finisher, Rewards, ...). The bbc-mods way: each row is a `Switch` / `Slider` /
 //! `Choice` with its own get / set, registered in `bbc_mods::switches`, saved in `mods.ini`.
-//! Text settings (names, game animations, mess effects, sounds) are in `extra_ini.rs`.
+//! Text settings (names, game animations, sounds) are in `extra_ini.rs`.
 //!
 //! [`get`] returns them all as one [`Tuning`] (in game units: seconds, metres, speed factors),
 //! clamped to safe ranges. Rows store display units (ms, %, m, cm, $), see each row.
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 use bbc_mods::switches::{Choice, Slider, Switch, register as register_switch, register_choice, register_slider};
 
-pub use crate::extra_ini::{GameAnim, MESS_FX_DEFAULT, MESS_FX_MAX, Names, Protagonist, names};
+pub use crate::extra_ini::{GameAnim, Names, Protagonist, names};
 
 /// Every VISF fork setting as one value. `Copy`, so callers take a snapshot with [`get`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,37 +116,6 @@ pub struct Tuning {
     pub strip_keep_accessories: bool,
     /// Stripped women keep shoes / boots / socks.
     pub strip_keep_shoes: bool,
-
-    // [mess]
-    /// How long the white residue stays on her after he finishes (0 = no mess at all).
-    pub mess_seconds: u64,
-    /// No longer used (the spray burst was removed); still read so older INIs load cleanly.
-    pub mess_burst_scale: f32,
-    pub mess_residue_scale: f32,
-    pub mess_residue_interval_ms: u64,
-    /// `true` = slow drops that run down and fall off her (default); `false` = the old spray.
-    pub mess_drip: bool,
-    /// Size of one drop.
-    pub drip_scale: f32,
-    /// Average time between new drops.
-    pub drip_interval_ms: u64,
-    /// How far a drop falls before it is gone.
-    pub drip_fall_m: f32,
-    /// How long a drop clings before it falls.
-    pub drip_hang_ms: u64,
-    /// Size of the patch kept stuck on her where he finished (drip style).
-    pub stick_scale: f32,
-    /// How often that patch is redrawn (0 = no patch, drops only).
-    pub stick_interval_ms: u64,
-    /// PTFX asset hash (`0` = `core`).
-    pub mess_fx_asset: u32,
-    /// Effect hashes to try in order (`mess_fx_count == 0` = the built-in list, [`MESS_FX_DEFAULT`]).
-    pub mess_fx: [u32; MESS_FX_MAX],
-    pub mess_fx_count: u8,
-    /// Tint for every mess particle, red / green / blue 0-1 (red below 0 = the effect's own colour),
-    /// and its opacity 0-1 (below 0 = the effect's own).
-    pub mess_color: [f32; 3],
-    pub mess_alpha: f32,
 
     // [sound]
     /// Slap loudness (0 = off, 1 = full scale, above 1 = louder with soft clipping).
@@ -301,23 +270,6 @@ impl Tuning {
         strip_keep_accessories: true,
         strip_keep_shoes: true,
 
-        mess_seconds: 60,
-        mess_burst_scale: 0.6,
-        mess_residue_scale: 0.25,
-        mess_residue_interval_ms: 600,
-        mess_drip: true,
-        drip_scale: 0.12,
-        drip_interval_ms: 1_100,
-        drip_fall_m: 0.35,
-        drip_hang_ms: 350,
-        stick_scale: 0.06,
-        stick_interval_ms: 200,
-        mess_fx_asset: 0,
-        mess_fx: [0; MESS_FX_MAX],
-        mess_fx_count: 0,
-        mess_color: [1.0, 1.0, 1.0],
-        mess_alpha: 1.0,
-
         slap_volume: 1.6,
         slap_min_gap_ms: 150,
 
@@ -419,23 +371,6 @@ impl Tuning {
         self.quick_jason_pay = pay(self.quick_jason_pay);
         self.npc_sex_lucia_pay = pay(self.npc_sex_lucia_pay);
 
-        self.mess_seconds = self.mess_seconds.min(600);
-        // Below 0 = off (the game's own "not set" value is -1).
-        let unit = |x: f32| if x < 0.0 { -1.0 } else { x.min(1.0) };
-        self.mess_color = if self.mess_color[0] < 0.0 { [-1.0; 3] } else { self.mess_color.map(|c| c.clamp(0.0, 1.0)) };
-        self.mess_alpha = unit(self.mess_alpha);
-        self.mess_burst_scale = self.mess_burst_scale.clamp(0.0, 3.0);
-        self.mess_residue_scale = self.mess_residue_scale.clamp(0.02, 2.0);
-        self.mess_residue_interval_ms = self.mess_residue_interval_ms.clamp(150, 5_000);
-        self.drip_scale = self.drip_scale.clamp(0.02, 1.0);
-        self.drip_interval_ms = self.drip_interval_ms.clamp(200, 10_000);
-        self.drip_fall_m = self.drip_fall_m.clamp(0.05, 1.5);
-        self.drip_hang_ms = self.drip_hang_ms.min(3_000);
-        self.stick_scale = self.stick_scale.clamp(0.01, 1.0);
-        if self.stick_interval_ms != 0 {
-            self.stick_interval_ms = self.stick_interval_ms.clamp(60, 5_000);
-        }
-
         self.slap_volume = self.slap_volume.clamp(0.0, 4.0);
         self.slap_min_gap_ms = self.slap_min_gap_ms.clamp(60, 2_000);
 
@@ -474,20 +409,6 @@ impl Tuning {
         self.npc_sex_approach_speed = self.npc_sex_approach_speed.clamp(1.0, 3.0);
         self.npc_sex_prompt_secs = self.npc_sex_prompt_secs.clamp(3, 30);
         self
-    }
-
-    /// PTFX asset for the mess (`core` unless set).
-    pub fn mess_asset(&self) -> u32 {
-        if self.mess_fx_asset != 0 { self.mess_fx_asset } else { crate::math::joaat32("core") }
-    }
-
-    /// Effects to try for the mess, in order.
-    pub fn mess_effects(&self) -> Vec<u32> {
-        if self.mess_fx_count == 0 {
-            MESS_FX_DEFAULT.iter().map(|n| crate::math::joaat32(n)).collect()
-        } else {
-            self.mess_fx[..usize::from(self.mess_fx_count)].to_vec()
-        }
     }
 
     /// Total finisher length: build-up, shakes, recovery.
@@ -563,9 +484,6 @@ const fn r(x: f32) -> i32 {
 }
 
 const WALK_JOG_SPRINT: &[&str] = &["Walk", "Jog", "Sprint"];
-/// `[mess]` tint presets (`Mess Colour`), and what each tints with (`-1` = the effect's own).
-const MESS_COLOURS: &[&str] = &["White", "Pearl", "Cream", "White (less blue)", "Effect's own"];
-const MESS_RGB: [[f32; 3]; 5] = [[1.0, 1.0, 1.0], [1.0, 0.97, 0.9], [1.0, 0.92, 0.8], [1.0, 1.0, 0.85], [-1.0; 3]];
 
 const S: &str = " s";
 const MS: &str = " ms";
@@ -644,19 +562,6 @@ rows! {
     switch KEEP_ACC, "strip", "keep_accessories", "Women Keep Accessories", "Stripped women keep jewellery, watch, glasses, hat, belt, gloves and scarf.", D.strip_keep_accessories;
     switch KEEP_SHOES, "strip", "keep_shoes", "Women Keep Shoes", "Stripped women keep shoes and socks.", D.strip_keep_shoes;
 
-    slider MESS_SECS, "mess", "seconds", "Mess Stays For", "How long the mess stays on her (0 = no mess).", 0, 600, 5, S, 1.0, n(D.mess_seconds);
-    choice MESS_STYLE, "mess", "style", "Mess Look", "Drip = a patch with drops that run down. Spray = a patch sprayed on again and again.", &["Drip", "Spray"], if D.mess_drip { 0 } else { 1 };
-    choice MESS_COLOUR, "mess", "colour", "Mess Colour", "Tint of the mess.", MESS_COLOURS, 0;
-    slider MESS_ALPHA, "mess", "alpha", "Mess Opacity", "100% = solid, easiest to see.", 0, 100, 5, P, 100.0, pc(D.mess_alpha);
-    slider BURST_SCALE, "mess", "burst_scale", "Burst Size", "Size of the first burst.", 0, 300, 5, P, 100.0, pc(D.mess_burst_scale);
-    slider DRIP_SCALE, "mess", "drip_scale", "Drip: Drop Size", "Drip look: size of each drop.", 2, 100, 1, P, 100.0, pc(D.drip_scale);
-    slider DRIP_INTERVAL, "mess", "drip_interval_ms", "Drip: Time Between Drops", "Lower = more drops.", 200, 10000, 100, MS, 1.0, n(D.drip_interval_ms);
-    slider DRIP_FALL, "mess", "drip_fall_meters", "Drip: Run Length", "How far a drop runs down before it falls off.", 5, 150, 5, " cm", 100.0, pc(D.drip_fall_m);
-    slider DRIP_HANG, "mess", "drip_hang_ms", "Drip: Cling Time", "How long a drop clings before it runs.", 0, 3000, 50, MS, 1.0, n(D.drip_hang_ms);
-    slider STICK_SCALE, "mess", "stick_scale", "Drip: Patch Size", "Size of the patch stuck on her.", 1, 100, 1, P, 100.0, pc(D.stick_scale);
-    slider STICK_INTERVAL, "mess", "stick_interval_ms", "Drip: Patch Redraw", "How often the patch is redrawn (0 = no patch, only drops).", 0, 5000, 20, MS, 1.0, n(D.stick_interval_ms);
-    slider RESIDUE_SCALE, "mess", "residue_scale", "Spray: Patch Size", "Spray look: size of the patch.", 2, 200, 1, P, 100.0, pc(D.mess_residue_scale);
-    slider RESIDUE_INTERVAL, "mess", "residue_interval_ms", "Spray: Respray Every", "Lower = thicker, steadier.", 150, 5000, 50, MS, 1.0, n(D.mess_residue_interval_ms);
 
     slider SLAP_VOLUME, "sound", "slap_volume", "Slap Volume", "Skin slap on every thrust (0 = off, 100% = full, up to 400%).", 0, 400, 10, P, 100.0, pc(D.slap_volume);
     slider SLAP_GAP, "sound", "slap_min_gap_ms", "Slap Gap", "Shortest time between two slaps.", 60, 2000, 10, MS, 1.0, n(D.slap_min_gap_ms);
@@ -721,7 +626,6 @@ fn tab(section: &str) -> &'static str {
         "cash_menu" => "Cash Menu",
         "quick_start" => "Quick Start",
         "strip" => "Strip",
-        "mess" => "Mess",
         "sound" => "Sound",
         "aftermath" => "Aftermath",
         "witness" => "Witness",
@@ -821,7 +725,6 @@ fn on(s: &AtomicI32) -> bool {
 /// Every setting now, clamped to safe ranges.
 pub fn get() -> Tuning {
     let x = crate::extra_ini::get();
-    let colour = MESS_RGB[(v(&MESS_COLOUR).max(0) as usize).min(MESS_RGB.len() - 1)];
     Tuning {
         speed_step: frac(&SPEED_STEP),
         min_speed: frac(&MIN_SPEED),
@@ -887,22 +790,6 @@ pub fn get() -> Tuning {
         strip_keep_accessories: on(&KEEP_ACC),
         strip_keep_shoes: on(&KEEP_SHOES),
 
-        mess_seconds: ms(&MESS_SECS),
-        mess_burst_scale: frac(&BURST_SCALE),
-        mess_residue_scale: frac(&RESIDUE_SCALE),
-        mess_residue_interval_ms: ms(&RESIDUE_INTERVAL),
-        mess_drip: v(&MESS_STYLE) == 0,
-        drip_scale: frac(&DRIP_SCALE),
-        drip_interval_ms: ms(&DRIP_INTERVAL),
-        drip_fall_m: frac(&DRIP_FALL),
-        drip_hang_ms: ms(&DRIP_HANG),
-        stick_scale: frac(&STICK_SCALE),
-        stick_interval_ms: ms(&STICK_INTERVAL),
-        mess_fx_asset: x.mess_fx_asset,
-        mess_fx: x.mess_fx,
-        mess_fx_count: x.mess_fx_count,
-        mess_color: colour,
-        mess_alpha: frac(&MESS_ALPHA),
 
         slap_volume: frac(&SLAP_VOLUME),
         slap_min_gap_ms: ms(&SLAP_GAP),
@@ -984,12 +871,5 @@ mod tests {
         let d = Tuning::DEFAULT;
         assert_eq!(d.shakes_total_ms(), 3 * (450 + 400));
         assert_eq!(d.finisher_total_ms(), 2_500 + 2_550 + 5_800);
-    }
-
-    #[test]
-    fn mess_effects_default() {
-        let d = Tuning::DEFAULT;
-        assert_eq!(d.mess_effects().len(), MESS_FX_DEFAULT.len());
-        assert_eq!(d.mess_asset(), crate::math::joaat32("core"));
     }
 }

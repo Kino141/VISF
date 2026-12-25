@@ -1,6 +1,6 @@
 //! `intimacy-extras.ini`: the VISF settings that are text, not numbers or on/off, so they cannot be
 //! Mod Settings rows: the protagonists' `[names]`, the game animations for `[getup]` /
-//! `[hurt_anim]`, the particle effects that draw the `[mess]`, and the `[sounds]` files.
+//! `[hurt_anim]`, and the `[sounds]` files.
 //! Every other setting is a Mod Settings row (`extra_switches.rs`, saved in `mods.ini`).
 //!
 //! Lives next to `intimacy-keys.ini` (override with `BBC_INTIMACY_EXTRAS_INI`). Written on first
@@ -8,7 +8,7 @@
 //! every ~1.5 s), so edits apply in-game.
 //!
 //! Older builds kept all of this in `intimacy-tuning.ini`. That file is still read, first, so its
-//! names, animations, effects and sounds keep working; this file wins where both set a key. Its
+//! names, animations and sounds keep working; this file wins where both set a key. Its
 //! numbers are copied into Mod Settings once, the first time this file is created
 //! (`extra_switches::migrate_from_tuning_ini`).
 //! (Kino141 fork addition.)
@@ -56,14 +56,6 @@ pub fn anim_hash(v: &str) -> Result<u32, String> {
     }
     Ok(crate::math::joaat32(v))
 }
-
-/// Most effect names `[mess] effects` takes.
-pub const MESS_FX_MAX: usize = 6;
-/// Built-in mess effects, tried in order until one spawns: pale foam / liquid / spray effects from
-/// the `core` asset. Particle names can't be listed offline (hashed in the exe, archives
-/// unreadable), so the log says which one worked; override with `[mess] effects`.
-pub const MESS_FX_DEFAULT: [&str; 4] =
-    [ "ent_sht_water", "water_splash_ped", "ent_sht_steam", "ent_amb_foam"];
 
 /// What the protagonists are called in notifications (`[names]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,9 +143,6 @@ pub struct Extras {
     pub getup_male: GameAnim,
     pub hurt_female: GameAnim,
     pub hurt_male: GameAnim,
-    pub mess_fx_asset: u32,
-    pub mess_fx: [u32; MESS_FX_MAX],
-    pub mess_fx_count: u8,
 }
 
 impl Default for Extras {
@@ -165,9 +154,6 @@ impl Default for Extras {
             getup_male: d.getup_male,
             hurt_female: d.hurt_female,
             hurt_male: d.hurt_male,
-            mess_fx_asset: d.mess_fx_asset,
-            mess_fx: d.mess_fx,
-            mess_fx_count: d.mess_fx_count,
         }
     }
 }
@@ -186,8 +172,8 @@ impl Extras {
                 section = name.trim().to_ascii_lowercase();
                 continue;
             }
-            if section == "sounds" {
-                // Read by `sounds::load_config`.
+            if section == "sounds" || section == "mess" {
+                // `[sounds]`: read by `sounds::load_config`. `[mess]`: removed (OCum replaced it).
                 continue;
             }
             let Some((k, v)) = line.split_once('=') else {
@@ -231,24 +217,6 @@ impl Extras {
             "hurt_anim.male_dict" => self.hurt_male.dict = anim_hash(v)?,
             "hurt_anim.male_clip" => self.hurt_male.clip = anim_hash(v)?,
             "hurt_anim.male_reverse" => self.hurt_male.reverse = flag(v)?,
-            "mess.fx_asset" => {
-                let name = v.trim();
-                if name.is_empty() {
-                    return Err("empty asset name".to_owned());
-                }
-                self.mess_fx_asset = crate::math::joaat32(name);
-            }
-            "mess.effects" => {
-                let names: Vec<&str> = v.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
-                if names.is_empty() {
-                    return Err("no effect names".to_owned());
-                }
-                self.mess_fx = [0; MESS_FX_MAX];
-                for (i, n) in names.iter().take(MESS_FX_MAX).enumerate() {
-                    self.mess_fx[i] = crate::math::joaat32(n);
-                }
-                self.mess_fx_count = names.len().min(MESS_FX_MAX) as u8;
-            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -301,13 +269,7 @@ pub fn default_ini_text() -> String {
     s.push_str("\n[hurt_anim]\n; A game animation each one plays after getting up (same rules as [getup]).\n");
     s.push_str(&anim("female", d.hurt_female));
     s.push_str(&anim("male", d.hurt_male));
-    s.push_str(&format!(
-        "\n[mess]\n; Which particle effect draws the mess. Effects are tried in order until one works;\n\
-         ; visf.log says which one did (search for 'intimacy[mess]').\n\
-         ; fx_asset = core\n\
-         ; effects = {}\n\n",
-        MESS_FX_DEFAULT.join(", ")
-    ));
+    s.push('\n');
     s.push_str(&crate::sounds::default_ini_section());
     s
 }
@@ -456,14 +418,5 @@ mod tests {
         assert!(e.hurt_male.is_complete(), "old [after_anim] name still read");
         assert_eq!(hash_text(0xCCB8_0502), "0xCCB80502");
         assert!(anim_hash("0xZZ").is_err());
-    }
-
-    #[test]
-    fn mess_effects_override() {
-        let (e, p) = parse("", "[mess]\nfx_asset = scr_custom\neffects = A_One, b_two ,\n");
-        assert!(p.is_empty(), "{p:?}");
-        assert_eq!(e.mess_fx_count, 2);
-        assert_eq!(e.mess_fx[1], crate::math::joaat32("b_two"));
-        assert_eq!(parse("", "[mess]\neffects = ,\n").1.len(), 1);
     }
 }
