@@ -1,8 +1,7 @@
 //! Face sculpting: chin, jaw, cheeks, ears, back of the head, plus test rows for the nose and
 //! brow helper bones.
 //!
-//! After the skeleton is posed (own chained `crSkeleton` hooks, installed before `height.rs` so
-//! the height scale still runs last), each edited bone's object transform is moved / scaled /
+//! After the skeleton is posed (own chained `crSkeleton` hooks, wrapping `bones.rs`'s), each edited bone's object transform is moved / scaled /
 //! turned, then its child bones are rebuilt from their local poses so ears, teeth and so on follow.
 //! Local poses are never written, so an edit cannot build up from frame to frame.
 //!

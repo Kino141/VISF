@@ -34,10 +34,9 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
   and upstream's `payload/src/wardrobe_test.rs`. To update it, copy the folder from bbc-mods again.
 
 - **`mods/vi-body`** (VI Body Studio 1.5.5, copied from bbc-mods; builds `vi_body.dll`). Fork additions live in
-  `crates/vi-body/src/kino/`: `height.rs` (per-character height, its own chained `crSkeleton` hooks that run
-  after `bones.rs`), `face_bones.rs` (logs head / face bone names once per character to `logs\vi-body.log`),
+  `crates/vi-body/src/kino/`: `face_bones.rs` (logs head / face bone names once per character to `logs\vi-body.log`),
   `face_sculpt.rs` + `face_settings.rs` (chin, jaw, cheek, ear, back-of-head sliders and nose / brow test rows per
-  character, values in `mods\body_studio\kino_face.ini`), `settings.rs` (Mod Settings tab "Body Studio Extras"). Hooks in vi-body's `lib.rs`: `mod kino;`,
+  character, values in `mods\body_studio\kino_face.ini`), `settings.rs` (testing switch); rows in Mod Settings tab "Body Studio Extras". Hooks in vi-body's `lib.rs`: `mod kino;`,
   `kino::install(base)` after `mod_settings::register_all()`, `kino::refresh(...)` after
   `face_lips::refresh_tracked_faces`.
 
