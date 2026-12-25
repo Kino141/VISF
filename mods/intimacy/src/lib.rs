@@ -153,6 +153,8 @@ use arrange_scene::try_arrange_scene;
 mod scene_end;
 // Mod Settings rows for the fork's features. See `fork_settings.rs`.
 mod fork_settings;
+// Fork: butt smack and oral sounds (see kino/mod.rs).
+mod kino;
 
 mod vip_cash;
 mod vip_hud;
@@ -2623,6 +2625,7 @@ fn tick_frame() {
     if camera::enabled() {
         camera::adjust_view(cam_mode, dyaw, dpitch, ddist, mouse_yaw, mouse_pitch);
     }
+    kino::tick(&pad, &binds, foreground, now); // fork: butt smack (Y) and oral sounds
 
     // Whole-scene positioning on KB+M: Hold `kb_move_mod` + WASD (move), E/Space (up), Q/C (down), Mouse X (rotate).
     if kb_move_held {
@@ -3946,6 +3949,7 @@ pub fn install(base: usize) {
     let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
     strangers_textures::install(base);
     register_switches();
+    kino::install(base); // fork: after the skeleton hooks, so its hook wraps skeleton.rs's
     let _ = ocumstick::try_catch("INTIMACY ERROR", "extra_switches::register", || -> Result<(), String> {
         extra_switches::register();
         Ok(())

@@ -131,3 +131,9 @@ The fork merges two upstreams by fxceless:
 
 Upstream's `ambient/guard.rs` uses `windows_sys` directly, so the intimacy crate does not build
 for `x86_64-unknown-linux-gnu` (PengVIn) until it is ported to `bbc_mods::platform`.
+
+## intimacy kino (butt smack, oral sounds)
+
+- `mods/intimacy/src/kino/`: `butt_smack.rs` (Y alone in a scene where one actor is behind the other: that actor's nearer hand swings onto the nearer cheek, then `slap::trigger` plus the thrust jiggle; own chained crSkeleton hooks), `suck.rs` (`suck*.wav` from `mods\intimacy\sounds\` on each inward stroke of oral stages where actor 1 gives, one at a time, never cut off), `wav.rs` (WAV decode, PlaySound one-voice player).
+- Mod Settings > Intimacy: Butt Smack (Y), Butt Smack Strength, Oral Sounds, Oral Sound Volume.
+- Upstream lines: `mod kino;`, `kino::install(base)`, `kino::tick(...)` in `lib.rs`; `KinoScene` / `kino_scene` / `kino_butt_impact` at the end of `skeleton.rs`.

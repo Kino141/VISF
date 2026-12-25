@@ -8535,3 +8535,31 @@ mod tests {
         }
     }
 }
+
+// KINOS fork (kino/butt_smack.rs, kino/suck.rs): read-only scene facts, and the glute impact kick
+// the thrust detector already uses (`apply_butt_physics` squashes both glutes after it).
+pub(crate) struct KinoScene {
+    pub peds: [usize; 2],
+    pub skels: [usize; 2],
+    pub penetration: bool,
+    pub female_oral: bool,
+}
+
+pub(crate) fn kino_scene() -> Option<KinoScene> {
+    if !ACTIVE.load(Ordering::Acquire) || BLEND_ACTIVE.load(Ordering::Acquire) {
+        return None;
+    }
+    let st = DRIVER.lock().ok()?;
+    let (a0, a1) = (st.actors[0].as_ref()?, st.actors[1].as_ref()?);
+    Some(KinoScene {
+        peds: [a0.ped, a1.ped],
+        skels: [a0.skel, a1.skel],
+        penetration: st.contact_mode.is_pelvic_penetration(),
+        female_oral: st.oral_role.female_gives_oral(),
+    })
+}
+
+pub(crate) fn kino_butt_impact(strength: f32) {
+    LAST_THRUST_IMPACT_STRENGTH_BITS.store(strength.to_bits(), Ordering::Relaxed);
+    LAST_THRUST_IMPACT_MS.store(crate::now_ms(), Ordering::Release);
+}
