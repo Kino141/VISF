@@ -32,6 +32,20 @@ mods/intimacy/packs/
    ```
 6. Add the stage entry to `pack.json` and test in-game! Use the live alignment nudge controls (`Numpad 4/6/8/2/7/9` or Mod Settings) to fine-tune actor offsets without reopening Blender.
 
+## Building a Two-Person Stage From One Mocap File
+
+For a `.glb` holding two Mixamo-style armatures (`Person 1` / `Person 2`, bones `Hips`, `Spine`,
+`LeftUpLeg`, ...), such as `tools\Glb-clean\doggyStyle.glb`:
+
+```powershell
+python tools\intimacy\build_pair_from_mocap.py --glb tools\Glb-clean\doggyStyle.glb --out packs\billyy_extended\01_doggy.panim
+```
+
+- **Who is who:** the one lying / on all fours at frame 0 becomes the female rig (actor1). Override with `--male "Person 1"` or `--female "Person 2"`.
+- **Placement:** both share one turn, scale and origin, so their spacing from the mocap is kept. The receiver faces the packs' forward and the hips' midpoint sits on the anchor.
+- **Loop:** the last 15 frames ease into frame 0 (`--seam-frames`, `--no-loop` for a one-shot).
+- **Why not `compile_pack.py`:** it keeps only `SKEL_*` / `FB_*` / `PH_*` bones, so Mixamo files come out as empty 96-byte clips.
+
 ## Building the Post-Finisher Get-Up From Mocap
 
 The get-up that plays after a finisher comes from two single-actor mocap `.glb` files (Mixamo-style
