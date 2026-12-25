@@ -4,21 +4,24 @@
 //!   swings the nearer hand onto the other's butt, with the slap sound and a glute jiggle.
 //! - `suck.rs`: on oral stages where actor 1 gives, a `suck*.wav` plays on each inward stroke,
 //!   one at a time and always to the end.
+//! - `body_physics.rs`: always-on breast and butt physics outside scenes (the player and the
+//!   nearest women), the scene jiggle's spring model driven by walking and running.
 //! - `wav.rs`: WAV reader, clip loader and the one-voice player the smack and suck sounds use.
 //! - `guard.rs`: panic guard on every entry point (logged once, never a toast, never a crash).
 //!
 //! Hooks in upstream code: `mod kino;` and `kino::install(base)` in `lib.rs` (after the skeleton
 //! hooks, so the smack's skeleton hook wraps `skeleton.rs`'s and runs after it), `kino::tick(...)`
-//! in the scene input path, and `skeleton::kino_scene` / `kino_butt_impact` at the end of
+//! in the scene input path, `kino::frame(now)` every frame in `tick_frame`, and `skeleton::kino_scene` / `kino_scene_skels` / `kino_butt_impact` at the end of
 //! `skeleton.rs`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use bbc_mods::switches::{Choice, Switch, register, register_choice};
+use bbc_mods::switches::{Choice, Slider, Switch, register, register_choice, register_slider};
 
 use crate::gamepad::PadState;
 use crate::keybinds::Bindings;
 
+mod body_physics;
 mod butt_smack;
 pub(crate) mod guard;
 mod suck;
@@ -63,6 +66,7 @@ pub(crate) fn install(base: usize) {
 
 fn install_inner(base: usize) {
     butt_smack::install(base);
+    body_physics::install(base);
     register(Switch {
         group: "Intimacy",
         key: "intimacy.butt_smack",
@@ -106,6 +110,45 @@ fn install_inner(base: usize) {
         get: || SUCK_VOLUME.load(Ordering::Relaxed),
         set: |i| SUCK_VOLUME.store(i.min(VOLUMES.len() - 1), Ordering::Relaxed),
     });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.body_physics",
+        label: "Body Physics (outside scenes)",
+        help: "Breast and butt jiggle all the time, on you and the nearest women (4 within 25 m), driven by walking, running and jumping. Scenes keep their own physics.",
+        get: || body_physics::ON.load(Ordering::Relaxed),
+        set: |on| body_physics::ON.store(on, Ordering::Relaxed),
+    });
+    register_slider(Slider {
+        group: "Intimacy",
+        key: "intimacy.body_physics_breast",
+        label: "Body Physics: Breast Strength",
+        help: "Breast jiggle outside scenes (0% = off, 100% = same as scenes, 200% = max).",
+        min: 0,
+        max: 200,
+        step: 5,
+        suffix: "%",
+        legacy_on: None,
+        get: || body_physics::BREAST.load(Ordering::Relaxed),
+        set: |v| body_physics::BREAST.store(v.clamp(0, 200), Ordering::Relaxed),
+    });
+    register_slider(Slider {
+        group: "Intimacy",
+        key: "intimacy.body_physics_butt",
+        label: "Body Physics: Butt Strength",
+        help: "Butt jiggle outside scenes (0% = off, 100% = same as scenes, 200% = max).",
+        min: 0,
+        max: 200,
+        step: 5,
+        suffix: "%",
+        legacy_on: None,
+        get: || body_physics::BUTT.load(Ordering::Relaxed),
+        set: |v| body_physics::BUTT.store(v.clamp(0, 200), Ordering::Relaxed),
+    });
+}
+
+/// Every frame, scene or not (from `lib.rs`'s `tick_frame`): the always-on body physics.
+pub(crate) fn frame(now_ms: u64) {
+    body_physics::frame(now_ms);
 }
 
 /// Every frame of an active, unpaused scene (from `lib.rs`'s scene input path).

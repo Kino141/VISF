@@ -8559,6 +8559,16 @@ pub(crate) fn kino_scene() -> Option<KinoScene> {
     })
 }
 
+/// Every actor skeleton of a running scene (blending in or out included): the body physics
+/// (kino/body_physics.rs) leaves those to the scene's own jiggle.
+pub(crate) fn kino_scene_skels() -> Vec<usize> {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return Vec::new();
+    }
+    let Ok(st) = DRIVER.lock() else { return Vec::new() };
+    st.actors.iter().flatten().map(|a| a.skel).collect()
+}
+
 pub(crate) fn kino_butt_impact(strength: f32) {
     LAST_THRUST_IMPACT_STRENGTH_BITS.store(strength.to_bits(), Ordering::Relaxed);
     LAST_THRUST_IMPACT_MS.store(crate::now_ms(), Ordering::Release);

@@ -1774,6 +1774,7 @@ fn tick_frame() {
     npc_sex::tick_frame(now);
     // Stuck OCum stays on the recipient after the scene (climax/linger.rs).
     climax::linger_tick(now);
+    kino::frame(now); // fork: always-on body physics outside scenes (kino/body_physics.rs)
 
     // Validate live actors while scene is running.
     let (active, speed, actor0, actor1, clip_active, guests, first_female, ambient_until, started_ms) = {
