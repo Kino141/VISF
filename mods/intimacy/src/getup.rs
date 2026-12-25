@@ -196,7 +196,7 @@ pub(super) fn on_end_scene_pressed() -> bool {
         return true;
     }
     if finisher::begin(now_ms(), a0, a1, speed) {
-        scene_toast("INTIMACY", "Finishing... (End Scene again to skip)", 3.0);
+        scene_toast("INTIMACY", "Cumming... (End Scene again to skip)", 3.0);
         return true;
     }
     false

@@ -389,12 +389,12 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
         }
         let partner = voice::voice_of(run.female).subject();
         let how = match run.tone {
-            Tone::Happy => format!("{partner} loved it"),
-            Tone::Disgusted => format!("{partner}'s disgusted"),
+            Tone::Happy => format!("{partner} orgasmed"),
+            Tone::Disgusted => format!("{partner} wants to burn it"),
         };
         if !run.quiet {
             let who = voice::voice_of(run.male).subject_cap();
-            crate::scene_toast("INTIMACY", &format!("{who} finished - {how}"), 3.0);
+            crate::scene_toast("INTIMACY", &format!("{who} gave her life meaning - {how}"), 3.0);
         }
         // Upstream's OCum 3D climax effect (climax.rs public API) at the finisher's climax beat.
         let _ = crate::climax::trigger_climax(now_ms, "finisher");

@@ -1,6 +1,16 @@
 # VISF Changelog
 
 ## Unreleased
+- **Butt Smack (Y, Kino141 fork, `mods/intimacy/src/kino/butt_smack.rs`):** press **Y** alone during a scene where one partner is behind the other (doggy, reverse cowgirl, spoon, standing from behind). The one behind swings the hand nearest her butt onto the nearer cheek: wind up, strike, return in about 0.46 s. On contact the slap sound plays and both glutes get the thrust jiggle. Chosen by who is behind, not by gender, so any cast works; face-to-face stages ignore Y. Ignored with LB / RB / LT / RT held, so LB+Y and LT+Y still work.
+  - Mod Settings > Intimacy: **Butt Smack (Y)** on/off, **Butt Smack Strength** (Light / Medium / Hard).
+  - `visf.log`: `intimacy[kino smack]: actor N smacks with the left/right hand`, or why Y was ignored (nobody behind, butt out of reach over 0.85 m).
+  - **Not verified in-game yet:** check the hand lands on the cheek, the speed, and the palm angle (it is not turned, so it may hit with the back of the hand).
+- **Oral Sounds (Kino141 fork, `mods/intimacy/src/kino/suck.rs`):** on oral stages where the receiving-slot partner gives (blowjob, 69), a random `suck*.wav` from `mods\intimacy\sounds\` plays each time her head starts moving in. Only one at a time and always to the end: strokes during a sound are skipped, and the next stroke in after it ends plays a new one (no repeat in a row). WAV only (8/16/24/32-bit PCM or float, mono or stereo).
+  - Mod Settings > Intimacy: **Oral Sounds** on/off, **Oral Sound Volume** (25% to 300%).
+  - `visf.log`: `intimacy[kino suck]: N suck sound(s) from ...` on the first stroke.
+  - **Not verified in-game yet.** Stroke sensitivity is 1.2 cm of head movement.
+- **Finisher Toasts Reworded:** "Cumming... (End Scene again to skip)" when the finisher starts, then "... gave her life meaning - she orgasmed" / "... she wants to burn it".
+- **Fork Notes (earlier this round, for reference):** upstream Undress Wardrobe ships in the payload (`bbc_wardrobe_naked_v1` / `bbc_wardrobe_preview_v1` exported); `billyy_extended` 01_doggy rebuilt from a two-actor mocap, with a matched finish clip in `climax/`; the finisher mess removed (OCum is the only climax visual); stuck OCum stays on the recipient after the scene. VI-Body face sliders and the paused height scale live on branch `vi-body-face-height`, not here.
 - **Linux: VISF Is Now the BBC Mods Core (`bbc-mods/libbbc_mods.so`):** the PengVIn build was `visf/libvisf.so`, which the separate BBC mods' PengVIn builds (VI-Body, Lucia Emotes, Car Wardrobe, Salon Plus) could not find: they look for `<title.mods>/bbc-mods/libbbc_mods.so` and its C SDK. It now installs there and exports `bbc_sdk_version`, `bbc_sdk_register_switch`, `bbc_sdk_register_choice`, `bbc_sdk_set_dynamic_label`, `bbc_sdk_log`, `bbc_sdk_detour` and `bbc_sdk_title_base` (as the bbc-mods repo's core does), plus `visf_sound_event`.
   - **Install:** replace any other `bbc-mods/` core (the bbc-mods repo's bundles an older VISF) and delete an old `visf/` folder, so VISF is loaded once. Settings in `.pengvin/data/visf/` are copied to `.pengvin/data/bbc-mods/` on first launch.
   - **Not included:** that core's Undress Wardrobe, Classic Mode, First Person and wardrobe exports (`bbc_wardrobe_*_v1`); VI-Body skips its features that need them.
