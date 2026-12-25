@@ -8,6 +8,9 @@
 
 pub(crate) mod larp_loader;
 mod self_bootstrap;
+// Fork: upstream bbc-mods undress-wardrobe (Undress tab, Character Swap, Mandy & Vicki wardrobe).
+#[cfg(test)]
+mod wardrobe_test;
 
 // A switch change during gameplay only affects the next launch.
 static HOOK_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -330,6 +333,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
             set: |on| HOOK_NEXT.store(on, std::sync::atomic::Ordering::Release),
         });
         let _ = HOOK_START.set(HOOK_NEXT.load(std::sync::atomic::Ordering::Acquire));
+        undress_wardrobe::install(base); // fork: from upstream bbc-mods
         intimacy::install(base);
         bbc_mods::pause_entries::install(base);
         tracing::info!("VISF: initialized cleanly");

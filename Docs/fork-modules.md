@@ -24,6 +24,15 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 `finisher.rs`, `extra_switches.rs`, `extra_ini.rs`, `sounds.rs`, `npc_sex.rs`, `cash_menu.rs`, `slap.rs`,
 `voice.rs`, `cheer.rs`, `witness.rs`, `strangers_frame.rs`.
 
+## Upstream crates added to the payload
+
+- **`mods/undress-wardrobe`**: copied unchanged from `bbc-mods/mods/undress-wardrobe` (v1.0.5): Undress
+  tab in the clothes wheel, Character Swap (`character-swap.ini`), Mandy & Vicki safehouse wardrobe tab.
+  It also exports `bbc_wardrobe_naked_v1` / `bbc_wardrobe_preview_v1`, which vi-body (`mods/vi-body`)
+  uses for its naked sync and live-preview pins. Hooks: one dependency line in `payload/Cargo.toml`,
+  `undress_wardrobe::install(base)` before `intimacy::install` in `payload/src/lib.rs` (upstream's order),
+  and upstream's `payload/src/wardrobe_test.rs`. To update it, copy the folder from bbc-mods again.
+
 ## Settings
 
 - **`extra_switches.rs`**: every fork setting that is a number, on/off or pick is a Mod Settings

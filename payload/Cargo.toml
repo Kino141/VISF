@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 bbc-mods = { path = ".." }
 intimacy = { path = "../mods/intimacy" }
+undress-wardrobe = { path = "../mods/undress-wardrobe" }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
 windows-sys = { version = "0.61", features = [
