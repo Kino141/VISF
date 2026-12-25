@@ -1,6 +1,7 @@
 # VISF Changelog
 
 ## Unreleased
+- **Test build deployed 2026-12-25** (`main` at `b5f8751`): `bbc_mods.dll`, `xinput1_4.dll` and `vi_body.dll` in `vodka-win64\mods\`. To check in game: wardrobe face sliders, butt smack (Y) and its sounds, oral sounds at the new volume, and that nothing logs `[kino] ... failed`.
 - **Face Sliders in the Wardrobe:** the 12 face sliders (chin, jaw, cheeks, ears, back of head, nose / brow tests) are now rows of the Safehouse Wardrobe's **Body Studio > Face, Skin & Eyes**, for Lucia, Jason, Mandy and Vicky, right after Eye Color. Left / Right steps -5..+5, the reset-row button sets 0, and the camera zooms to the face. They edit the character in the wardrobe and share values with the Mod Settings rows (`mods\body_studio\kino_face.ini`). New `kino/wardrobe_face.rs`; `wardrobe_studio.rs` only gains a `Kino(i)` row kind and one-line hand-offs marked `// fork`. **Not verified in-game yet.**
 - **Crash Guards on Fork Code:** every kino entry point in intimacy and vi-body (skeleton hooks, per-frame ticks, install, Mod Settings and wardrobe row callbacks) runs inside a panic guard (`kino/guard.rs`). A failure is logged once (`intimacy[kino]: ... failed and was skipped` / `vi_body [kino]: ...`) and skipped; no toast, no crash. The skeleton hooks still call the game's own function first.
 - **Butt Smack Sounds:** `butt-smack*.wav` in `mods\intimacy\sounds\` play on contact (random, no repeat in a row); without any, the thrust slap plays as before. New row **Butt Smack Sound Volume** (default 25%, times the strength).
