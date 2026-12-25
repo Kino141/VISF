@@ -4,7 +4,8 @@
 //!   swings the nearer hand onto the other's butt, with the slap sound and a glute jiggle.
 //! - `suck.rs`: on oral stages where actor 1 gives, a `suck*.wav` plays on each inward stroke,
 //!   one at a time and always to the end.
-//! - `wav.rs`: WAV reader and the one-voice player `suck.rs` uses.
+//! - `wav.rs`: WAV reader, clip loader and the one-voice player the smack and suck sounds use.
+//! - `guard.rs`: panic guard on every entry point (logged once, never a toast, never a crash).
 //!
 //! Hooks in upstream code: `mod kino;` and `kino::install(base)` in `lib.rs` (after the skeleton
 //! hooks, so the smack's skeleton hook wraps `skeleton.rs`'s and runs after it), `kino::tick(...)`
@@ -19,28 +20,48 @@ use crate::gamepad::PadState;
 use crate::keybinds::Bindings;
 
 mod butt_smack;
+pub(crate) mod guard;
 mod suck;
 mod wav;
 
 static SMACK_ON: AtomicBool = AtomicBool::new(true);
 static SMACK_STRENGTH: AtomicUsize = AtomicUsize::new(1);
 static SUCK_ON: AtomicBool = AtomicBool::new(true);
-/// Index into `SUCK_VOLUMES` (default 100%).
+/// Indexes into `VOLUMES` (suck default 5%, smack default 25%).
 static SUCK_VOLUME: AtomicUsize = AtomicUsize::new(3);
+static SMACK_VOLUME: AtomicUsize = AtomicUsize::new(8);
 
 const STRENGTHS: [(&str, f32); 3] = [("Light", 0.6), ("Medium", 1.0), ("Hard", 1.5)];
-const SUCK_VOLUMES: [u32; 8] = [25, 50, 75, 100, 125, 150, 200, 300];
+/// Sample gain in percent. Files play at full scale through Windows, so the useful range is low.
+const VOLUMES: [u32; 13] = [1, 2, 3, 5, 8, 10, 15, 20, 25, 35, 50, 75, 100];
 
 pub(crate) fn smack_strength() -> f32 {
     STRENGTHS[SMACK_STRENGTH.load(Ordering::Relaxed).min(STRENGTHS.len() - 1)].1
 }
 
+fn volume_at(idx: &AtomicUsize) -> f32 {
+    VOLUMES[idx.load(Ordering::Relaxed).min(VOLUMES.len() - 1)] as f32 / 100.0
+}
+
 pub(crate) fn suck_volume() -> f32 {
-    SUCK_VOLUMES[SUCK_VOLUME.load(Ordering::Relaxed).min(SUCK_VOLUMES.len() - 1)] as f32 / 100.0
+    volume_at(&SUCK_VOLUME)
+}
+
+/// Gain for `butt-smack*.wav` files (times the smack strength).
+pub(crate) fn smack_volume() -> f32 {
+    volume_at(&SMACK_VOLUME) * smack_strength()
+}
+
+fn volume_labels() -> Vec<String> {
+    VOLUMES.iter().map(|v| format!("{v}%")).collect()
 }
 
 /// Places the smack's skeleton hooks and registers the Mod Settings rows.
 pub(crate) fn install(base: usize) {
+    guard::guard("install", (), || install_inner(base));
+}
+
+fn install_inner(base: usize) {
     butt_smack::install(base);
     register(Switch {
         group: "Intimacy",
@@ -59,6 +80,15 @@ pub(crate) fn install(base: usize) {
         get: || SMACK_STRENGTH.load(Ordering::Relaxed),
         set: |i| SMACK_STRENGTH.store(i.min(STRENGTHS.len() - 1), Ordering::Relaxed),
     });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.butt_smack_volume",
+        label: "Butt Smack Sound Volume",
+        help: "Loudness of your butt-smack*.wav files (without any, the thrust slap plays at Slap Volume).",
+        values: volume_labels,
+        get: || SMACK_VOLUME.load(Ordering::Relaxed),
+        set: |i| SMACK_VOLUME.store(i.min(VOLUMES.len() - 1), Ordering::Relaxed),
+    });
     register(Switch {
         group: "Intimacy",
         key: "intimacy.suck_sound",
@@ -69,17 +99,21 @@ pub(crate) fn install(base: usize) {
     });
     register_choice(Choice {
         group: "Intimacy",
-        key: "intimacy.suck_volume",
+        key: "intimacy.suck_volume_v2",
         label: "Oral Sound Volume",
         help: "Loudness of the suck*.wav sounds.",
-        values: || SUCK_VOLUMES.iter().map(|v| format!("{v}%")).collect(),
+        values: volume_labels,
         get: || SUCK_VOLUME.load(Ordering::Relaxed),
-        set: |i| SUCK_VOLUME.store(i.min(SUCK_VOLUMES.len() - 1), Ordering::Relaxed),
+        set: |i| SUCK_VOLUME.store(i.min(VOLUMES.len() - 1), Ordering::Relaxed),
     });
 }
 
 /// Every frame of an active, unpaused scene (from `lib.rs`'s scene input path).
 pub(crate) fn tick(pad: &PadState, binds: &Bindings, foreground: bool, now_ms: u64) {
+    guard::guard("tick", (), || tick_inner(pad, binds, foreground, now_ms));
+}
+
+fn tick_inner(pad: &PadState, binds: &Bindings, foreground: bool, now_ms: u64) {
     let scene = crate::skeleton::kino_scene();
     butt_smack::tick(
         scene.as_ref(),

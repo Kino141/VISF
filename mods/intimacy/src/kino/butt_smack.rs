@@ -6,7 +6,8 @@
 //! * **Swing (~0.46 s):** wind up above the cheek, strike, hold, return. A two-bone arm solve in
 //!   the giver's object space, applied after `skeleton.rs` poses the skeleton (own chained hooks):
 //!   upper arm and forearm subtrees are turned rigidly, so hand, fingers and twist bones follow.
-//! * **On contact:** `slap::trigger` and `skeleton::kino_butt_impact` (the thrust jiggle).
+//! * **On contact:** a random `butt-smack*.wav` (none: the thrust slap, `slap::trigger`) and
+//!   `skeleton::kino_butt_impact` (the thrust jiggle).
 //!
 //! World targets come from the game's bone positions each tick; the hook maps them into object
 //! space with the giver's pelvis and shoulder line, so no entity-matrix convention is assumed.
@@ -22,6 +23,8 @@ use crate::rva::{
     ENTRY_CR_SKELETON_POSE_UPDATE, ENTRY_CR_SKELETON_UPDATE, RVA_CR_SKELETON_POSE_UPDATE,
     RVA_CR_SKELETON_UPDATE, bone_index_from_tag, entity_bone_world_pos, is_valid_ptr, rd,
 };
+use super::guard::guard;
+use super::wav::{self, ClipSet};
 use crate::skeleton::KinoScene;
 
 static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
@@ -151,6 +154,18 @@ struct Swing {
 }
 
 static SWING: Mutex<Option<Swing>> = Mutex::new(None);
+static SOUNDS: Mutex<ClipSet> = Mutex::new(ClipSet::new("butt-smack", "smack"));
+
+/// Your `butt-smack*.wav`, or the thrust slap when there is none.
+fn play_smack(strength: f32) {
+    if let Ok(mut set) = SOUNDS.lock()
+        && let Some(clip) = set.pick()
+    {
+        wav::play(clip, super::smack_volume());
+        return;
+    }
+    crate::slap::trigger(strength);
+}
 
 fn tag(name: &str) -> u32 {
     joaat32(name)
@@ -198,7 +213,7 @@ pub(super) fn tick(scene: Option<&KinoScene>, pressed: bool, now_ms: u64) {
         if !sw.hit && t >= T_HIT {
             sw.hit = true;
             let s = super::smack_strength();
-            crate::slap::trigger(s);
+            play_smack(s);
             crate::skeleton::kino_butt_impact(s);
         }
         return;
@@ -409,7 +424,7 @@ extern "win64" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
         let f: extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig) };
         f(skel, frame_data, map);
     }
-    unsafe { apply(skel) };
+    guard("smack pose hook", (), || unsafe { apply(skel) });
 }
 
 extern "win64" fn hook_skel_update(skel: usize) {
@@ -418,7 +433,7 @@ extern "win64" fn hook_skel_update(skel: usize) {
         let f: extern "win64" fn(usize) = unsafe { std::mem::transmute(orig) };
         f(skel);
     }
-    unsafe { apply(skel) };
+    guard("smack update hook", (), || unsafe { apply(skel) });
 }
 
 pub(super) fn install(base: usize) {

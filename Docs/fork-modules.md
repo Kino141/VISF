@@ -36,7 +36,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 - **`mods/vi-body`** (VI Body Studio 1.5.5, copied from bbc-mods; builds `vi_body.dll`). Fork additions live in
   `crates/vi-body/src/kino/`: `face_bones.rs` (logs head / face bone names once per character to `logs\vi-body.log`),
   `face_sculpt.rs` + `face_settings.rs` (chin, jaw, cheek, ear, back-of-head sliders and nose / brow test rows per
-  character, values in `mods\body_studio\kino_face.ini`), `settings.rs` (testing switch); rows in Mod Settings tab "Body Studio Extras". Hooks in vi-body's `lib.rs`: `mod kino;`,
+  character, values in `mods\body_studio\kino_face.ini`), `wardrobe_face.rs` (the same sliders as Wardrobe Body Studio rows, via `WardrobeRowKind::Kino(i)` in `wardrobe_studio.rs`), `guard.rs` (panic guard), `settings.rs` (testing switch); rows in Mod Settings tab "Body Studio Extras". Hooks in vi-body's `lib.rs`: `mod kino;`,
   `kino::install(base)` after `mod_settings::register_all()`, `kino::refresh(...)` after
   `face_lips::refresh_tracked_faces`.
 
@@ -141,6 +141,6 @@ for `x86_64-unknown-linux-gnu` (PengVIn) until it is ported to `bbc_mods::platfo
 
 ## intimacy kino (butt smack, oral sounds)
 
-- `mods/intimacy/src/kino/`: `butt_smack.rs` (Y alone in a scene where one actor is behind the other: that actor's nearer hand swings onto the nearer cheek, then `slap::trigger` plus the thrust jiggle; own chained crSkeleton hooks), `suck.rs` (`suck*.wav` from `mods\intimacy\sounds\` on each inward stroke of oral stages where actor 1 gives, one at a time, never cut off), `wav.rs` (WAV decode, PlaySound one-voice player).
-- Mod Settings > Intimacy: Butt Smack (Y), Butt Smack Strength, Oral Sounds, Oral Sound Volume.
+- `mods/intimacy/src/kino/`: `butt_smack.rs` (Y alone in a scene where one actor is behind the other: that actor's nearer hand swings onto the nearer cheek, then a `butt-smack*.wav` (or `slap::trigger` without any) plus the thrust jiggle; own chained crSkeleton hooks), `suck.rs` (`suck*.wav` from `mods\intimacy\sounds\` on each inward stroke of oral stages where actor 1 gives, one at a time, never cut off), `wav.rs` (WAV decode, `<prefix>*.wav` clip sets, PlaySound one-voice player), `guard.rs` (panic guard: logged once, no toast).
+- Mod Settings > Intimacy: Butt Smack (Y), Butt Smack Strength, Butt Smack Sound Volume, Oral Sounds, Oral Sound Volume (1% .. 100%).
 - Upstream lines: `mod kino;`, `kino::install(base)`, `kino::tick(...)` in `lib.rs`; `KinoScene` / `kino_scene` / `kino_butt_impact` at the end of `skeleton.rs`.

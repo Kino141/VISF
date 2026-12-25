@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use body_core::CharacterSlot;
 
 use super::face_bones::bone_table;
+use super::guard::guard;
 use crate::detour;
 use crate::rva::{
     ENTRY_CR_SKELETON_POSE_UPDATE, ENTRY_CR_SKELETON_UPDATE, RVA_CR_SKELETON_POSE_UPDATE,
@@ -369,7 +370,7 @@ unsafe extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: 
         let f: unsafe extern "system" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel, frame_data, map) };
     }
-    run(skel);
+    guard("face pose hook", (), || run(skel));
 }
 
 unsafe extern "system" fn hook_skel_update(skel: usize) {
@@ -378,7 +379,7 @@ unsafe extern "system" fn hook_skel_update(skel: usize) {
         let f: unsafe extern "system" fn(usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel) };
     }
-    run(skel);
+    guard("face update hook", (), || run(skel));
 }
 
 pub fn install(base: usize) {

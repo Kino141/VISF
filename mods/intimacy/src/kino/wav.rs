@@ -1,4 +1,4 @@
-//! WAV reading and a one-voice player for `suck.rs`.
+//! WAV reading, `<prefix>*.wav` clip sets and a one-voice player for `suck.rs` / `butt_smack.rs`.
 //!
 //! Files are decoded once to 16-bit PCM (8/16/24/32-bit PCM or 32-bit float, any rate, mono or
 //! stereo). Playback is `PlaySoundW(SND_MEMORY | SND_ASYNC)`: one sound at a time, which is what
@@ -6,6 +6,7 @@
 //! The volume is applied to the samples before each play.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +99,68 @@ pub(super) fn encode(clip: &Clip, volume: f32) -> Vec<u8> {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out
+}
+
+fn sounds_dir() -> Option<PathBuf> {
+    Some(crate::pack::packs_dir()?.parent()?.join("sounds"))
+}
+
+/// Every `<prefix>*.wav` in `mods\intimacy\sounds\`, A to Z (bad files are logged and skipped).
+pub(super) fn load_prefixed(prefix: &str, tag: &str) -> Vec<Clip> {
+    let Some(dir) = sounds_dir() else { return Vec::new() };
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+                    n.starts_with(prefix) && n.ends_with(".wav")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    paths.sort();
+    let mut clips = Vec::new();
+    for p in paths {
+        match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| decode(&b)) {
+            Ok(c) if !c.samples.is_empty() => clips.push(c),
+            Ok(_) => tracing::warn!("intimacy[kino {tag}]: {} is empty", p.display()),
+            Err(e) => tracing::warn!("intimacy[kino {tag}]: {}: {e}", p.display()),
+        }
+    }
+    tracing::info!("intimacy[kino {tag}]: {} {prefix}*.wav sound(s) from {}", clips.len(), dir.display());
+    clips
+}
+
+/// A clip set loaded on first use, picked at random with no repeat in a row.
+pub(super) struct ClipSet {
+    prefix: &'static str,
+    tag: &'static str,
+    clips: Option<Vec<Clip>>,
+    last: usize,
+    rng: u32,
+}
+
+impl ClipSet {
+    pub const fn new(prefix: &'static str, tag: &'static str) -> Self {
+        Self { prefix, tag, clips: None, last: usize::MAX, rng: 0x9E37_79B9 }
+    }
+
+    pub fn pick(&mut self) -> Option<&Clip> {
+        let clips = self.clips.get_or_insert_with(|| load_prefixed(self.prefix, self.tag));
+        let count = clips.len();
+        if count == 0 {
+            return None;
+        }
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 17;
+        self.rng ^= self.rng << 5;
+        let mut i = self.rng as usize % count;
+        if count > 1 && i == self.last {
+            i = (i + 1) % count;
+        }
+        self.last = i;
+        clips.get(i)
+    }
 }
 
 /// The bytes being played; kept alive until the next play (PlaySound reads them as it goes).

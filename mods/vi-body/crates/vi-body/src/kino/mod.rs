@@ -2,6 +2,8 @@
 //!
 //! - `face_bones.rs`: logs every head / face bone name once per character, for the face sliders.
 //! - `face_sculpt.rs` / `face_settings.rs`: chin, jaw, cheek, ear and head sliders per character.
+//! - `wardrobe_face.rs`: the same sliders as Body Studio rows in the Safehouse Wardrobe.
+//! - `guard.rs`: panic guard on every entry point (logged once, never a toast, never a crash).
 //! - `settings.rs`: the "Body Studio Extras" testing switch (values saved by the host's mods.ini).
 //!
 //! Hooks in upstream code: `mod kino;`, `kino::install(base)` after `bones::install` (so this
@@ -13,10 +15,16 @@ use body_core::CharacterSlot;
 mod face_bones;
 mod face_sculpt;
 mod face_settings;
+mod guard;
 mod settings;
+pub(crate) mod wardrobe_face;
 
 /// Places the skeleton hooks and registers the Mod Settings rows. Call after `bones::install`.
 pub fn install(base: usize) {
+    guard::guard("install", (), || install_inner(base));
+}
+
+fn install_inner(base: usize) {
     face_sculpt::install(base);
     settings::register();
     face_settings::register();
@@ -24,6 +32,10 @@ pub fn install(base: usize) {
 
 /// Once per script tick: the live story characters (`slot`, `CPed*`).
 pub fn refresh(peds: &[(CharacterSlot, usize)]) {
+    guard::guard("refresh", (), || refresh_inner(peds));
+}
+
+fn refresh_inner(peds: &[(CharacterSlot, usize)]) {
     let mut faces = Vec::with_capacity(peds.len());
     for &(slot, ped) in peds {
         let Some(skel) = crate::rva::entity_skeleton(ped) else { continue };

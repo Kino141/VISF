@@ -4,10 +4,9 @@
 //! closing again (an inward stroke) a sound starts, but only if the last one has finished. A sound
 //! is never cut off and never doubled; strokes during it are skipped. Random pick, no repeats in a row.
 
-use std::path::PathBuf;
 use std::sync::Mutex;
 
-use super::wav::{self, Clip};
+use super::wav::{self, ClipSet};
 use crate::math::{Vec3, joaat32};
 use crate::rva::entity_bone_world_pos;
 use crate::skeleton::KinoScene;
@@ -57,49 +56,16 @@ impl Stroke {
 }
 
 struct State {
-    clips: Option<Vec<Clip>>,
+    clips: ClipSet,
     stroke: Stroke,
     busy_until_ms: u64,
-    last: usize,
-    rng: u32,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
-    clips: None,
+    clips: ClipSet::new("suck", "suck"),
     stroke: Stroke { started: false, inward: false, low: 0.0, high: 0.0 },
     busy_until_ms: 0,
-    last: usize::MAX,
-    rng: 0x9E37_79B9,
 });
-
-fn sounds_dir() -> Option<PathBuf> {
-    Some(crate::pack::packs_dir()?.parent()?.join("sounds"))
-}
-
-fn load_clips() -> Vec<Clip> {
-    let Some(dir) = sounds_dir() else { return Vec::new() };
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| {
-                    let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
-                    n.starts_with("suck") && n.ends_with(".wav")
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    paths.sort();
-    let mut clips = Vec::new();
-    for p in paths {
-        match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| wav::decode(&b)) {
-            Ok(c) if !c.samples.is_empty() => clips.push(c),
-            Ok(_) => tracing::warn!("intimacy[kino suck]: {} is empty", p.display()),
-            Err(e) => tracing::warn!("intimacy[kino suck]: {}: {e}", p.display()),
-        }
-    }
-    tracing::info!("intimacy[kino suck]: {} suck sound(s) from {}", clips.len(), dir.display());
-    clips
-}
 
 /// Each frame of an active scene (`None` when the sounds are off or no scene runs).
 pub(super) fn tick(scene: Option<&KinoScene>, now_ms: u64) {
@@ -115,22 +81,7 @@ pub(super) fn tick(scene: Option<&KinoScene>, now_ms: u64) {
     if !st.stroke.step(d) || now_ms < st.busy_until_ms {
         return;
     }
-    if st.clips.is_none() {
-        st.clips = Some(load_clips());
-    }
-    let count = st.clips.as_ref().map_or(0, Vec::len);
-    if count == 0 {
-        return;
-    }
-    st.rng ^= st.rng << 13;
-    st.rng ^= st.rng >> 17;
-    st.rng ^= st.rng << 5;
-    let mut pick = st.rng as usize % count;
-    if count > 1 && pick == st.last {
-        pick = (pick + 1) % count;
-    }
-    st.last = pick;
-    let Some(clip) = st.clips.as_ref().and_then(|c| c.get(pick)) else { return };
+    let Some(clip) = st.clips.pick() else { return };
     let dur = clip.duration_ms();
     wav::play(clip, super::suck_volume());
     st.busy_until_ms = now_ms + dur + GAP_MS;

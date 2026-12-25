@@ -345,6 +345,8 @@ enum WardrobeRowKind {
     Uncapped,
     DeleteCustomPreset,
     ResetAll,
+    /// Fork: face slider `i` (`kino::wardrobe_face`, `kino/face_sculpt.rs` FEATURES order).
+    Kino(u8),
 }
 
 /// Female Wardrobe Body Studio rows (Lucia, Mandy, Vicky — zero male anatomy sliders).
@@ -366,6 +368,19 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::BodySkinShade,
     WardrobeRowKind::Groom(GroomCategory::SkinTone),
     WardrobeRowKind::EyeColor,
+    // Fork: the kino face sliders (`kino::wardrobe_face`).
+    WardrobeRowKind::Kino(0),
+    WardrobeRowKind::Kino(1),
+    WardrobeRowKind::Kino(2),
+    WardrobeRowKind::Kino(3),
+    WardrobeRowKind::Kino(4),
+    WardrobeRowKind::Kino(5),
+    WardrobeRowKind::Kino(6),
+    WardrobeRowKind::Kino(7),
+    WardrobeRowKind::Kino(8),
+    WardrobeRowKind::Kino(9),
+    WardrobeRowKind::Kino(10),
+    WardrobeRowKind::Kino(11),
     WardrobeRowKind::Groom(GroomCategory::Hairstyle),
     WardrobeRowKind::Groom(GroomCategory::HairColor),
     WardrobeRowKind::Groom(GroomCategory::MakeupPreset),
@@ -480,6 +495,19 @@ const MALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::BodySkinShade,
     WardrobeRowKind::Groom(GroomCategory::SkinTone),
     WardrobeRowKind::EyeColor,
+    // Fork: the kino face sliders (`kino::wardrobe_face`).
+    WardrobeRowKind::Kino(0),
+    WardrobeRowKind::Kino(1),
+    WardrobeRowKind::Kino(2),
+    WardrobeRowKind::Kino(3),
+    WardrobeRowKind::Kino(4),
+    WardrobeRowKind::Kino(5),
+    WardrobeRowKind::Kino(6),
+    WardrobeRowKind::Kino(7),
+    WardrobeRowKind::Kino(8),
+    WardrobeRowKind::Kino(9),
+    WardrobeRowKind::Kino(10),
+    WardrobeRowKind::Kino(11),
     WardrobeRowKind::Groom(GroomCategory::Hairstyle),
     WardrobeRowKind::Groom(GroomCategory::HairColor),
     WardrobeRowKind::Groom(GroomCategory::FacialHair),
@@ -604,6 +632,7 @@ const fn row_category(row: WardrobeRowKind) -> StudioCategory {
         | WardrobeRowKind::BodySkinShade
         | WardrobeRowKind::Groom(GroomCategory::SkinTone)
         | WardrobeRowKind::EyeColor
+        | WardrobeRowKind::Kino(_) // fork
         | WardrobeRowKind::NormalTier => StudioCategory::FaceSkinEyes,
 
         WardrobeRowKind::Groom(
@@ -3106,6 +3135,7 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
     let slot = view.slot;
     // Never wrap text in `< ... >`: the game's Scaleform text parser treats `<...>` as HTML/XML tags!
     match row {
+        WardrobeRowKind::Kino(i) => crate::kino::wardrobe_face::label(slot, i), // fork
         WardrobeRowKind::PresetCycle => {
             if slot == CharacterSlot::Jason && !state::jason_body_enabled() {
                 format!("Body Preset: {} [OFF in Mod Settings]", draft.name)
@@ -4235,6 +4265,9 @@ fn select_row(idx: usize, now_ms: u64) {
         .map(|s| s.active_slot)
         .unwrap_or_else(|_| active_player_slot());
     let Some(&row) = rows_for_slot(slot).get(idx) else { return };
+    if matches!(row, WardrobeRowKind::Kino(_)) {
+        return; // fork: face sliders use Left / Right only
+    }
     // Debounce because the Xbox title fires both `EV_ITEM_SELECTED` and `EV_SCREEN_HOTKEY(Select)` on one press,
     // AND ignore any trailing Select event from the press that just drilled into a category!
     {
@@ -4412,6 +4445,12 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         .map(|s| s.active_slot)
         .unwrap_or_else(|_| active_player_slot());
     let Some(&row) = rows_for_slot(slot_hint).get(idx) else { return };
+    if let WardrobeRowKind::Kino(i) = row {
+        // fork: face sliders keep their own values (`kino::wardrobe_face`).
+        crate::kino::wardrobe_face::step(slot_hint, i, dir);
+        refresh_all_labels(now_ms);
+        return;
+    }
     // Action-only buttons require explicit Select (`A` / `Enter`) so bumping Left/Right never
     // accidentally creates duplicate preset files, deletes a preset, or resets your sculpt.
     if matches!(
@@ -5042,7 +5081,8 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         | WardrobeRowKind::ClearAllMakeup
         | WardrobeRowKind::RemoveAllBodyHair
         | WardrobeRowKind::DeleteCustomPreset
-        | WardrobeRowKind::ResetAll => return,
+        | WardrobeRowKind::ResetAll
+        | WardrobeRowKind::Kino(_) => return, // fork: handled above
     }
 
     state::set_ingame_draft(Some((slot, draft)));
@@ -5108,6 +5148,11 @@ fn is_face_row(row: WardrobeRowKind) -> bool {
 fn reset_single_row(idx: usize, now_ms: u64) {
     let Some((slot, mut draft)) = state::get_ingame_draft() else { return };
     let Some(&row) = rows_for_slot(slot).get(idx) else { return };
+    if let WardrobeRowKind::Kino(i) = row {
+        crate::kino::wardrobe_face::reset(slot, i); // fork
+        refresh_all_labels(now_ms);
+        return;
+    }
     match row {
         WardrobeRowKind::CharFace | WardrobeRowKind::CharHair | WardrobeRowKind::CharBody => {
             let ch = match row {
@@ -5755,7 +5800,8 @@ pub fn tick(now_ms: u64) {
             | WardrobeRowKind::LipUpper
             | WardrobeRowKind::LipLower
             | WardrobeRowKind::LipWidth
-            | WardrobeRowKind::LipCorners,
+            | WardrobeRowKind::LipCorners
+            | WardrobeRowKind::Kino(_), // fork
         ) => ZoomZone::Face,
         _ => ZoomZone::Full,
     };

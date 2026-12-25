@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use body_core::CharacterSlot;
 
 use super::face_sculpt::{FEATURES, STEP_MAX};
+use super::guard::guard;
 use crate::sdk::{self, CValuesPush};
 
 const GROUP: &str = "Body Studio Extras";
@@ -84,6 +85,27 @@ fn save() {
     }
 }
 
+/// One slider of a character (`f` in `FEATURES` order).
+pub fn value(slot: CharacterSlot, f: usize) -> i32 {
+    VALUES.lock().ok().and_then(|v| v[char_index(slot)].get(f).copied()).unwrap_or(0)
+}
+
+/// Sets one slider (clamped to -5..+5) and saves the file when it changed.
+pub fn set_value(slot: CharacterSlot, f: usize, v: i32) {
+    if f >= N {
+        return;
+    }
+    let v = v.clamp(-STEP_MAX, STEP_MAX);
+    if let Ok(mut vals) = VALUES.lock() {
+        let c = char_index(slot);
+        if vals[c][f] == v {
+            return;
+        }
+        vals[c][f] = v;
+    }
+    save();
+}
+
 fn get(f: usize) -> usize {
     let c = EDITING.load(Ordering::Relaxed);
     VALUES.lock().map(|v| (v[c][f] + STEP_MAX) as usize).unwrap_or(STEP_MAX as usize)
@@ -93,15 +115,8 @@ fn set(f: usize, idx: usize) {
     if REGISTERING.load(Ordering::Relaxed) {
         return;
     }
-    let c = EDITING.load(Ordering::Relaxed);
-    let v = (idx as i32 - STEP_MAX).clamp(-STEP_MAX, STEP_MAX);
-    if let Ok(mut vals) = VALUES.lock() {
-        if vals[c][f] == v {
-            return;
-        }
-        vals[c][f] = v;
-    }
-    save();
+    let c = EDITING.load(Ordering::Relaxed).min(CHARS.len() - 1);
+    set_value(CHARS[c], f, idx as i32 - STEP_MAX);
 }
 
 extern "C" fn values_steps(ctx: *mut c_void, push: CValuesPush) {
@@ -127,8 +142,8 @@ extern "C" fn set_editing(v: usize) {
 macro_rules! row_fns {
     ($($get:ident $set:ident $i:literal),* $(,)?) => {
         $(
-            extern "C" fn $get() -> usize { get($i) }
-            extern "C" fn $set(v: usize) { set($i, v) }
+            extern "C" fn $get() -> usize { guard("face row get", STEP_MAX as usize, || get($i)) }
+            extern "C" fn $set(v: usize) { guard("face row set", (), || set($i, v)) }
         )*
         const ROW_FNS: [(extern "C" fn() -> usize, extern "C" fn(usize)); N] = [$(($get, $set)),*];
     };
