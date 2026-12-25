@@ -737,6 +737,25 @@
       "source_clip": "bed_missionary_climax"
     },
     {
+      "id": "billyy_extended__01_doggy",
+      "label": "Doggy Style",
+      "file": "billyy_extended__01_doggy.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0505
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0001,
+        0.0895
+      ],
+      "penis_bend_deg": -18.0
+    },
+    {
       "id": "crib_bed_extra__01_bed_edge_foreplay",
       "label": "Bed Edge Foreplay",
       "file": "crib_bed_extra__01_bed_edge_foreplay.panim",

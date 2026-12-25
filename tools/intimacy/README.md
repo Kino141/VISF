@@ -46,6 +46,19 @@ python tools\intimacy\build_pair_from_mocap.py --glb tools\Glb-clean\doggyStyle.
 - **Loop:** the last 15 frames ease into frame 0 (`--seam-frames`, `--no-loop` for a one-shot).
 - **Why not `compile_pack.py`:** it keeps only `SKEL_*` / `FB_*` / `PH_*` bones, so Mixamo files come out as empty 96-byte clips.
 
+## Making a Stage's Finish Clip From a Template
+
+Every two-person stage needs a matched finish in `mods\intimacy\climax\{pack}__{stage}.panim` (plus an
+entry in that folder's `pack.json`). To make one, move an existing finish whose actors stand the same
+way onto the new stage's first frame:
+
+```powershell
+python tools\intimacy\build_finish_from_template.py --stage packs\billyy_extended\01_doggy.panim --template mods\intimacy\climax\mandy_bedroom_core__08_doggystyle_slow.panim --out mods\intimacy\climax\billyy_extended__01_doggy.panim
+```
+
+Each bone keeps the template's push-in, shakes and pull-out, measured from the template's first
+frame; the result starts and ends on the stage's frame 0. Rebuild it whenever the stage clip changes.
+
 ## Building the Post-Finisher Get-Up From Mocap
 
 The get-up that plays after a finisher comes from two single-actor mocap `.glb` files (Mixamo-style

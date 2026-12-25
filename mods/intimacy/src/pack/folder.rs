@@ -402,4 +402,29 @@ mod tests {
             assert_eq!(infer_anchor_type(folder), want, "{folder}");
         }
     }
+
+    /// The fork's `billyy_extended/01_doggy` stage has a matched finish in `climax/` (made by
+    /// `tools/intimacy/build_finish_from_template.py`). Upstream's finish test skips this stage
+    /// because its stage count only covers upstream packs; this checks the same rules.
+    #[test]
+    fn fork_doggy_finish_matches_its_stage() {
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let library = crate::pack::load_pack_dir(&here.join("climax")).unwrap();
+        let pack = crate::pack::load_pack_dir(&here.join("../../packs/billyy_extended")).unwrap();
+        let stage = pack.stages.iter().find(|s| s.id == "01_doggy").expect("doggy stage");
+        assert!(stage.uses_paired_finish() && stage.clip.looping);
+        let shot = &library.stages.iter().find(|s| s.id == "billyy_extended__01_doggy").expect("doggy finish").clip;
+        assert!(!shot.looping && shot.actors.len() == 2);
+        let angle = |a: crate::math::Quat, b: crate::math::Quat| a.conj().mul(b).normalize().w.abs().min(1.0).acos() * 2.0;
+        for (actor, loop_actor) in shot.actors.iter().zip(&stage.clip.actors) {
+            assert_eq!(actor.rig_kind, loop_actor.rig_kind);
+            let head = |a: &crate::pack::ActorClip| {
+                a.tracks.iter().find(|t| t.bone_hash == crate::math::joaat32("SKEL_Head")).and_then(|t| t.rot.clone()).unwrap()
+            };
+            let (fin, lp) = (head(actor), head(loop_actor));
+            assert!(angle(fin[0], lp[0]) < 0.002, "finish starts on the loop's first frame");
+            assert!(fin.iter().any(|&q| angle(fin[0], q) > 0.01), "static head");
+            assert!(angle(fin[0], *fin.last().unwrap()) < 0.002, "end pose");
+        }
+    }
 }
