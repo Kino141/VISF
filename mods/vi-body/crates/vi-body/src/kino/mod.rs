@@ -3,6 +3,7 @@
 //! - `face_bones.rs`: logs every head / face bone name once per character, for the face sliders.
 //! - `face_sculpt.rs` / `face_settings.rs`: chin, jaw, cheek, ear and head sliders per character.
 //! - `wardrobe_face.rs`: the same sliders as Body Studio rows in the Safehouse Wardrobe.
+//! - `nipple_tone.rs`: nipple colour, step 1: logs the Mode-5 skin overlay entries to find the areola.
 //! - `guard.rs`: panic guard on every entry point (logged once, never a toast, never a crash).
 //! - `settings.rs`: the "Body Studio Extras" testing switch (values saved by the host's mods.ini).
 //!
@@ -16,6 +17,7 @@ mod face_bones;
 mod face_sculpt;
 mod face_settings;
 mod guard;
+mod nipple_tone;
 mod settings;
 pub(crate) mod wardrobe_face;
 
@@ -26,6 +28,7 @@ pub fn install(base: usize) {
 
 fn install_inner(base: usize) {
     face_sculpt::install(base);
+    nipple_tone::install(base);
     settings::register();
     face_settings::register();
 }

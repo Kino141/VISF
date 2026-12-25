@@ -523,6 +523,11 @@ fn slot_idx(slot: CharacterSlot) -> usize {
     }
 }
 
+/// Fork (kino/nipple_tone.rs): the character whose skin overlays are being built on this thread.
+pub(crate) fn kino_current_skinov_slot() -> Option<CharacterSlot> {
+    slot_from_idx(CURRENT_SKINOV_SLOT.with(|c| c.get()))
+}
+
 #[inline]
 fn slot_from_idx(idx: u8) -> Option<CharacterSlot> {
     match idx {
