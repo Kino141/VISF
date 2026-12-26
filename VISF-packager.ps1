@@ -12,6 +12,7 @@ param(
     [string]$GameMods = 'D:\Games\GTA.6.Recomp-InsaneRamZes\vodka-win64\mods',
     [switch]$NoDeploy,
     [switch]$DeployDLLOnly,
+    [switch]$distribute,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ExtraArgs
 )
@@ -69,6 +70,11 @@ function Deploy-DLLs([string]$SourceDir) {
     }
 }
 
+function Distribute([string]$SourceDir) {
+    Copy-Folder $SourceDir $GameMods
+    Write-Host "distributed $SourceDir to $GameMods"
+}
+
 if ($DeployDLLOnly) {
     Build-Release
     Deploy-DLLs ''
@@ -101,3 +107,4 @@ Deploy-DLLs $dist
 $gameClimax = Join-Path $GameMods 'mods\intimacy\climax'
 Copy-Folder "$path\mods\intimacy\climax" $gameClimax
 Write-Host "deployed $gameClimax"
+if ($distribute) { Distribute $dist }

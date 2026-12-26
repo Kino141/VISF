@@ -93,10 +93,10 @@ pub const STEP_MAX: i32 = 5;
 // Math
 
 #[derive(Clone, Copy)]
-pub(super) struct Q(pub(super) [f32; 4]);
+struct Q([f32; 4]);
 
 impl Q {
-    pub(super) fn mul(self, b: Q) -> Q {
+    fn mul(self, b: Q) -> Q {
         let [ax, ay, az, aw] = self.0;
         let [bx, by, bz, bw] = b.0;
         Q([
@@ -106,7 +106,7 @@ impl Q {
             aw * bw - ax * bx - ay * by - az * bz,
         ])
     }
-    pub(super) fn rot(self, v: [f32; 3]) -> [f32; 3] {
+    fn rot(self, v: [f32; 3]) -> [f32; 3] {
         let [x, y, z, w] = self.0;
         let t = [2.0 * (y * v[2] - z * v[1]), 2.0 * (z * v[0] - x * v[2]), 2.0 * (x * v[1] - y * v[0])];
         [
@@ -115,22 +115,22 @@ impl Q {
             v[2] + w * t[2] + (x * t[1] - y * t[0]),
         ]
     }
-    pub(super) fn axis_angle(axis: [f32; 3], rad: f32) -> Q {
+    fn axis_angle(axis: [f32; 3], rad: f32) -> Q {
         let (s, c) = (rad * 0.5).sin_cos();
         Q([axis[0] * s, axis[1] * s, axis[2] * s, c])
     }
 }
 
-pub(super) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-pub(super) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
-pub(super) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-pub(super) fn norm(a: [f32; 3]) -> Option<[f32; 3]> {
+fn norm(a: [f32; 3]) -> Option<[f32; 3]> {
     let l = dot(a, a).sqrt();
     (l > 1e-5).then(|| [a[0] / l, a[1] / l, a[2] / l])
 }
@@ -147,7 +147,7 @@ fn head_frame(neck: [f32; 3], head: [f32; 3], ear_l: [f32; 3], ear_r: [f32; 3]) 
 // Pose buffer access (same layout as `bones.rs`: locals, then object transforms, then the
 // bone -> slot remap; 0x30 per transform: quat, translation, scale)
 
-pub(super) struct Pose {
+struct Pose {
     locals: usize,
     obj: usize,
     remap: usize,
@@ -155,14 +155,14 @@ pub(super) struct Pose {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Xf {
-    pub(super) q: Q,
-    pub(super) t: [f32; 3],
-    pub(super) s: [f32; 3],
+struct Xf {
+    q: Q,
+    t: [f32; 3],
+    s: [f32; 3],
 }
 
 impl Pose {
-    pub(super) fn of(skel: usize) -> Option<Pose> {
+    fn of(skel: usize) -> Option<Pose> {
         let buf = unsafe { rd::<usize>(skel) }?;
         let slots = unsafe { rd::<i32>(skel + 0x1D8) }?;
         if !is_valid_ptr(buf) || slots <= 0 || slots > 4096 {
@@ -185,10 +185,10 @@ impl Pose {
         let s = unsafe { rd::<[f32; 4]>(p + 0x20) }?;
         Some(Xf { q: Q(q), t: [t[0], t[1], t[2]], s: [s[0], s[1], s[2]] })
     }
-    pub(super) fn obj(&self, bone: i32) -> Option<Xf> {
+    fn obj(&self, bone: i32) -> Option<Xf> {
         Self::read(self.obj, self.slot(bone)?)
     }
-    pub(super) fn write_obj(&self, bone: i32, x: Xf) {
+    fn write_obj(&self, bone: i32, x: Xf) {
         let Some(sl) = self.slot(bone) else { return };
         let p = self.obj + sl * 0x30;
         unsafe {
@@ -235,13 +235,13 @@ struct FaceSkel {
 }
 
 /// Bone table per skeleton (names are read once, on the script thread).
-pub(super) type Table = (HashMap<String, (i32, i32)>, Vec<(i32, i32)>);
+type Table = (HashMap<String, (i32, i32)>, Vec<(i32, i32)>);
 static TABLES: Mutex<Vec<(usize, Table)>> = Mutex::new(Vec::new());
 static TRACKED: Mutex<Vec<FaceSkel>> = Mutex::new(Vec::new());
 static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SKEL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 
-pub(super) fn table_for(skel: usize) -> Option<Table> {
+fn table_for(skel: usize) -> Option<Table> {
     let mut tables = TABLES.lock().ok()?;
     if let Some((_, t)) = tables.iter().find(|(s, _)| *s == skel) {
         return Some((t.0.clone(), t.1.clone()));
@@ -261,7 +261,7 @@ pub(super) fn table_for(skel: usize) -> Option<Table> {
 }
 
 /// Child bones of `root` in index order (only where every parent comes before its child).
-pub(super) fn children_of(root: i32, parents: &[(i32, i32)]) -> Vec<(i32, i32)> {
+fn children_of(root: i32, parents: &[(i32, i32)]) -> Vec<(i32, i32)> {
     let mut inside = vec![root];
     let mut out = Vec::new();
     for &(b, p) in parents {

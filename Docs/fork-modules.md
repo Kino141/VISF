@@ -15,7 +15,7 @@ keep upstream's side and put the hook line back.
 
 ## Rule for upstream code
 
-Upstream code (fxceless/VISF and fxceless/bbc-mods) are not to be edited. Fork code goes in fork files and
+Upstream code (fxceless/VISF and fxceless/bbc-mods) is not edited. Fork code goes in fork files and
 uses upstream's public API. Upstream files hold only the hook lines listed below (and the PengVIn
 port lines); merge conflicts are resolved by keeping upstream's code and re-adding the hook.
 
@@ -36,7 +36,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 - **`mods/vi-body`** (VI Body Studio 1.5.5, copied from bbc-mods; builds `vi_body.dll`). Fork additions live in
   `crates/vi-body/src/kino/`: `face_bones.rs` (logs head / face bone names once per character to `logs\vi-body.log`),
   `face_sculpt.rs` + `face_settings.rs` (chin, jaw, cheek, ear, back-of-head sliders and nose / brow test rows per
-  character, values in `mods\body_studio\kino_face.ini`), `wardrobe_face.rs` (the same sliders as Wardrobe Body Studio rows, via `WardrobeRowKind::Kino(i)` in `wardrobe_studio.rs`), `breast_test.rs` (testing rows: tilt single breast bones, scale the tip bone), `guard.rs` (panic guard), `settings.rs` (testing switch); rows in Mod Settings tab "Body Studio Extras". Hooks in vi-body's `lib.rs`: `mod kino;`,
+  character, values in `mods\body_studio\kino_face.ini`), `wardrobe_face.rs` (the same sliders as Wardrobe Body Studio rows, via `WardrobeRowKind::Kino(i)` in `wardrobe_studio.rs`), `guard.rs` (panic guard), `settings.rs` (testing switch); rows in Mod Settings tab "Body Studio Extras". Hooks in vi-body's `lib.rs`: `mod kino;`,
   `kino::install(base)` after `mod_settings::register_all()`, `kino::refresh(...)` after
   `face_lips::refresh_tracked_faces`.
 

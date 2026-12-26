@@ -1,10 +1,6 @@
 # VISF Changelog
 
 ## Unreleased
-- **Breast Tip Test (test build, vi-body `kino/breast_test.rs`):** testing rows in Mod Settings > Body Studio Extras to find which breast bone carries only the nipple area, before building Breast Tip Angle / Areola Size / Nipple Size. Applies to Lucia, Mandy and Vicky, both sides mirrored:
-  - **Breast Test: Tilt SEC_Mid / Tilt SEC_Full / Tilt BM_Bot** (-20 .. +20 deg, negative = nipple points down). The turn axis comes from each bone's own axes (+Y out through the nipple, +X up the chest).
-  - **Breast Test: Tip Width / Tip Depth** (50% .. 200%): scales `SEC_*_Mid_Breast` across / outward.
-  - Child bones swing rigidly with the edited bone instead of being rebuilt, so jiggle offsets are kept. Each skeleton's resolved bones are logged once (`vi_body [kino breast]` in `logs\vi-body.log`). **Not verified in-game yet.**
 - **Afterglow Removed:** the after-scene invincibility buff is gone: no **Afterglow** row in Mod Settings > Intimacy, no Afterglow length sliders in the **Rewards** tab, no `AFTERGLOW` toasts. `rva/health.rs` (`CHealthData::SetInvincible`) is deleted. Old `intimacy.afterglow` / `visf.rewards.afterglow_*` values in `mods.ini` are ignored. (The climax face/speed "afterglow" in `climax.rs` is a different thing and stays.)
 - **Rewards in Their Own Module (`rewards.rs`):** the finished-scene money (Jason pays, Jason's Cut, Quick Start tips, Lucia earns, arranged scenes, NPC-asked), the relationship boost and the scene markers moved out of `finisher.rs`, which now holds only the finisher, after-scene animations and the bystander panic. `rewards::credit_locked` / `charge_locked` are the shared cash calls for fork code: Wallet transaction, text alert + `[sounds] paid`, and the HUD cash refresh 450 ms later once the transaction commits (logged as `intimacy[rewards]: verified ...`). Upstream's escort, strip-club and bootycall payouts keep their own code (upstream is not edited).
   - **Fix:** finished-scene payouts never refreshed the HUD cash counter, so the money on screen could lag. They now do, and the toast shows the new total (`+$120 (Cash: $4560)`).
