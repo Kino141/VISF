@@ -334,13 +334,13 @@ const BOOTH_HOLD_RETURN_MS: u64 = 240;
 const BOOTH_FADE_FAILSAFE_MS: u64 = 3_500;
 
 //NINEONENINE Stage Dance Position Coords, vectors are based on one of the dancers.
-const NINE1NINE_STAGE_DANCE_POS: Vec3 = Vec3::new(-679.38, 497.18, 5.74);
-const NINE1NINE_STAGE_DANCE_YAW_RAD: f32 = -0.79761547;
-const NINE1NINE_STAGE_PROMPT_RADIUS_M: f32 = 4.95; //detection radius for dance prompt on sky platform
+pub(crate) const NINE1NINE_STAGE_DANCE_POS: Vec3 = Vec3::new(-679.38, 497.18, 5.74);
+pub(crate) const NINE1NINE_STAGE_DANCE_YAW_RAD: f32 = -0.79761547;
+pub(crate) const NINE1NINE_STAGE_PROMPT_RADIUS_M: f32 = 4.95; //detection radius for dance prompt on sky platform
 
 // Delights Cabaret cage dance detection
-const DELIGHTS_CAGE_CENTER: Vec3 = Vec3::new(-6369.87, 3587.58, 8.03);
-const DELIGHTS_CAGE_PROMPT_RADIUS_M: f32 = 4.25;
+pub(crate) const DELIGHTS_CAGE_CENTER: Vec3 = Vec3::new(-6369.87, 3587.58, 8.03);
+pub(crate) const DELIGHTS_CAGE_PROMPT_RADIUS_M: f32 = 4.25;
 
 // Delights Cabaret cage performers
 const DELIGHTS_CAGE_DANCER_A_DICT: &str =
@@ -378,8 +378,8 @@ struct CageShow {
     requested: Option<(usize, u64)>,
 }
 
-const CAGE_DICTS: [&str; 2] = [DELIGHTS_CAGE_DANCER_A_DICT, DELIGHTS_CAGE_DANCER_B_DICT];
-const DELIGHTS_CAGE_MOVE_CLIPS: &[&str] = &[
+pub(crate) const CAGE_DICTS: [&str; 2] = [DELIGHTS_CAGE_DANCER_A_DICT, DELIGHTS_CAGE_DANCER_B_DICT];
+pub(crate) const DELIGHTS_CAGE_MOVE_CLIPS: &[&str] = &[
     "pose_a_idle_v1_ped_00",
     "pose_b_idle_v1_ped_00",
     "pose_c_idle_v1_ped_00",

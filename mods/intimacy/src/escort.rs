@@ -349,7 +349,7 @@ pub(crate) const POLE_MOVES: &[NativeDanceMove] = &[
 ];
 
 /// Real native street / free-roam standing & floor twerk moves verified in `anim.rpf`.
-const TWERK_MOVES: &[NativeDanceMove] = &[
+pub(crate) const TWERK_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Standing Twerk",
         dict: "scripted@non_interactive_events@ped_twerk@showoff_twerk",

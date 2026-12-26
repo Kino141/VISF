@@ -1,11 +1,15 @@
 //! Lucia's stage show while playing Jason: in any supported strip club, with Lucia near, Jason
-//! stands by a stage pole and sends her up. She gets the same choices as on her own shift:
+//! looks at a stage pole, the Delights Cabaret cage or the NINE1NINE sky stage and sends her up. She gets the same choices as on her own shift:
 //! - the clock-in modal (`Clock In (Stage Lingerie)` / `Clock In (Keep Current Outfit)` / `Not Now`);
 //! - on stage, `[Y/E] Next Pole Move`, `[X/G] Strip / Restore Outfit` (clothed -> topless -> nude)
 //!   and `[B] Stop Lucia`.
 //!
 //! The pole prompt shows only while Jason holds LT and looks at the pole (like talking to people),
 //! and the pole scan runs only then. The *Lucia Stage Show* switch turns all of it off.
+//!
+//! At the cage she and the club's cage dancer play upstream's paired cage poses together; on the
+//! sky stage (which cannot be walked to) she walks to its foot and is put up on it, the way her own
+//! shift does, and plays her twerk moves; she is put back down when the show ends.
 //!
 //! Each pole move plays once, then she stands for *Pause Between Moves* and starts the next.
 //! Up to *Watching Men* men walk to the stage edge, play make-it-rain clips and throw bills. Every
@@ -25,7 +29,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use crate::escort::{self, NativeDanceMove, POLE_MOVES};
+use crate::escort::{self, NativeDanceMove, POLE_MOVES, TWERK_MOVES};
 use crate::extra_switches::{self, Tuning};
 use crate::math::{Vec3, joaat32};
 use crate::native_ui::KitchenChoice;
@@ -45,6 +49,8 @@ const POLE_SCAN_MS: u64 = 500;
 /// The pole as an aim target: radius around its axis and half height around its centre.
 const POLE_AIM_RADIUS_M: f32 = 0.45;
 const POLE_AIM_HALF_H_M: f32 = 2.2;
+/// How far from the cage centre Jason may look at it from.
+const CAGE_LOOK_M: f32 = 9.0;
 const MODAL_TIMEOUT_MS: u64 = 60_000;
 const WALK_TIMEOUT_MS: u64 = 15_000;
 const WALK_RETASK_MS: u64 = 3_000;
@@ -102,8 +108,68 @@ impl Strip {
     }
 }
 
+/// What she performs at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Spot {
+    Pole,
+    /// Delights Cabaret's cage, with the club's cage dancer as her partner; she stands at `stand`.
+    Cage { partner: usize, stand: Vec3, yaw: f32 },
+    /// NINE1NINE's sky stage: she is put at `stand` from its foot `base`.
+    SkyStage { stand: Vec3, yaw: f32, base: Vec3 },
+}
+
+impl Spot {
+    fn moves(self) -> usize {
+        match self {
+            Spot::Pole => POLE_MOVES.len(),
+            Spot::Cage { .. } => strip_club::DELIGHTS_CAGE_MOVE_CLIPS.len(),
+            Spot::SkyStage { .. } => TWERK_MOVES.len(),
+        }
+    }
+    /// Lucia's `(dict, clip, label)` for move `idx`.
+    fn anim(self, idx: usize) -> (u32, u32, &'static str) {
+        match self {
+            Spot::Pole => {
+                let mv = POLE_MOVES[idx % POLE_MOVES.len()];
+                (mv.resolved_dict_hash(), joaat32(mv.clip), mv.label)
+            }
+            Spot::Cage { .. } => {
+                let c = strip_club::DELIGHTS_CAGE_MOVE_CLIPS[idx % strip_club::DELIGHTS_CAGE_MOVE_CLIPS.len()];
+                (joaat32(strip_club::CAGE_DICTS[0]), joaat32(c), c)
+            }
+            Spot::SkyStage { .. } => {
+                let mv = TWERK_MOVES[idx % TWERK_MOVES.len()];
+                (mv.resolved_dict_hash(), joaat32(mv.clip), mv.label)
+            }
+        }
+    }
+    fn send_label(self) -> &'static str {
+        match self {
+            Spot::Pole => "Send Lucia to the Pole",
+            Spot::Cage { .. } => "Send Lucia to the Cage",
+            Spot::SkyStage { .. } => "Send Lucia on Stage",
+        }
+    }
+    fn next_label(self) -> &'static str {
+        match self {
+            Spot::Pole => "Next Pole Move",
+            Spot::Cage { .. } => "Next Cage Dance",
+            Spot::SkyStage { .. } => "Next Dance",
+        }
+    }
+    fn word(self) -> &'static str {
+        match self {
+            Spot::Pole => "pole",
+            Spot::Cage { .. } => "cage",
+            Spot::SkyStage { .. } => "sky stage",
+        }
+    }
+}
+
+/// Where the show is: a stage pole, the cage or the sky stage.
 #[derive(Clone, Copy, Debug)]
 struct Pole {
+    kind: Spot,
     pos: Vec3,
     floor_z: f32,
     /// Ped-centre height of the club's main floor (NaN = unknown: upstream's spots fall back to
@@ -162,6 +228,8 @@ struct Show {
     left_club_ms: u64,
     /// Lucia was in Jason's group; she is put back when she catches up.
     regroup: bool,
+    /// She was put up on the sky stage from here; she is put back when the show ends.
+    ground_return: Option<Vec3>,
     /// Restore the stage lingerie after a restore-all (the undress restore runs first).
     reapply_lingerie_ms: u64,
     rain_variant: usize,
@@ -193,6 +261,7 @@ impl Show {
             next_recruit_ms: 0,
             left_club_ms: 0,
             regroup: false,
+            ground_return: None,
             reapply_lingerie_ms: 0,
             rain_variant: 0,
             last_scan_ms: 0,
@@ -245,9 +314,9 @@ fn next_hype(hype: u32, hyped: bool) -> u32 {
     (hype + if hyped { HYPE_STEP * 2 } else { HYPE_STEP }).min(100)
 }
 
-/// The move after `idx`, wrapping.
-fn next_move(idx: usize) -> usize {
-    (idx + 1) % POLE_MOVES.len()
+/// The move after `idx` of `count`, wrapping.
+fn next_move(idx: usize, count: usize) -> usize {
+    (idx + 1) % count.max(1)
 }
 
 /// Jason has been out of the club long enough to end the show. `outside_since` is 0 while he is
@@ -324,7 +393,62 @@ fn scan_pole(st: &mut Show, player: usize, ppos: Vec3, reach_m: f32) -> Option<P
     let (pos, floor_z, _) = best?;
     let jason_below = ppos.z - PED_HALF_HEIGHT < floor_z - 0.25;
     let club_floor_z = CLUB_VENUES[venue].main_floor_ped_z.unwrap_or(if jason_below { ppos.z } else { f32::NAN });
-    Some(Pole { pos, floor_z, club_floor_z, interior: rva::get_interior_at_coords(ppos), venue })
+    Some(Pole { kind: Spot::Pole, pos, floor_z, club_floor_z, interior: rva::get_interior_at_coords(ppos), venue })
+}
+
+/// The cage or the sky stage, when Jason looks at it (LT) in that club. Fixed places: no scan.
+fn fixed_spot(player: usize, ppos: Vec3, venue: usize) -> Option<Pole> {
+    let v = &CLUB_VENUES[venue];
+    let club_floor_z = v.main_floor_ped_z.unwrap_or(ppos.z);
+    let interior = rva::get_interior_at_coords(ppos);
+    if v.id == "delights_cabaret" {
+        let c = strip_club::DELIGHTS_CAGE_CENTER;
+        if ppos.dist_2d(c) <= CAGE_LOOK_M && crate::look_target::lt_on_column(c, 1.4, 2.0) {
+            let partner = cage_dancer(player, c)?;
+            let ppos_partner = rva::entity_world_pos(partner)?;
+            let stand = cage_stand(c, ppos_partner);
+            let yaw = rva::entity_yaw(partner);
+            return Some(Pole { kind: Spot::Cage { partner, stand, yaw }, pos: c, floor_z: c.z - PED_HALF_HEIGHT, club_floor_z, interior, venue });
+        }
+    }
+    if v.id == "nine1nine" {
+        let c = strip_club::NINE1NINE_STAGE_DANCE_POS;
+        if ppos.z < c.z
+            && ppos.dist_2d(c) <= strip_club::NINE1NINE_STAGE_PROMPT_RADIUS_M + 3.0
+            && crate::look_target::lt_on_column(c, 1.5, 2.5)
+        {
+            let base = Vec3::new(c.x, c.y, ppos.z);
+            let kind = Spot::SkyStage { stand: c, yaw: strip_club::NINE1NINE_STAGE_DANCE_YAW_RAD, base };
+            return Some(Pole { kind, pos: c, floor_z: c.z - PED_HALF_HEIGHT, club_floor_z, interior, venue });
+        }
+    }
+    None
+}
+
+/// The club's cage dancer: the woman nearest the cage centre, inside it (upstream's own test).
+fn cage_dancer(player: usize, c: Vec3) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    rva::for_each_live_ped(player, |ped, pos, _| {
+        let d = pos.dist_2d(c);
+        if d <= strip_club::DELIGHTS_CAGE_PROMPT_RADIUS_M
+            && (pos.z - c.z).abs() <= 1.6
+            && !rva::is_lucia_ped(ped)
+            && rva::is_ped_female_human(ped)
+            && usable(ped)
+            && best.is_none_or(|b| d < b.1)
+        {
+            best = Some((ped, d));
+        }
+    });
+    best.map(|b| b.0)
+}
+
+/// Where Lucia stands in the cage: opposite the club's dancer across the centre, at most 1.5 m out.
+pub(crate) fn cage_stand(centre: Vec3, partner: Vec3) -> Vec3 {
+    let (dx, dy) = (centre.x - partner.x, centre.y - partner.y);
+    let len = (dx * dx + dy * dy).sqrt();
+    let (ox, oy) = if len < 0.2 { (0.8, 0.0) } else { let k = len.min(1.5) / len; (dx * k, dy * k) };
+    Vec3::new(centre.x + ox, centre.y + oy, centre.z)
 }
 
 /// A pinned-down stage pole: `(centre, deck_z)`.
@@ -440,6 +564,22 @@ unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
         return;
     };
     ARMED.store(true, Ordering::Release);
+    if let Some(v) = venue
+        && let Some(spot) = fixed_spot(player, ppos, v)
+    {
+        log_idle(st, "prompt shown (cage / sky stage)");
+        apply_prompts(st, (Some(spot.kind.send_label()), None, None));
+        if crate::prompt::poll_escort_triggered().0 {
+            unsafe { open_clock_in(st, lucia, spot, now) };
+        }
+        return;
+    }
+    if venue.is_some_and(|v| CLUB_VENUES[v].id == "delights_cabaret")
+        && ppos.dist_2d(strip_club::DELIGHTS_CAGE_CENTER) <= CAGE_LOOK_M
+        && crate::look_target::lt_on_column(strip_club::DELIGHTS_CAGE_CENTER, 1.4, 2.0)
+    {
+        log_idle(st, "looking at the cage, but no cage dancer is in it");
+    }
     if st.scanned.is_none_or(|p| p.pos.dist_2d(ppos) > t.stage_prompt_m) && now.saturating_sub(st.last_scan_ms) >= POLE_SCAN_MS {
         st.last_scan_ms = now;
         st.scanned = scan_pole(st, player, ppos, t.stage_prompt_m);
@@ -455,22 +595,28 @@ unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
         return;
     }
     log_idle(st, "prompt shown");
-    apply_prompts(st, (Some("Send Lucia to the Pole"), None, None));
+    apply_prompts(st, (Some(pole.kind.send_label()), None, None));
     if crate::prompt::poll_escort_triggered().0 {
-        st.lucia = lucia;
-        st.pole = Some(pole);
-        apply_prompts(st, (None, None, None));
-        crate::native_ui::open_club_clockin_modal(CLUB_VENUES[pole.venue].name);
-        st.phase = Phase::Modal { since_ms: now };
-        tracing::info!(
-            "intimacy[lucia_stage]: clock-in modal at {} pole ({:.2},{:.2},{:.2}) deck_z={:.2} lucia={lucia:#x}",
-            CLUB_VENUES[pole.venue].name,
-            pole.pos.x,
-            pole.pos.y,
-            pole.pos.z,
-            pole.floor_z
-        );
+        unsafe { open_clock_in(st, lucia, pole, now) };
     }
+}
+
+unsafe fn open_clock_in(st: &mut Show, lucia: usize, pole: Pole, now: u64) {
+    st.lucia = lucia;
+    st.pole = Some(pole);
+    apply_prompts(st, (None, None, None));
+    crate::native_ui::open_club_clockin_modal(CLUB_VENUES[pole.venue].name);
+    st.phase = Phase::Modal { since_ms: now };
+    tracing::info!(
+        "intimacy[lucia_stage]: clock-in modal at {} {} ({:.2},{:.2},{:.2}) floor_z={:.2} lucia={lucia:#x} spot={:?}",
+        CLUB_VENUES[pole.venue].name,
+        pole.kind.word(),
+        pole.pos.x,
+        pole.pos.y,
+        pole.pos.z,
+        pole.floor_z,
+        pole.kind
+    );
 }
 
 unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u64) {
@@ -511,7 +657,8 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
     // The club's own dancer on this pole steps off (Lucia's shift clears the stage the same way).
     let mut dancers = Vec::new();
     rva::for_each_live_ped(player, |ped, pos, _| {
-        if ped != lucia && !rva::is_lucia_ped(ped) && rva::is_ped_female_human(ped) && pos.dist_2d(pole.pos) <= 1.2 && (pos.z - PED_HALF_HEIGHT - pole.floor_z).abs() <= 0.6 {
+        if pole.kind == Spot::Pole
+            && ped != lucia && !rva::is_lucia_ped(ped) && rva::is_ped_female_human(ped) && pos.dist_2d(pole.pos) <= 1.2 && (pos.z - PED_HALF_HEIGHT - pole.floor_z).abs() <= 0.6 {
             dancers.push(ped);
         }
     });
@@ -519,6 +666,10 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
         let ok = rva::dismiss_ambient_ped_native(ped);
         tracing::info!("intimacy[lucia_stage]: club dancer {ped:#x} leaves the pole ok={ok}");
     }
+    if let Spot::Cage { partner, .. } = pole.kind {
+        unsafe { rva::set_ped_blocking_non_temp_events_locked(partner, true) };
+    }
+    st.ground_return = None;
     st.next_tip_ms = 0;
     st.next_recruit_ms = now;
     st.left_club_ms = 0;
@@ -541,7 +692,7 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
     if outfit == Outfit::StageLingerie {
         undress::request_strip(lucia, StripLevel::StageLingerie, true);
     }
-    unsafe { walk_to_pole(st, pole, now) };
+    unsafe { walk_to_spot(st, pole) };
     st.phase = Phase::Walking { since_ms: now, tasked_ms: now };
     ARMED.store(true, Ordering::Release);
     tracing::info!(
@@ -560,11 +711,57 @@ fn stand_for(pole: Pole, lucia_pos: Vec3, mv: NativeDanceMove) -> (Vec3, f32) {
     (Vec3::new(stand.x, stand.y, pole.floor_z + PED_HALF_HEIGHT), yaw)
 }
 
-unsafe fn walk_to_pole(st: &mut Show, pole: Pole, _now: u64) {
+/// Where she walks to, its heading, and how close counts as there.
+fn walk_target(pole: Pole, lucia_pos: Vec3) -> (Vec3, f32, f32) {
+    match pole.kind {
+        Spot::Pole => {
+            let (stand, yaw) = stand_for(pole, lucia_pos, POLE_MOVES[0]);
+            (stand, yaw, 0.6)
+        }
+        Spot::Cage { stand, yaw, .. } => (stand, yaw, 0.6),
+        // The platform cannot be walked to: its foot, as near as the navmesh gets.
+        Spot::SkyStage { yaw, base, .. } => (base, yaw, 3.0),
+    }
+}
+
+unsafe fn walk_to_spot(st: &mut Show, pole: Pole) {
     let Some(lpos) = rva::entity_world_pos(st.lucia) else { return };
-    let (stand, yaw) = stand_for(pole, lpos, POLE_MOVES[0]);
-    let ok = unsafe { rva::task_follow_nav_mesh_to_coord_locked(st.lucia, stand, 1.4, -1, 0.35, yaw) };
-    tracing::info!("intimacy[lucia_stage]: Lucia walks to the pole ({:.1} m) tasked={ok}", lpos.dist(stand));
+    let (to, yaw, near) = walk_target(pole, lpos);
+    let ok = unsafe { rva::task_follow_nav_mesh_to_coord_locked(st.lucia, to, 1.4, -1, near * 0.5, yaw) };
+    tracing::info!("intimacy[lucia_stage]: Lucia walks to the {} ({:.1} m) tasked={ok}", pole.kind.word(), lpos.dist(to));
+}
+
+/// She is there: the cage puts her exactly on her spot, the sky stage puts her up on it.
+unsafe fn arrive(st: &mut Show, pole: Pole) {
+    let lucia = st.lucia;
+    match pole.kind {
+        Spot::Pole => {}
+        Spot::Cage { stand, yaw, .. } => unsafe {
+            rva::clear_ped_tasks_real_locked(lucia);
+            rva::set_entity_coords_locked(lucia, stand, yaw);
+        },
+        Spot::SkyStage { stand, yaw, .. } => unsafe {
+            st.ground_return = rva::entity_world_pos(lucia);
+            rva::clear_ped_tasks_real_locked(lucia);
+            rva::set_entity_coords_locked(lucia, stand, yaw);
+            tracing::info!("intimacy[lucia_stage]: Lucia put up on the sky stage from {:?}", st.ground_return);
+        },
+    }
+}
+
+/// Stops move `idx` on her (and the cage partner).
+unsafe fn stop_move(st: &Show, pole: Pole, idx: usize) {
+    let (dict, clip, _) = pole.kind.anim(idx);
+    unsafe {
+        if usable(st.lucia) {
+            rva::stop_anim_task_locked(st.lucia, dict, clip, 0.35);
+        }
+        if let Spot::Cage { partner, .. } = pole.kind
+            && usable(partner)
+        {
+            rva::stop_anim_task_locked(partner, joaat32(strip_club::CAGE_DICTS[1]), clip, 0.35);
+        }
+    }
 }
 
 unsafe fn on_stage(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
@@ -590,7 +787,7 @@ unsafe fn on_stage(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u6
     }
     let near = inside && ppos.dist_2d(pole.pos) <= t.stage_hype_range_m;
     let dancing = matches!(st.phase, Phase::Dancing { .. });
-    let primary = if dancing { Some("Next Pole Move") } else { None };
+    let primary = if dancing { Some(pole.kind.next_label()) } else { None };
     let want = if near { (primary, Some("Strip / Restore Outfit"), Some("Stop Lucia")) } else { (None, None, None) };
     apply_prompts(st, want);
     let (p_next, p_strip, p_stop) = if near { crate::prompt::poll_escort_triggered() } else { (false, false, false) };
@@ -608,20 +805,21 @@ unsafe fn on_stage(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u6
     match st.phase {
         Phase::Walking { since_ms, tasked_ms } => {
             let lpos = rva::entity_world_pos(lucia).unwrap_or(pole.pos);
-            let (stand, _) = stand_for(pole, lpos, POLE_MOVES[0]);
-            if lpos.dist_2d(stand) <= 0.6 || now.saturating_sub(since_ms) >= WALK_TIMEOUT_MS {
+            let (to, _, near_m) = walk_target(pole, lpos);
+            if lpos.dist_2d(to) <= near_m || now.saturating_sub(since_ms) >= WALK_TIMEOUT_MS {
+                unsafe { arrive(st, pole) };
                 st.phase = Phase::Dancing { move_idx: 0, state: MoveState::Loading { since_ms: now } };
             } else if now.saturating_sub(tasked_ms) >= WALK_RETASK_MS
                 && !rva::is_ped_task_active(lucia, rva::TASK_ID_CONTROL_MOVEMENT)
             {
-                unsafe { walk_to_pole(st, pole, now) };
+                unsafe { walk_to_spot(st, pole) };
                 st.phase = Phase::Walking { since_ms, tasked_ms: now };
             }
         }
         Phase::Dancing { move_idx, state } => {
             let state = if p_next {
-                unsafe { rva::stop_anim_task_locked(lucia, POLE_MOVES[move_idx].resolved_dict_hash(), joaat32(POLE_MOVES[move_idx].clip), 0.35) };
-                st.phase = Phase::Dancing { move_idx: next_move(move_idx), state: MoveState::Loading { since_ms: now } };
+                unsafe { stop_move(st, pole, move_idx) };
+                st.phase = Phase::Dancing { move_idx: next_move(move_idx, pole.kind.moves()), state: MoveState::Loading { since_ms: now } };
                 None
             } else {
                 Some(state)
@@ -661,12 +859,12 @@ fn cycle_outfit(st: &mut Show, now: u64) {
 
 unsafe fn step_move(st: &mut Show, t: &Tuning, pole: Pole, idx: usize, state: MoveState, now: u64) {
     let lucia = st.lucia;
-    let mv = POLE_MOVES[idx];
-    let dict = mv.resolved_dict_hash();
-    let clip = joaat32(mv.clip);
+    let count = pole.kind.moves();
+    let (dict, clip, label) = pole.kind.anim(idx);
+    let partner_dict = joaat32(strip_club::CAGE_DICTS[1]);
     let skip = |st: &mut Show, why: &str| {
-        tracing::warn!("intimacy[lucia_stage]: move '{}' skipped: {why}", mv.label);
-        st.phase = Phase::Dancing { move_idx: next_move(idx), state: MoveState::Loading { since_ms: now } };
+        tracing::warn!("intimacy[lucia_stage]: move '{label}' skipped: {why}");
+        st.phase = Phase::Dancing { move_idx: next_move(idx, count), state: MoveState::Loading { since_ms: now } };
     };
     match state {
         MoveState::Loading { since_ms } => unsafe {
@@ -677,7 +875,14 @@ unsafe fn step_move(st: &mut Show, t: &Tuning, pole: Pole, idx: usize, state: Mo
                 return skip(st, "dictionary missing");
             }
             rva::request_anim_dict_locked(dict);
-            if !rva::has_anim_dict_loaded_locked(dict) {
+            let partner = match pole.kind {
+                Spot::Cage { partner, .. } if usable(partner) && rva::does_anim_dict_exist_locked(partner_dict) => {
+                    rva::request_anim_dict_locked(partner_dict);
+                    Some(partner)
+                }
+                _ => None,
+            };
+            if !rva::has_anim_dict_loaded_locked(dict) || partner.is_some_and(|_| !rva::has_anim_dict_loaded_locked(partner_dict)) {
                 if now.saturating_sub(since_ms) > DICT_TIMEOUT_MS {
                     skip(st, "dictionary did not load");
                 }
@@ -687,6 +892,19 @@ unsafe fn step_move(st: &mut Show, t: &Tuning, pole: Pole, idx: usize, state: Mo
             if clip_ptr == 0 {
                 return skip(st, "clip missing");
             }
+            if pole.kind != Spot::Pole {
+                // Cage and sky stage: in place, where she was put. Never LOOPING (plays once).
+                let ok = rva::task_scripted_anim_locked(lucia, dict, clip, -1, 0, 0, 0.28, 0.35).is_some();
+                let partner_ok = partner.map(|p| rva::task_scripted_anim_locked(p, partner_dict, clip, -1, 0, 0, 0.28, 0.35).is_some());
+                if ok {
+                    tracing::info!("intimacy[lucia_stage]: {} move {idx} '{label}' (partner: {partner_ok:?})", pole.kind.word());
+                    st.phase = Phase::Dancing { move_idx: idx, state: MoveState::Playing { since_ms: now } };
+                } else {
+                    skip(st, "TASK_SCRIPTED_ANIMATION refused");
+                }
+                return;
+            }
+            let mv = POLE_MOVES[idx % POLE_MOVES.len()];
             let lpos = rva::entity_world_pos(lucia).unwrap_or(pole.pos);
             let (_, stand_yaw) = stand_for(pole, lpos, mv);
             let mover = rva::clip_initial_mover_pos_locked(clip_ptr);
@@ -717,15 +935,15 @@ unsafe fn step_move(st: &mut Show, t: &Tuning, pole: Pole, idx: usize, state: Mo
             let ended = age >= MOVE_MIN_MS && !unsafe { rva::is_script_task_active_locked(lucia, TASK_ID_SCRIPTED_ANIM) };
             if ended || age >= MOVE_MAX_MS {
                 if !ended {
-                    unsafe { rva::stop_anim_task_locked(lucia, dict, clip, 0.35) };
+                    unsafe { stop_move(st, pole, idx) };
                 }
-                tracing::info!("intimacy[lucia_stage]: move '{}' ended after {age} ms; next in {} ms", mv.label, t.stage_pause_ms);
+                tracing::info!("intimacy[lucia_stage]: move '{label}' ended after {age} ms; next in {} ms", t.stage_pause_ms);
                 st.phase = Phase::Dancing { move_idx: idx, state: MoveState::Resting { until_ms: now + t.stage_pause_ms } };
             }
         }
         MoveState::Resting { until_ms } => {
             if now >= until_ms {
-                st.phase = Phase::Dancing { move_idx: next_move(idx), state: MoveState::Loading { since_ms: now } };
+                st.phase = Phase::Dancing { move_idx: next_move(idx, count), state: MoveState::Loading { since_ms: now } };
             }
         }
     }
@@ -877,11 +1095,13 @@ unsafe fn release(m: Man) {
 /// left, so she runs after him; otherwise she is handed back at once.
 unsafe fn end_show(st: &mut Show, now: u64, why: &str, run_after: bool) {
     let lucia = st.lucia;
-    if let Phase::Dancing { move_idx, .. } = st.phase {
-        let mv = POLE_MOVES[move_idx];
-        if usable(lucia) {
-            unsafe { rva::stop_anim_task_locked(lucia, mv.resolved_dict_hash(), joaat32(mv.clip), 0.35) };
-        }
+    if let (Phase::Dancing { move_idx, .. }, Some(pole)) = (st.phase, st.pole) {
+        unsafe { stop_move(st, pole, move_idx) };
+    }
+    if let Some(Pole { kind: Spot::Cage { partner, .. }, .. }) = st.pole
+        && rva::is_ped_live(partner)
+    {
+        unsafe { rva::set_ped_blocking_non_temp_events_locked(partner, false) };
     }
     for m in std::mem::take(&mut st.crowd) {
         unsafe { release(m) };
@@ -892,6 +1112,10 @@ unsafe fn end_show(st: &mut Show, now: u64, why: &str, run_after: bool) {
     if was_on_stage && usable(lucia) {
         undress::request_restore_ped(lucia);
         unsafe { rva::clear_ped_tasks_real_locked(lucia) };
+        // Down from the sky stage, where she went up.
+        if let Some(back) = st.ground_return.take() {
+            unsafe { rva::set_entity_coords_locked(lucia, back, rva::entity_yaw(lucia)) };
+        }
     }
     st.reapply_lingerie_ms = 0;
     if was_on_stage {
@@ -980,10 +1204,24 @@ mod tests {
         let mut seen = vec![false; POLE_MOVES.len()];
         for _ in 0..POLE_MOVES.len() {
             seen[idx] = true;
-            idx = next_move(idx);
+            idx = next_move(idx, POLE_MOVES.len());
         }
         assert!(seen.iter().all(|s| *s));
         assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn she_stands_opposite_the_cage_dancer_at_most_one_and_a_half_metres_out() {
+        let c = Vec3::new(10.0, 20.0, 8.0);
+        let s = cage_stand(c, Vec3::new(9.0, 20.0, 8.0));
+        assert!((s.x - 11.0).abs() < 1e-4 && (s.y - 20.0).abs() < 1e-4 && s.z == 8.0);
+        let far = cage_stand(c, Vec3::new(10.0, 16.0, 8.0));
+        assert!((far.y - 21.5).abs() < 1e-4);
+        // A dancer right on the centre: a fixed side.
+        let mid = cage_stand(c, c);
+        assert!((mid.x - 10.8).abs() < 1e-4);
+        assert_eq!(next_move(2, 3), 0);
+        assert_eq!(next_move(0, 0), 0);
     }
 
     #[test]
