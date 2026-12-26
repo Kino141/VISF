@@ -57,6 +57,39 @@ pub extern "C" fn bbc_sdk_frame_release_v1(f:Option<bbc_mods::frame::ReleaseFn>)
     bbc_mods::frame::ready() && f.is_some_and(bbc_mods::frame::register_release)
 }
 
+// KINOS: services for the fork's add-on DLLs (`mods\ragdoll.dll`), see `intimacy/src/addon_api.rs`.
+// All but lt_held / toast must be called from a `bbc_sdk_script_frame_v1` callback.
+fn addon_str<'a>(p: *const u8, len: usize) -> Option<&'a str> {
+    (!p.is_null()).then(|| unsafe { std::slice::from_raw_parts(p, len) }).and_then(|b| std::str::from_utf8(b).ok())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_lt_held_v1() -> bool { intimacy::addon_api::lt_held() }
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_lt_ped_v1(reach_m: f32) -> usize { intimacy::addon_api::lt_ped(reach_m) }
+/// `label` null = take the prompt down. True = the `[Y]` prompt is ours and up.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_y_prompt_v1(label: *const u8, len: usize) -> bool { intimacy::addon_api::y_prompt(addon_str(label, len)) }
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_y_pressed_v1() -> bool { intimacy::addon_api::y_pressed() }
+/// Copies why the prompt is down into `buf`; returns the length written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_why_not_v1(buf: *mut u8, cap: usize) -> usize {
+    if buf.is_null() { return 0; }
+    intimacy::addon_api::why_not(unsafe { std::slice::from_raw_parts_mut(buf, cap) })
+}
+/// Writes the ped's 16-byte native entity ref to `out`; false if it is not a live ped.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_ped_ref_v1(ped: usize, out: *mut [u64; 2]) -> bool {
+    match intimacy::addon_api::ped_ref(ped) {
+        Some(r) if !out.is_null() => { unsafe { *out = r.0 }; true }
+        _ => false,
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_toast_v1(title: *const u8, tlen: usize, body: *const u8, blen: usize, secs: f32) {
+    if let (Some(t), Some(b)) = (addon_str(title, tlen), addon_str(body, blen)) { intimacy::addon_api::toast(t, b, secs) }
+}
+
 /// ABI extension for resident add-ons. Calls are serialized on the active script frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn bbc_sdk_script_frame_v1(f: Option<bbc_mods::frame::Callback>) -> i32 {

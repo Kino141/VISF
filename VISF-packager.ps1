@@ -2,7 +2,7 @@
 #   Full:      .\VISF-packager.ps1 --label <label> --version <version> [--no-deploy]
 #              tests, release build, dist folder + zip, then deploys DLLs and the climax folder.
 #   DLLs only: .\VISF-packager.ps1 --deploy-dll-only   (or -DeployDLLOnly)
-#              release build and copy the three DLLs to the game. No tests, dist, label or version.
+#              release build and copy the four DLLs to the game. No tests, dist, label or version.
 # Named only (-Label x) or --label x; nothing binds by position.
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -24,6 +24,8 @@ $dlls = [ordered]@{
     'bbc_mods.dll'  = "$path\payload\target\release\bbc_mods.dll"
     'xinput1_4.dll' = "$path\loader\target\release\xinput1_4.dll"
     'vi_body.dll'   = "$path\mods\vi-body\target\release\vi_body.dll"
+    # Fork add-on (LT+Y Knock Down, testing); delete it from the game's mods\ to remove it.
+    'ragdoll.dll'   = "$path\mods\ragdoll\target\release\ragdoll.dll"
 }
 
 for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
@@ -51,6 +53,7 @@ function Build-Release {
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\loader\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\payload\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\vi-body\Cargo.toml")
+    Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\ragdoll\Cargo.toml")
 }
 
 # Copies each DLL from $SourceDir (or from its cargo output when $SourceDir is empty) to the game,
@@ -88,6 +91,7 @@ if ([string]::IsNullOrWhiteSpace($Label) -or [string]::IsNullOrWhiteSpace($Versi
 
 Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\intimacy\Cargo.toml")
 Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\vi-body\Cargo.toml")
+Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\ragdoll\Cargo.toml")
 Invoke-Cargo @('clippy', '--manifest-path', "$path\payload\Cargo.toml")
 Build-Release
 

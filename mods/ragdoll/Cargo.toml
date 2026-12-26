@@ -1,0 +1,22 @@
+# Kino141 fork add-on: LT+Y Knock Down (testing) as its own DLL, `mods\ragdoll.dll`.
+[workspace]
+
+[package]
+name = "ragdoll"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "VISF add-on: hold LT, look at a person, press Y and they ragdoll (testing)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
