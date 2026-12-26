@@ -2795,7 +2795,9 @@ unsafe fn pump_guest_locked(
                         && !escort_busy
                         && !is_on_mission()
                         && ((pveh.is_some() && pveh == mveh)
-                            || (pveh.is_none() && mveh.is_none() && dist <= LIVE_PARTNER_PROMPT_DIST_M));
+                            || (pveh.is_none() && mveh.is_none() && dist <= LIVE_PARTNER_PROMPT_DIST_M
+                                // KINOS: on foot, only while LT is held on the other lead (look_target.rs).
+                                && crate::look_target::lt_on_ped(mpos)));
                     if can_interact {
                         keep_work = true;
                         let player_yaw = crate::rva::entity_yaw(player);

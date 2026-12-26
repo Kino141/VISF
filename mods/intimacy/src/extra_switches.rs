@@ -84,6 +84,8 @@ pub struct Tuning {
     pub arrange_girl_pay: (u32, u32),
 
     // [lucia_stage] (`lucia_stage.rs`: playing Jason, Lucia dances on a club pole)
+    /// The whole stage show (prompt, scan, show).
+    pub stage_enabled: bool,
     /// How close Jason must be to a stage pole for `Send Lucia to the Pole`.
     pub stage_prompt_m: f32,
     /// How long she stands after a move before the next one.
@@ -266,6 +268,7 @@ impl Tuning {
         arrange_lucia_pay: (300, 900),
         arrange_girl_pay: (200, 600),
 
+        stage_enabled: true,
         stage_prompt_m: 2.0,
         stage_pause_ms: 5_000,
         stage_men: 4,
@@ -565,6 +568,7 @@ rows! {
     slider ARR_GIRL_MIN, "arrange", "lucia_offers_girl_min", "Lucia Offers a Girl (min)", "", 0, 10000, 10, USD, 1.0, D.arrange_girl_pay.0 as i32;
     slider ARR_GIRL_MAX, "arrange", "lucia_offers_girl_max", "Lucia Offers a Girl (max)", "", 0, 10000, 10, USD, 1.0, D.arrange_girl_pay.1 as i32;
 
+    switch STAGE_ENABLED, "lucia_stage", "enabled", "Lucia Stage Show", "Playing Jason in a strip club with Lucia: hold LT and look at a stage pole to send her up. Off: no prompt, no pole scan.", D.stage_enabled;
     slider STAGE_PROMPT, "lucia_stage", "prompt_distance", "Pole Prompt Distance", "Playing Jason in a strip club with Lucia: how close to a stage pole you must be for Send Lucia to the Pole.", 100, 320, 10, " cm", 100.0, pc(D.stage_prompt_m);
     slider STAGE_PAUSE, "lucia_stage", "pause_ms", "Pause Between Moves", "After each pole move ends she stands this long, then starts the next.", 0, 30000, 500, MS, 1.0, n(D.stage_pause_ms);
     slider STAGE_MEN, "lucia_stage", "watching_men", "Watching Men", "Men who come to the stage edge and throw bills. 0 = no crowd, so no tips.", 0, 4, 1, "", 1.0, D.stage_men as i32;
@@ -801,6 +805,7 @@ pub fn get() -> Tuning {
         arrange_lucia_pay: usd(&ARR_LUCIA_MIN, &ARR_LUCIA_MAX),
         arrange_girl_pay: usd(&ARR_GIRL_MIN, &ARR_GIRL_MAX),
 
+        stage_enabled: on(&STAGE_ENABLED),
         stage_prompt_m: frac(&STAGE_PROMPT),
         stage_pause_ms: ms(&STAGE_PAUSE),
         stage_men: v(&STAGE_MEN).max(0) as u32,

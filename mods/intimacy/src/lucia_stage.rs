@@ -4,6 +4,9 @@
 //! - on stage, `[Y/E] Next Pole Move`, `[X/G] Strip / Restore Outfit` (clothed -> topless -> nude)
 //!   and `[B] Stop Lucia`.
 //!
+//! The pole prompt shows only while Jason holds LT and looks at the pole (like talking to people),
+//! and the pole scan runs only then. The *Lucia Stage Show* switch turns all of it off.
+//!
 //! Each pole move plays once, then she stands for *Pause Between Moves* and starts the next.
 //! Up to *Watching Men* men walk to the stage edge, play make-it-rain clips and throw bills. Every
 //! *Tip Every* she earns a stage tip into the wallet (upstream's shift formula, scaled to *Tip
@@ -37,7 +40,11 @@ const PED_HALF_HEIGHT: f32 = 0.965;
 const LUCIA_NEAR_M: f32 = 15.0;
 /// How often the idle check runs while Jason is not in a club with Lucia.
 const IDLE_CHECK_MS: u64 = 600;
-const POLE_SCAN_MS: u64 = 250;
+/// How often the pole scan runs while LT is held (it casts ~100 rays).
+const POLE_SCAN_MS: u64 = 500;
+/// The pole as an aim target: radius around its axis and half height around its centre.
+const POLE_AIM_RADIUS_M: f32 = 0.45;
+const POLE_AIM_HALF_H_M: f32 = 2.2;
 const MODAL_TIMEOUT_MS: u64 = 60_000;
 const WALK_TIMEOUT_MS: u64 = 15_000;
 const WALK_RETASK_MS: u64 = 3_000;
@@ -210,7 +217,9 @@ static CROWD: [AtomicUsize; MAX_STAGE_CROWD] = [const { AtomicUsize::new(0) }; M
 
 /// The pump has work this frame.
 pub(crate) fn has_script_work() -> bool {
-    ARMED.load(Ordering::Acquire) || crate::now_ms() >= NEXT_IDLE_CHECK_MS.load(Ordering::Acquire)
+    ARMED.load(Ordering::Acquire)
+        || crate::look_target::held()
+        || crate::now_ms() >= NEXT_IDLE_CHECK_MS.load(Ordering::Acquire)
 }
 
 /// Our prompts are on screen: Jason's patron offers wait.
@@ -326,6 +335,17 @@ pub(crate) unsafe fn pump_script_thread_locked(now: u64) {
         disarm(now);
         return;
     };
+    if !t.stage_enabled {
+        // Switched off: end any show and hand her back where she stands.
+        match st.phase {
+            Phase::Idle => {}
+            Phase::Running { .. } => unsafe { hand_back(&mut st) },
+            _ => unsafe { end_show(&mut st, now, "Lucia Stage Show switched off", false) },
+        }
+        apply_prompts(&mut st, (None, None, None));
+        disarm(now);
+        return;
+    }
     match st.phase {
         Phase::Idle => unsafe { idle(&mut st, &t, player, ppos, now) },
         Phase::Modal { since_ms } => unsafe { modal(&mut st, player, ppos, since_ms, now) },
@@ -348,6 +368,13 @@ fn disarm(now: u64) {
 }
 
 unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
+    // Nothing is scanned until Jason holds LT.
+    if !crate::look_target::held() {
+        st.scanned = None;
+        apply_prompts(st, (None, None, None));
+        disarm(now);
+        return;
+    }
     let venue = strip_club::detect_current_club_venue(ppos);
     let lucia = find_lucia(player, ppos);
     let reason = if rva::ped_current_vehicle(player).is_some() {
@@ -374,7 +401,7 @@ unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
         return;
     };
     ARMED.store(true, Ordering::Release);
-    if now.saturating_sub(st.last_scan_ms) >= POLE_SCAN_MS {
+    if st.scanned.is_none_or(|p| p.pos.dist_2d(ppos) > t.stage_prompt_m) && now.saturating_sub(st.last_scan_ms) >= POLE_SCAN_MS {
         st.last_scan_ms = now;
         st.scanned = scan_pole(st, ppos, t.stage_prompt_m);
     }
@@ -383,6 +410,11 @@ unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
         apply_prompts(st, (None, None, None));
         return;
     };
+    if !crate::look_target::lt_on_column(pole.pos, POLE_AIM_RADIUS_M, POLE_AIM_HALF_H_M) {
+        log_idle(st, "holding LT, not looking at the pole");
+        apply_prompts(st, (None, None, None));
+        return;
+    }
     log_idle(st, "prompt shown");
     apply_prompts(st, (Some("Send Lucia to the Pole"), None, None));
     if crate::prompt::poll_escort_triggered().0 {
