@@ -161,6 +161,8 @@ struct Show {
     last_scan_ms: u64,
     scanned: Option<Pole>,
     scan_cache: Vec<(Vec3, f32, f32)>,
+    /// The last idle gate logged (only changes are logged).
+    idle_reason: &'static str,
     /// The prompts last applied (primary, secondary, cancel).
     shown: (Option<&'static str>, Option<&'static str>, Option<&'static str>),
 }
@@ -187,6 +189,7 @@ impl Show {
             last_scan_ms: 0,
             scanned: None,
             scan_cache: Vec::new(),
+            idle_reason: "",
             shown: (None, None, None),
         }
     }
@@ -319,15 +322,40 @@ pub(crate) unsafe fn pump_script_thread_locked(now: u64) {
     }
 }
 
+/// Logs why the pole prompt is (not) showing, once per change.
+fn log_idle(st: &mut Show, reason: &'static str) {
+    if st.idle_reason != reason {
+        st.idle_reason = reason;
+        tracing::info!("intimacy[lucia_stage]: in a club as Jason: {reason}");
+    }
+}
+
 fn disarm(now: u64) {
     ARMED.store(false, Ordering::Release);
     NEXT_IDLE_CHECK_MS.store(now + IDLE_CHECK_MS, Ordering::Release);
 }
 
 unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
-    let free = rva::ped_current_vehicle(player).is_none() && !crate::is_scene_active() && !crate::native_ui::is_modal_open();
-    let lucia = if free && strip_club::detect_current_club_venue(ppos).is_some() { find_lucia(player, ppos) } else { None };
+    let venue = strip_club::detect_current_club_venue(ppos);
+    let lucia = find_lucia(player, ppos);
+    let reason = if rva::ped_current_vehicle(player).is_some() {
+        "Jason is in a vehicle"
+    } else if crate::is_scene_active() {
+        "a scene is running"
+    } else if crate::native_ui::is_modal_open() {
+        "a modal is open"
+    } else if venue.is_none() {
+        "not in a supported club"
+    } else if lucia.is_none() {
+        "Lucia is not within 15 m"
+    } else {
+        ""
+    };
+    let lucia = lucia.filter(|_| reason.is_empty());
     let Some(lucia) = lucia else {
+        if venue.is_some() {
+            log_idle(st, reason);
+        }
         st.scanned = None;
         apply_prompts(st, (None, None, None));
         disarm(now);
@@ -339,9 +367,11 @@ unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
         st.scanned = scan_pole(st, ppos, t.stage_prompt_m);
     }
     let Some(pole) = st.scanned else {
+        log_idle(st, "no stage pole within Pole Prompt Distance");
         apply_prompts(st, (None, None, None));
         return;
     };
+    log_idle(st, "prompt shown");
     apply_prompts(st, (Some("Send Lucia to the Pole"), None, None));
     if crate::prompt::poll_escort_triggered().0 {
         st.lucia = lucia;

@@ -1065,6 +1065,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64, focused: Option<&focus::Tar
     if st.phase == FlirtPhase::Idle {
         let Some(candidate) = focused.filter(|target| {
             st.focus_requested && !crate::native_ui::is_modal_open()
+                // KINOS: Lucia's stage show prompts share this row (prompt.rs hides them under Flirt).
+                && !crate::lucia_stage::owns_prompts()
                 && eligible_target(target, &mut st.cooldowns, now_ms)
         }) else {
             if st.prompt_handle.is_some() && !crate::prompt::hide_flirt_prompt() {
