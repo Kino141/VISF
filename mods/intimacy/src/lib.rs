@@ -3091,6 +3091,8 @@ fn register_switches() {
         get: camera::enabled,
         set: camera::set_enabled,
     });
+    // KINOS: Arranged Scenes: Just Watch, right under the scene camera (`fork_settings.rs`).
+    fork_settings::register_arrange_watch();
     register(Switch {
         group: "Intimacy",
         key: "intimacy.scene_toasts",
