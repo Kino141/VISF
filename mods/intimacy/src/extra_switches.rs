@@ -102,6 +102,14 @@ pub struct Tuning {
     /// How close to the pole counts as Jason hyping her.
     pub stage_hype_range_m: f32,
 
+    // [ragdoll] (`ragdoll.rs`: testing)
+    /// LT+Y Knock Down: hold LT, look at a person, Y knocks them down.
+    pub ragdoll_enabled: bool,
+    /// `TASK_KNOCKED_OUT`'s type argument (0..2).
+    pub ragdoll_type: u32,
+    /// How long they stay down (0 = the game's own length).
+    pub ragdoll_length_ms: u64,
+
     // [cash_menu]
     /// Relationship menu (D-pad Right): Jason and Lucia give each other cash.
     pub cash_menu: bool,
@@ -276,6 +284,10 @@ impl Tuning {
         stage_tip_usd: 75,
         stage_hype_bonus: 0.5,
         stage_hype_range_m: 4.0,
+
+        ragdoll_enabled: false,
+        ragdoll_type: 0,
+        ragdoll_length_ms: 0,
 
         cash_menu: true,
         cash_step_usd: 100,
@@ -642,6 +654,9 @@ rows! {
     slider CROWD_PER_SEC, "sex_crowd", "join_per_second", "Join Per Second", "Most who join in one second.", 1, 6, 1, "", 1.0, D.crowd_per_second as i32;
     choice CROWD_SPEED, "sex_crowd", "approach_speed", "They Come Over By", "", WALK_JOG_SPRINT, r(D.crowd_speed) - 1;
     switch CROWD_PLAYER, "sex_crowd", "player_scenes", "Crowd at Your Scenes", "", D.crowd_player_scenes;
+    switch RAGDOLL_ENABLED, "ragdoll", "enabled", "LT+Y Knock Down", "Testing. Hold LT, look at a person within 10 m, press Y: they ragdoll (the game's knock-out). Off: no prompt, no scan, no calls. Every other prompt comes first.", D.ragdoll_enabled;
+    choice RAGDOLL_TYPE, "ragdoll", "type", "Knock-Out Type", "The game's knock-out type argument; try each and see which falls best.", &["Type 0", "Type 1", "Type 2"], D.ragdoll_type as i32;
+    slider RAGDOLL_LENGTH, "ragdoll", "length_ms", "Down For", "How long they stay down. 0 = the game's own length (about 4 s).", 0, 15000, 500, MS, 1.0, D.ragdoll_length_ms as i32;
     switch CROWD_NPC, "sex_crowd", "npc_scenes", "Crowd at NPC Scenes", "", D.crowd_npc_scenes;
 }
 
@@ -656,6 +671,7 @@ fn tab(section: &str) -> &'static str {
         "lucia_earns" => "Lucia Earns",
         "arrange" => "Arrange",
         "lucia_stage" => "Lucia Stage Show",
+        "ragdoll" => "Ragdoll (Testing)",
         "cash_menu" => "Cash Menu",
         "quick_start" => "Quick Start",
         "strip" => "Strip",
@@ -813,6 +829,10 @@ pub fn get() -> Tuning {
         stage_tip_usd: x.stage_tip_usd.unwrap_or(v(&STAGE_TIP_USD).max(0) as u32),
         stage_hype_bonus: frac(&STAGE_HYPE_BONUS),
         stage_hype_range_m: f(&STAGE_HYPE_RANGE),
+
+        ragdoll_enabled: on(&RAGDOLL_ENABLED),
+        ragdoll_type: v(&RAGDOLL_TYPE).clamp(0, 2) as u32,
+        ragdoll_length_ms: ms(&RAGDOLL_LENGTH).min(15_000),
 
         cash_menu: on(&CASH_MENU),
         cash_step_usd: v(&CASH_STEP).max(1) as u32,

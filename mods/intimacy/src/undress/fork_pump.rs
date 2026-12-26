@@ -11,6 +11,7 @@ pub(super) fn has_work() -> bool {
         || crate::cheer::has_script_work()
         || crate::npc_sex::has_script_work()
         || crate::lucia_stage::has_script_work()
+        || crate::ragdoll::has_script_work()
 }
 
 /// Runs each module that has work.
@@ -39,6 +40,9 @@ pub(super) unsafe fn pump_locked(now_ms: u64) {
         }
         if crate::lucia_stage::has_script_work() {
             crate::lucia_stage::pump_script_thread_locked(now_ms);
+        }
+        if crate::ragdoll::has_script_work() {
+            crate::ragdoll::pump_script_thread_locked(now_ms);
         }
     }
 }
