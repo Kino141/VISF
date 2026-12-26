@@ -1547,7 +1547,8 @@ pub(crate) fn scan_nearby_stripper_pole(
     snapped_cache: &mut Vec<(Vec3, f32, f32)>,
 ) -> Option<StripperPoleTarget> {
     let indoors = get_interior_at_coords(player_pos) != 0;
-    let on_shift = crate::strip_club::is_on_shift();
+    // KINOS: Jason's scan for Lucia's stage show also finds club stage poles (lucia_stage.rs).
+    let on_shift = crate::strip_club::is_on_shift() || crate::lucia_stage::scanning_for_jason();
     if !indoors || !on_shift {
         snapped_cache.clear();
     }

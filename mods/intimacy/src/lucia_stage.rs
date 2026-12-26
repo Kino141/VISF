@@ -201,6 +201,10 @@ static ARMED: AtomicBool = AtomicBool::new(false);
 /// Our prompts are on screen: Jason's patron prompts stand down (`strip_club.rs`).
 static OWNS_PROMPTS: AtomicBool = AtomicBool::new(false);
 static NEXT_IDLE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
+/// Set during Jason's pole scan: `escort::scan_nearby_stripper_pole` then also runs its physical
+/// stage-pole probe, which it otherwise does only on Lucia's shift (club stage poles are part of the
+/// interior, not props the entity scan sees).
+static SCANNING: AtomicBool = AtomicBool::new(false);
 /// Up to four men in the stage crowd (for `witness::can_be_tasked`).
 static CROWD: [AtomicUsize; MAX_STAGE_CROWD] = [const { AtomicUsize::new(0) }; MAX_STAGE_CROWD];
 
@@ -212,6 +216,11 @@ pub(crate) fn has_script_work() -> bool {
 /// Our prompts are on screen: Jason's patron offers wait.
 pub(crate) fn owns_prompts() -> bool {
     OWNS_PROMPTS.load(Ordering::Acquire)
+}
+
+/// Jason's pole scan is running (see `SCANNING`).
+pub(crate) fn scanning_for_jason() -> bool {
+    SCANNING.load(Ordering::Acquire)
 }
 
 /// `ped` stands in the stage crowd.
@@ -273,7 +282,10 @@ fn find_lucia(player: usize, ppos: Vec3) -> Option<usize> {
 /// A stage pole within `reach_m` of Jason in a supported club.
 fn scan_pole(st: &mut Show, ppos: Vec3, reach_m: f32) -> Option<Pole> {
     let venue = strip_club::detect_current_club_venue(ppos)?;
-    let target = escort::scan_nearby_stripper_pole(ppos, &mut st.scan_cache)?;
+    SCANNING.store(true, Ordering::Release);
+    let target = escort::scan_nearby_stripper_pole(ppos, &mut st.scan_cache);
+    SCANNING.store(false, Ordering::Release);
+    let target = target?;
     if target.dist_2d > reach_m {
         return None;
     }
