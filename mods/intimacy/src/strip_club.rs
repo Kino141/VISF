@@ -317,8 +317,8 @@ pub const CLUB_VENUES: &[ClubVenue] = &[
 const PED_STANDING_HALF_HEIGHT: f32 = 0.965;
 const PATRON_OFFER_RANGE_M: f32 = 2.85;
 const VIP_BOOTH_SCAN_RADIUS_M: f32 = 45.0;
-const STAGE_CROWD_SCAN_RADIUS_M: f32 = 26.0;
-const MAX_STAGE_CROWD: usize = 4;
+pub(crate) const STAGE_CROWD_SCAN_RADIUS_M: f32 = 26.0;
+pub(crate) const MAX_STAGE_CROWD: usize = 4;
 const LEAVE_CLUB_GRACE_MS: u64 = 6_500;
 
 /// Native fade-to-black timings for immersive private VIP booth entry & return transitions.
@@ -493,12 +493,12 @@ const LAP_DANCE_MOVES: &[PairedLapMove] = &[
 
 /// Verified Jack of Hearts standing patron "Make It Rain" & cheering clips (`anim.rpf`).
 #[derive(Clone, Copy)]
-struct CrowdRainClip {
-    dict: &'static str,
-    clip: &'static str,
+pub(crate) struct CrowdRainClip {
+    pub(crate) dict: &'static str,
+    pub(crate) clip: &'static str,
 }
 
-const CROWD_RAIN_CLIPS: &[CrowdRainClip] = &[
+pub(crate) const CROWD_RAIN_CLIPS: &[CrowdRainClip] = &[
     CrowdRainClip {
         dict: "ambient@scenarios@lite@stand@joh@makeitrain@near@male_a@average@idles@idle_prop",
         clip: "idle_g",
@@ -1026,7 +1026,7 @@ pub(crate) fn surrounding_floor_z_for_stage_spot(
 /// Returns `true` when a watching male patron's ped-center `ped_z` is standing on the lower main
 /// club floor (strictly OFF the active raised stage deck and not on the 2nd floor).
 #[inline]
-fn is_patron_on_lower_floor(ped_z: f32, active_stage_floor_z: f32, club_floor_z: f32) -> bool {
+pub(crate) fn is_patron_on_lower_floor(ped_z: f32, active_stage_floor_z: f32, club_floor_z: f32) -> bool {
     let stage_ped_cutoff = if active_stage_floor_z.is_finite() && active_stage_floor_z > -100.0 {
         active_stage_floor_z + PED_STANDING_HALF_HEIGHT - 0.22
     } else {
@@ -1291,7 +1291,7 @@ pub(crate) fn match_venue_by_arch_or_pos(
     CLUB_VENUES.iter().position(|v| v.arch_key == ak)
 }
 
-fn detect_current_club_venue(ppos: Vec3) -> Option<usize> {
+pub(crate) fn detect_current_club_venue(ppos: Vec3) -> Option<usize> {
     let handle = get_interior_at_coords(ppos);
     if handle == 0 {
         return None;
@@ -1709,7 +1709,7 @@ unsafe fn clear_booth_seat_ambient_peds_locked(
 /// stage drop-off edge onto the lower main club floor (`main_floor_surface_z`), placing all crowd
 /// watch slots STRICTLY OFF THE STAGE so male patrons stand around the stage edge and throw cash
 /// up onto the stage instead of climbing onto it.
-fn compute_crowd_watch_slots(pole_pos: Vec3, stage_floor_z: f32, club_floor_z: f32) -> [Vec3; MAX_STAGE_CROWD] {
+pub(crate) fn compute_crowd_watch_slots(pole_pos: Vec3, stage_floor_z: f32, club_floor_z: f32) -> [Vec3; MAX_STAGE_CROWD] {
     let main_surface_z = if club_floor_z.is_finite() && club_floor_z > -100.0 && club_floor_z < stage_floor_z + 0.80 {
         club_floor_z - PED_STANDING_HALF_HEIGHT
     } else {
@@ -1803,7 +1803,7 @@ fn compute_crowd_watch_slots(pole_pos: Vec3, stage_floor_z: f32, club_floor_z: f
 
 /// Returns a patron's right-hand world position (`SKEL_R_Hand`) for throwing 3D dollar bills,
 /// falling back to a chest-forward offset if the bone read is momentarily unavailable.
-fn patron_hand_throw_origin(ped: usize, target_pos: Vec3) -> Option<Vec3> {
+pub(crate) fn patron_hand_throw_origin(ped: usize, target_pos: Vec3) -> Option<Vec3> {
     if let Some(hand) = entity_bone_world_pos(ped, joaat32("SKEL_R_Hand")) {
         return Some(hand);
     }
@@ -2278,6 +2278,10 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, 
             .unwrap_or(false);
         if lucia_active {
             request_abort("protagonist changed or dead");
+        }
+        // KINOS: Lucia's stage show prompts are up, so Jason's patron offers wait (lucia_stage.rs).
+        if crate::lucia_stage::owns_prompts() {
+            return;
         }
         return patron::tick(player, ppos, in_veh, game_foreground, game_paused, scene_active, now, input);
     }

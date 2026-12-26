@@ -161,32 +161,32 @@ const STRIPPER_POLE_KEYS: &[u64] = &[
 
 /// Verified native in-game animation move definition (`dict_name` + `clip_name` from `anim.rpf` / `story000.rpf`).
 #[derive(Clone, Copy)]
-struct NativeDanceMove {
-    label: &'static str,
-    dict: &'static str,
+pub(crate) struct NativeDanceMove {
+    pub(crate) label: &'static str,
+    pub(crate) dict: &'static str,
     /// Optional pre-resolved 32-bit `fwAnimManager` dictionary hash (`0` = compute `joaat32(dict)`).
-    dict_hash_override: u32,
-    clip: &'static str,
-    looping: bool,
+    pub(crate) dict_hash_override: u32,
+    pub(crate) clip: &'static str,
+    pub(crate) looping: bool,
     /// Optional pole cylinder base `(x, y, floor_z)` in this clip's authored scene space when the
     /// scene origin is offset from the pole (e.g. `scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction`
     /// in Crosstown Story Apartment `nm16_apt_1_gfa_bespoke`, where `S_world = (-468.140, 1237.740, 8.850)`
     /// at `0°` yaw and the pole base sits at `(-469.003, 1240.586, 7.097)` -> `(-0.863, +2.846, -1.753)`).
     /// When `Some([px, py, pz])`, `compute_native_pole_origin` places `origin_pos = pole_pos - R(scene_yaw) * P_local`
     /// with `ANIM_FLAG_EXTRACT_INITIAL_OFFSET` so the authored pole maps dead-center onto any pole in the world.
-    scene_pole_local: Option<[f32; 3]>,
+    pub(crate) scene_pole_local: Option<[f32; 3]>,
     /// Measured local `(right, fwd)` coordinates in Lucia's frame where this clip's gripping
     /// hand(s) hold the virtual pole; used only when a clip lacks a pole-local authored mover.
-    grip_right: f32,
-    grip_fwd: f32,
+    pub(crate) grip_right: f32,
+    pub(crate) grip_fwd: f32,
     /// Measured vertical Z offset applied on top of `floor_z + PED_STANDING_HALF_HEIGHT` on frame 0
     /// so each clip lands flush on the stage deck without mid-air spawning.
-    base_z_offset: f32,
+    pub(crate) base_z_offset: f32,
 }
 
 impl NativeDanceMove {
     #[inline]
-    fn resolved_dict_hash(self) -> u32 {
+    pub(crate) fn resolved_dict_hash(self) -> u32 {
         if self.dict_hash_override != 0 {
             self.dict_hash_override
         } else {
@@ -200,7 +200,7 @@ impl NativeDanceMove {
 /// `TASK::TASK_SCRIPTED_ANIMATION` (`0x044F_2930`) with world scene origin (`initial_pos` +
 /// `initial_rot` in degrees) + kinematic physics + `AF_EXTRACT_INITIAL_OFFSET`.
 /// Non-looping spin clips automatically advance to the next looping pose on completion.
-const POLE_MOVES: &[NativeDanceMove] = &[
+pub(crate) const POLE_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Pole Pose B (High)",
         dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b",
@@ -417,18 +417,18 @@ const SECLUDED_SPOTS: &[(&str, [f32; 3])] = &[
 // ============================================================================
 
 #[derive(Clone, Copy, Debug)]
-struct StripperPoleTarget {
-    entity: usize,
-    key64: u64,
-    is_building: bool,
+pub(crate) struct StripperPoleTarget {
+    pub(crate) entity: usize,
+    pub(crate) key64: u64,
+    pub(crate) is_building: bool,
     /// True world OBB center of the metal pole cylinder (`raw_pos + right*mid.x + fwd*mid.y + up*mid.z`).
-    world_pos: Vec3,
+    pub(crate) world_pos: Vec3,
     /// Raw entity matrix pivot before local AABB midpoint transform (logged for diagnostics).
-    raw_pos: Vec3,
-    bb_min: Vec3,
-    bb_max: Vec3,
-    floor_z: f32,
-    dist_2d: f32,
+    pub(crate) raw_pos: Vec3,
+    pub(crate) bb_min: Vec3,
+    pub(crate) bb_max: Vec3,
+    pub(crate) floor_z: f32,
+    pub(crate) dist_2d: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1009,7 +1009,7 @@ pub(crate) fn select_open_pole_yaw(preferred_yaw: f32, mut is_open: impl FnMut(f
 ///   base clips) OR a room-scale cutscene offset (`|xy| > 0.85`, where the authored scene origin is
 ///   away from the pole), anchors directly at `compute_pole_move_anchor` with `scene_yaw_rad = eff_yaw`
 ///   and `use_extract = false` so Lucia never teleports into a nearby wall or furniture.
-fn compute_native_pole_origin(
+pub(crate) fn compute_native_pole_origin(
     pole_pos: Vec3,
     floor_z: f32,
     eff_yaw: f32,
@@ -1233,7 +1233,7 @@ fn is_pole_yaw_open_on_deck(pole_center: Vec3, floor_z: f32, yaw: f32, check_low
 /// direction when open on the floor/stage deck, and smoothly rotates to the nearest open angle
 /// (preferring full knee+chest clearance away from low furniture like the apartment coffee table)
 /// if the approach direction would hang off a stage edge or clip a table/wall/railing.
-fn compute_pole_transforms_live(
+pub(crate) fn compute_pole_transforms_live(
     pole_center: Vec3,
     floor_z: f32,
     player_pos: Vec3,
@@ -1368,7 +1368,7 @@ fn pick_secluded_spot(origin: Vec3, veh_fwd: Vec3) -> (&'static str, Vec3) {
 /// Probes the solid stage deck surface directly around `(cx, cy)` using 4 cardinal offsets at
 /// `r = 0.35m` (avoiding the pole's own flange/cap while always hitting the raised stage deck
 /// even if the player is standing on the lower club floor next to the stage).
-fn probe_stage_deck_floor_z(cx: f32, cy: f32, ref_ped_z: f32) -> Option<f32> {
+pub(crate) fn probe_stage_deck_floor_z(cx: f32, cy: f32, ref_ped_z: f32) -> Option<f32> {
     let mut hits = [0.0f32; 4];
     let mut count = 0usize;
     let ray_top = ref_ped_z + 0.70;
@@ -1542,7 +1542,7 @@ fn upsert_snapped_stage_pole(cache: &mut Vec<(Vec3, f32, f32)>, center: Vec3, fl
 
 /// Scans `CObjectPool`, `CBuildingPool`, and live stage physics collision for a real stripper pole
 /// within `POLE_PROMPT_MAX_DIST_M`.
-fn scan_nearby_stripper_pole(
+pub(crate) fn scan_nearby_stripper_pole(
     player_pos: Vec3,
     snapped_cache: &mut Vec<(Vec3, f32, f32)>,
 ) -> Option<StripperPoleTarget> {

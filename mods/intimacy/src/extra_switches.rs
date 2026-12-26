@@ -83,6 +83,23 @@ pub struct Tuning {
     /// Lucia's take when she offers a woman to Jason.
     pub arrange_girl_pay: (u32, u32),
 
+    // [lucia_stage] (`lucia_stage.rs`: playing Jason, Lucia dances on a club pole)
+    /// How close Jason must be to a stage pole for `Send Lucia to the Pole`.
+    pub stage_prompt_m: f32,
+    /// How long she stands after a move before the next one.
+    pub stage_pause_ms: u64,
+    /// Men who come to the stage edge and throw bills (0 = none, so no tips).
+    pub stage_men: u32,
+    /// How often a stage tip pays.
+    pub stage_tip_every_ms: u64,
+    /// The top tip (full hype, 4 men, nude), in dollars. `intimacy-extras.ini`
+    /// `[lucia_stage] tip_usd` overrides it up to $1000.
+    pub stage_tip_usd: u32,
+    /// Extra on each tip while Jason is close to the stage (0.5 = +50%).
+    pub stage_hype_bonus: f32,
+    /// How close to the pole counts as Jason hyping her.
+    pub stage_hype_range_m: f32,
+
     // [cash_menu]
     /// Relationship menu (D-pad Right): Jason and Lucia give each other cash.
     pub cash_menu: bool,
@@ -249,6 +266,14 @@ impl Tuning {
         arrange_lucia_pay: (300, 900),
         arrange_girl_pay: (200, 600),
 
+        stage_prompt_m: 2.0,
+        stage_pause_ms: 5_000,
+        stage_men: 4,
+        stage_tip_every_ms: 5_500,
+        stage_tip_usd: 75,
+        stage_hype_bonus: 0.5,
+        stage_hype_range_m: 4.0,
+
         cash_menu: true,
         cash_step_usd: 100,
         cash_hold_delay_ms: 400,
@@ -353,6 +378,13 @@ impl Tuning {
         self.arrange_radius_m = self.arrange_radius_m.clamp(3.0, 40.0);
         self.arrange_lucia_pay = pay(self.arrange_lucia_pay);
         self.arrange_girl_pay = pay(self.arrange_girl_pay);
+        self.stage_prompt_m = self.stage_prompt_m.clamp(1.0, 3.2);
+        self.stage_pause_ms = self.stage_pause_ms.min(60_000);
+        self.stage_men = self.stage_men.min(4);
+        self.stage_tip_every_ms = self.stage_tip_every_ms.clamp(2_000, 60_000);
+        self.stage_tip_usd = self.stage_tip_usd.clamp(50, 1_000);
+        self.stage_hype_bonus = self.stage_hype_bonus.clamp(0.0, 3.0);
+        self.stage_hype_range_m = self.stage_hype_range_m.clamp(1.0, 15.0);
         self.cash_step_usd = self.cash_step_usd.clamp(1, 100_000);
         self.cash_hold_delay_ms = self.cash_hold_delay_ms.clamp(100, 3_000);
         self.cash_repeat_ms = self.cash_repeat_ms.clamp(30, 2_000);
@@ -533,6 +565,14 @@ rows! {
     slider ARR_GIRL_MIN, "arrange", "lucia_offers_girl_min", "Lucia Offers a Girl (min)", "", 0, 10000, 10, USD, 1.0, D.arrange_girl_pay.0 as i32;
     slider ARR_GIRL_MAX, "arrange", "lucia_offers_girl_max", "Lucia Offers a Girl (max)", "", 0, 10000, 10, USD, 1.0, D.arrange_girl_pay.1 as i32;
 
+    slider STAGE_PROMPT, "lucia_stage", "prompt_distance", "Pole Prompt Distance", "Playing Jason in a strip club with Lucia: how close to a stage pole you must be for Send Lucia to the Pole.", 100, 320, 10, " cm", 100.0, pc(D.stage_prompt_m);
+    slider STAGE_PAUSE, "lucia_stage", "pause_ms", "Pause Between Moves", "After each pole move ends she stands this long, then starts the next.", 0, 30000, 500, MS, 1.0, n(D.stage_pause_ms);
+    slider STAGE_MEN, "lucia_stage", "watching_men", "Watching Men", "Men who come to the stage edge and throw bills. 0 = no crowd, so no tips.", 0, 4, 1, "", 1.0, D.stage_men as i32;
+    slider STAGE_TIP_EVERY, "lucia_stage", "tip_every_ms", "Tip Every", "How often a stage tip is paid while at least one man watches.", 2000, 30000, 500, MS, 1.0, n(D.stage_tip_every_ms);
+    slider STAGE_TIP_USD, "lucia_stage", "tip_usd", "Tip Amount", "The top tip (full hype, 4 men, nude); lower tips scale down to a fifth of it. Up to $1000 with [lucia_stage] tip_usd in intimacy-extras.ini.", 50, 250, 5, USD, 1.0, D.stage_tip_usd as i32;
+    slider STAGE_HYPE_BONUS, "lucia_stage", "jason_hype_percent", "Jason Hypes Her", "Extra on each tip while Jason is close to the stage; hype also builds faster.", 0, 300, 10, P, 100.0, pc(D.stage_hype_bonus);
+    slider STAGE_HYPE_RANGE, "lucia_stage", "hype_range", "Hype Range", "How close to the pole Jason must be to hype her.", 1, 15, 1, M, 1.0, r(D.stage_hype_range_m);
+
     switch CASH_MENU, "cash_menu", "enabled", "Relationship Cash Menu", "Jason and Lucia give each other cash (D-pad Right / Ctrl+F6 near each other).", D.cash_menu;
     slider CASH_STEP, "cash_menu", "step_usd", "Cash Step", "RT / PageUp gives this much, LT / PageDown takes it back.", 10, 10000, 10, USD, 1.0, D.cash_step_usd as i32;
     slider CASH_HOLD, "cash_menu", "hold_delay_ms", "Hold Before Repeat", "Hold RT / LT this long before it repeats.", 100, 3000, 50, MS, 1.0, n(D.cash_hold_delay_ms);
@@ -611,6 +651,7 @@ fn tab(section: &str) -> &'static str {
         "jason_pays" => "Jason Pays",
         "lucia_earns" => "Lucia Earns",
         "arrange" => "Arrange",
+        "lucia_stage" => "Lucia Stage Show",
         "cash_menu" => "Cash Menu",
         "quick_start" => "Quick Start",
         "strip" => "Strip",
@@ -759,6 +800,14 @@ pub fn get() -> Tuning {
         arrange_radius_m: f(&ARRANGE_RADIUS),
         arrange_lucia_pay: usd(&ARR_LUCIA_MIN, &ARR_LUCIA_MAX),
         arrange_girl_pay: usd(&ARR_GIRL_MIN, &ARR_GIRL_MAX),
+
+        stage_prompt_m: frac(&STAGE_PROMPT),
+        stage_pause_ms: ms(&STAGE_PAUSE),
+        stage_men: v(&STAGE_MEN).max(0) as u32,
+        stage_tip_every_ms: ms(&STAGE_TIP_EVERY),
+        stage_tip_usd: x.stage_tip_usd.unwrap_or(v(&STAGE_TIP_USD).max(0) as u32),
+        stage_hype_bonus: frac(&STAGE_HYPE_BONUS),
+        stage_hype_range_m: f(&STAGE_HYPE_RANGE),
 
         cash_menu: on(&CASH_MENU),
         cash_step_usd: v(&CASH_STEP).max(1) as u32,

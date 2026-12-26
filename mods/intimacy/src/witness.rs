@@ -171,6 +171,7 @@ pub(crate) fn can_be_tasked_any_outfit(ped: usize) -> bool {
         && rva::ped_cz_staff_roster_hash_native(ped).is_none()
         && !crate::npc_sex::is_involved(ped)
         && !crate::cheer::is_in_crowd(ped)
+        && !crate::lucia_stage::is_in_crowd(ped)
 }
 
 /// # Safety

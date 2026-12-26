@@ -1,0 +1,879 @@
+//! Lucia's stage show while playing Jason: in any supported strip club, with Lucia near, Jason
+//! stands by a stage pole and sends her up. She gets the same choices as on her own shift:
+//! - the clock-in modal (`Clock In (Stage Lingerie)` / `Clock In (Keep Current Outfit)` / `Not Now`);
+//! - on stage, `[Y/E] Next Pole Move`, `[X/G] Strip / Restore Outfit` (clothed -> topless -> nude)
+//!   and `[B] Stop Lucia`.
+//!
+//! Each pole move plays once, then she stands for *Pause Between Moves* and starts the next.
+//! Up to *Watching Men* men walk to the stage edge, play make-it-rain clips and throw bills. Every
+//! *Tip Every* she earns a stage tip into the wallet (upstream's shift formula, scaled to *Tip
+//! Amount*). The tip gets *Jason Hypes Her* extra while Jason is within *Hype Range* of the pole.
+//! The show runs until Jason leaves the club. Then she gets dressed, the men go back to what they
+//! were doing, the shift summary shows, and she runs after him on foot and rejoins him.
+//!
+//! The on-stage prompts show only while Jason is within *Hype Range*. Further away, Jason's own
+//! club prompts (lap dances, VIP) work as usual.
+//!
+//! Everything runs on the script thread with the natives lock held (`undress::fork_pump`), the
+//! same place upstream drives the stage crowd. The pole placement, move list, crowd spots and tip
+//! formula are upstream's (`escort.rs`, `strip_club.rs`), shared with `pub(crate)`.
+//! (Kino141 fork addition.)
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+use crate::escort::{self, NativeDanceMove, POLE_MOVES};
+use crate::extra_switches::{self, Tuning};
+use crate::math::{Vec3, joaat32};
+use crate::native_ui::KitchenChoice;
+use crate::pack::StripLevel;
+use crate::rva::{self, ANIM_FLAG_EXTRACT_INITIAL_OFFSET, ANIM_FLAG_NOT_INTERRUPTABLE, ANIM_FLAG_OVERRIDE_PHYSICS};
+use crate::rva::{ANIM_FLAG_USE_KINEMATIC_PHYSICS, TASK_ID_SCRIPTED_ANIM};
+use crate::strip_club::{self, CLUB_VENUES, CROWD_RAIN_CLIPS, MAX_STAGE_CROWD};
+use crate::undress;
+
+const PED_HALF_HEIGHT: f32 = 0.965;
+/// How far away Lucia may be for the prompt to show.
+const LUCIA_NEAR_M: f32 = 15.0;
+/// How often the idle check runs while Jason is not in a club with Lucia.
+const IDLE_CHECK_MS: u64 = 600;
+const POLE_SCAN_MS: u64 = 250;
+const MODAL_TIMEOUT_MS: u64 = 60_000;
+const WALK_TIMEOUT_MS: u64 = 15_000;
+const WALK_RETASK_MS: u64 = 3_000;
+const DICT_TIMEOUT_MS: u64 = 5_000;
+/// A move counts as ended once the scripted-anim task is gone this long after dispatch.
+const MOVE_MIN_MS: u64 = 500;
+/// A move longer than this is cut (looping poses play one cycle, but a clip that never reports
+/// an end must not stall the show).
+const MOVE_MAX_MS: u64 = 90_000;
+/// Jason must be outside the club this long before the show ends (doorway flicker).
+const LEFT_CLUB_MS: u64 = 1_500;
+const RUN_SPEED: f32 = 3.0;
+const RUN_RETASK_MS: u64 = 2_000;
+/// She has caught up within this distance.
+const CAUGHT_UP_M: f32 = 4.0;
+const RUN_TIMEOUT_MS: u64 = 90_000;
+const RECRUIT_EVERY_MS: u64 = 1_500;
+const CROWD_ARRIVE_M: f32 = 1.55;
+const CROWD_WALK_TIMEOUT_MS: u64 = 25_000;
+const CROWD_CLIP_SWAP_MS: u64 = 7_500;
+/// Upstream's hype steps per tip (`strip_club.rs`), doubled while Jason hypes her.
+const HYPE_STEP: u32 = 6;
+const HYPE_START: u32 = 25;
+/// Upstream's tip formula tops out at this, at full hype, 4 men, nude.
+const UPSTREAM_TOP_TIP: u32 = 75;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outfit {
+    StageLingerie,
+    KeepCurrent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Strip {
+    Clothed,
+    TopOff,
+    Nude,
+}
+
+impl Strip {
+    fn next(self) -> Self {
+        match self {
+            Strip::Clothed => Strip::TopOff,
+            Strip::TopOff => Strip::Nude,
+            Strip::Nude => Strip::Clothed,
+        }
+    }
+    /// Upstream's `outfit_stage` for the tip formula.
+    fn stage(self) -> u8 {
+        match self {
+            Strip::Clothed => 0,
+            Strip::TopOff => 1,
+            Strip::Nude => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pole {
+    pos: Vec3,
+    floor_z: f32,
+    /// Ped-centre height of the club's main floor (NaN = unknown: upstream's spots fall back to
+    /// just below the stage).
+    club_floor_z: f32,
+    interior: i32,
+    venue: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MoveState {
+    /// Streaming the move's dictionary.
+    Loading { since_ms: u64 },
+    Playing { since_ms: u64 },
+    /// Standing after a move; the next starts at `until_ms`.
+    Resting { until_ms: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Idle,
+    /// The clock-in modal is open.
+    Modal { since_ms: u64 },
+    /// She walks to the pole.
+    Walking { since_ms: u64, tasked_ms: u64 },
+    Dancing { move_idx: usize, state: MoveState },
+    /// Jason left the club: she runs after him.
+    Running { since_ms: u64, tasked_ms: u64 },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Man {
+    ped: usize,
+    slot: usize,
+    since_ms: u64,
+    arrived: bool,
+    /// Turned to face her; the clip starts after.
+    turned_ms: u64,
+    clip: usize,
+    clip_ms: u64,
+}
+
+struct Show {
+    phase: Phase,
+    lucia: usize,
+    pole: Option<Pole>,
+    outfit: Outfit,
+    strip: Strip,
+    hype: u32,
+    tips_usd: u32,
+    tips: u32,
+    crowd: Vec<Man>,
+    slots: [Vec3; MAX_STAGE_CROWD],
+    next_tip_ms: u64,
+    next_recruit_ms: u64,
+    left_club_ms: u64,
+    /// Lucia was in Jason's group; she is put back when she catches up.
+    regroup: bool,
+    /// Restore the stage lingerie after a restore-all (the undress restore runs first).
+    reapply_lingerie_ms: u64,
+    rain_variant: usize,
+    last_scan_ms: u64,
+    scanned: Option<Pole>,
+    scan_cache: Vec<(Vec3, f32, f32)>,
+    /// The prompts last applied (primary, secondary, cancel).
+    shown: (Option<&'static str>, Option<&'static str>, Option<&'static str>),
+}
+
+impl Show {
+    const fn new() -> Self {
+        Self {
+            phase: Phase::Idle,
+            lucia: 0,
+            pole: None,
+            outfit: Outfit::StageLingerie,
+            strip: Strip::Clothed,
+            hype: HYPE_START,
+            tips_usd: 0,
+            tips: 0,
+            crowd: Vec::new(),
+            slots: [Vec3::ZERO; MAX_STAGE_CROWD],
+            next_tip_ms: 0,
+            next_recruit_ms: 0,
+            left_club_ms: 0,
+            regroup: false,
+            reapply_lingerie_ms: 0,
+            rain_variant: 0,
+            last_scan_ms: 0,
+            scanned: None,
+            scan_cache: Vec::new(),
+            shown: (None, None, None),
+        }
+    }
+}
+
+static SHOW: Mutex<Show> = Mutex::new(Show::new());
+/// Jason is in a club with Lucia near, or the show runs: pump every frame.
+static ARMED: AtomicBool = AtomicBool::new(false);
+/// Our prompts are on screen: Jason's patron prompts stand down (`strip_club.rs`).
+static OWNS_PROMPTS: AtomicBool = AtomicBool::new(false);
+static NEXT_IDLE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
+/// Up to four men in the stage crowd (for `witness::can_be_tasked`).
+static CROWD: [AtomicUsize; MAX_STAGE_CROWD] = [const { AtomicUsize::new(0) }; MAX_STAGE_CROWD];
+
+/// The pump has work this frame.
+pub(crate) fn has_script_work() -> bool {
+    ARMED.load(Ordering::Acquire) || crate::now_ms() >= NEXT_IDLE_CHECK_MS.load(Ordering::Acquire)
+}
+
+/// Our prompts are on screen: Jason's patron offers wait.
+pub(crate) fn owns_prompts() -> bool {
+    OWNS_PROMPTS.load(Ordering::Acquire)
+}
+
+/// `ped` stands in the stage crowd.
+pub(crate) fn is_in_crowd(ped: usize) -> bool {
+    ped != 0 && CROWD.iter().any(|c| c.load(Ordering::Acquire) == ped)
+}
+
+/// The stage tip in dollars. Upstream's shift formula gives $15..$75 from hype, watchers and how
+/// undressed she is; it is scaled so its top is `top_usd`. `hyped`: Jason is close, so the
+/// tip gets `bonus` extra (0.5 = +50%).
+pub(crate) fn stage_tip_usd(hype: u32, watching: usize, strip_stage: u8, top_usd: u32, hyped: bool, bonus: f32) -> u32 {
+    let base = strip_club::compute_stage_tip_usd(hype, watching, strip_stage);
+    let scaled = base as f32 * top_usd as f32 / UPSTREAM_TOP_TIP as f32;
+    let tip = if hyped { scaled * (1.0 + bonus.max(0.0)) } else { scaled };
+    tip.round().max(0.0) as u32
+}
+
+/// Hype after one tip: upstream's step, doubled while Jason hypes her, capped at 100.
+fn next_hype(hype: u32, hyped: bool) -> u32 {
+    (hype + if hyped { HYPE_STEP * 2 } else { HYPE_STEP }).min(100)
+}
+
+/// The move after `idx`, wrapping.
+fn next_move(idx: usize) -> usize {
+    (idx + 1) % POLE_MOVES.len()
+}
+
+/// Jason has been out of the club long enough to end the show. `outside_since` is 0 while he is
+/// inside.
+fn left_club(outside_since: u64, now: u64) -> bool {
+    outside_since != 0 && now.saturating_sub(outside_since) >= LEFT_CLUB_MS
+}
+
+fn toast(title: &str, body: &str) {
+    undress::request_toast(title, body, 3.0);
+}
+
+fn set_crowd_registry(crowd: &[Man]) {
+    for (i, c) in CROWD.iter().enumerate() {
+        c.store(crowd.get(i).map_or(0, |m| m.ped), Ordering::Release);
+    }
+}
+
+fn usable(ped: usize) -> bool {
+    rva::is_ped_live(ped) && !rva::is_ped_dead_or_dying(ped) && rva::ped_current_vehicle(ped).is_none()
+}
+
+fn find_lucia(player: usize, ppos: Vec3) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    rva::for_each_live_ped(player, |ped, pos, _| {
+        let d = pos.dist(ppos);
+        if d <= LUCIA_NEAR_M && rva::is_lucia_ped(ped) && usable(ped) && best.is_none_or(|b| d < b.1) {
+            best = Some((ped, d));
+        }
+    });
+    best.map(|b| b.0)
+}
+
+/// A stage pole within `reach_m` of Jason in a supported club.
+fn scan_pole(st: &mut Show, ppos: Vec3, reach_m: f32) -> Option<Pole> {
+    let venue = strip_club::detect_current_club_venue(ppos)?;
+    let target = escort::scan_nearby_stripper_pole(ppos, &mut st.scan_cache)?;
+    if target.dist_2d > reach_m {
+        return None;
+    }
+    let pos = target.world_pos;
+    let floor_z = escort::probe_stage_deck_floor_z(pos.x, pos.y, ppos.z).unwrap_or(target.floor_z);
+    let jason_below = ppos.z - PED_HALF_HEIGHT < floor_z - 0.25;
+    let club_floor_z = CLUB_VENUES[venue].main_floor_ped_z.unwrap_or(if jason_below { ppos.z } else { f32::NAN });
+    Some(Pole { pos, floor_z, club_floor_z, interior: rva::get_interior_at_coords(ppos), venue })
+}
+
+/// Shows the wanted prompts (only on a change: the native prompt is rebuilt on each call).
+fn apply_prompts(st: &mut Show, want: (Option<&'static str>, Option<&'static str>, Option<&'static str>)) {
+    if st.shown == want {
+        return;
+    }
+    if crate::prompt::set_escort_prompts(want.0, want.1, want.2) {
+        if want.0.is_some() || want.1.is_some() || want.2.is_some() {
+            crate::prompt::reset_escort_latches();
+        }
+        st.shown = want;
+        OWNS_PROMPTS.store(want != (None, None, None), Ordering::Release);
+    }
+}
+
+/// Runs the show for one frame.
+///
+/// # Safety
+/// Script thread, with the natives lock held (`undress::fork_pump`).
+pub(crate) unsafe fn pump_script_thread_locked(now: u64) {
+    let Ok(mut st) = SHOW.lock() else { return };
+    let t = extra_switches::get();
+    let player = rva::local_player_ped().filter(|&p| rva::is_jason_ped(p) && !rva::is_ped_dead_or_dying(p));
+    let Some((player, ppos)) = player.and_then(|p| rva::entity_world_pos(p).map(|pos| (p, pos))) else {
+        if st.phase != Phase::Idle {
+            unsafe { end_show(&mut st, now, "Jason is not the player", false) };
+        }
+        apply_prompts(&mut st, (None, None, None));
+        disarm(now);
+        return;
+    };
+    match st.phase {
+        Phase::Idle => unsafe { idle(&mut st, &t, player, ppos, now) },
+        Phase::Modal { since_ms } => unsafe { modal(&mut st, player, ppos, since_ms, now) },
+        Phase::Running { since_ms, tasked_ms } => unsafe { running(&mut st, player, ppos, since_ms, tasked_ms, now) },
+        Phase::Walking { .. } | Phase::Dancing { .. } => unsafe { on_stage(&mut st, &t, player, ppos, now) },
+    }
+}
+
+fn disarm(now: u64) {
+    ARMED.store(false, Ordering::Release);
+    NEXT_IDLE_CHECK_MS.store(now + IDLE_CHECK_MS, Ordering::Release);
+}
+
+unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
+    let free = rva::ped_current_vehicle(player).is_none() && !crate::is_scene_active() && !crate::native_ui::is_modal_open();
+    let lucia = if free && strip_club::detect_current_club_venue(ppos).is_some() { find_lucia(player, ppos) } else { None };
+    let Some(lucia) = lucia else {
+        st.scanned = None;
+        apply_prompts(st, (None, None, None));
+        disarm(now);
+        return;
+    };
+    ARMED.store(true, Ordering::Release);
+    if now.saturating_sub(st.last_scan_ms) >= POLE_SCAN_MS {
+        st.last_scan_ms = now;
+        st.scanned = scan_pole(st, ppos, t.stage_prompt_m);
+    }
+    let Some(pole) = st.scanned else {
+        apply_prompts(st, (None, None, None));
+        return;
+    };
+    apply_prompts(st, (Some("Send Lucia to the Pole"), None, None));
+    if crate::prompt::poll_escort_triggered().0 {
+        st.lucia = lucia;
+        st.pole = Some(pole);
+        apply_prompts(st, (None, None, None));
+        crate::native_ui::open_club_clockin_modal(CLUB_VENUES[pole.venue].name);
+        st.phase = Phase::Modal { since_ms: now };
+        tracing::info!(
+            "intimacy[lucia_stage]: clock-in modal at {} pole ({:.2},{:.2},{:.2}) deck_z={:.2} lucia={lucia:#x}",
+            CLUB_VENUES[pole.venue].name,
+            pole.pos.x,
+            pole.pos.y,
+            pole.pos.z,
+            pole.floor_z
+        );
+    }
+}
+
+unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u64) {
+    let choice = crate::native_ui::take_club_clockin_choice();
+    let outfit = match choice {
+        Some(KitchenChoice::Bikini) => Outfit::StageLingerie,
+        Some(KitchenChoice::Nude) => Outfit::KeepCurrent,
+        Some(KitchenChoice::Decline) => {
+            st.phase = Phase::Idle;
+            return;
+        }
+        None => {
+            // No modal after a moment = another one was up and ours never opened.
+            let age = now.saturating_sub(since_ms);
+            if age > MODAL_TIMEOUT_MS || (age > 3_000 && !crate::native_ui::is_modal_open()) {
+                st.phase = Phase::Idle;
+            }
+            return;
+        }
+    };
+    let (Some(pole), lucia) = (st.pole, st.lucia) else {
+        st.phase = Phase::Idle;
+        return;
+    };
+    if !usable(lucia) {
+        toast("STAGE SHOW", "Lucia is not here");
+        st.phase = Phase::Idle;
+        return;
+    }
+    st.outfit = outfit;
+    st.strip = Strip::Clothed;
+    st.hype = HYPE_START;
+    st.tips_usd = 0;
+    st.tips = 0;
+    st.crowd.clear();
+    set_crowd_registry(&st.crowd);
+    st.slots = strip_club::compute_crowd_watch_slots(pole.pos, pole.floor_z, pole.club_floor_z);
+    st.next_tip_ms = 0;
+    st.next_recruit_ms = now;
+    st.left_club_ms = 0;
+    st.reapply_lingerie_ms = 0;
+    unsafe {
+        st.regroup = rva::get_ped_group_index_locked(player).is_some_and(|g| rva::is_ped_in_group_of_locked(lucia, &g, false));
+        if st.regroup {
+            rva::remove_ped_from_group_locked(lucia);
+        }
+        rva::clear_ped_tasks_real_locked(lucia);
+        rva::set_ped_blocking_non_temp_events_locked(lucia, true);
+        rva::request_named_ptfx_asset_locked(strip_club::PTFX_ASSET_ANM_PAPER);
+        for c in CROWD_RAIN_CLIPS {
+            let dh = joaat32(c.dict);
+            if rva::does_anim_dict_exist_locked(dh) {
+                rva::request_anim_dict_locked(dh);
+            }
+        }
+    }
+    if outfit == Outfit::StageLingerie {
+        undress::request_strip(lucia, StripLevel::StageLingerie, true);
+    }
+    unsafe { walk_to_pole(st, pole, now) };
+    st.phase = Phase::Walking { since_ms: now, tasked_ms: now };
+    ARMED.store(true, Ordering::Release);
+    tracing::info!(
+        "intimacy[lucia_stage]: clocked in ({outfit:?}) at {}, Jason at ({:.1},{:.1},{:.1}), regroup={}",
+        CLUB_VENUES[pole.venue].name,
+        ppos.x,
+        ppos.y,
+        ppos.z,
+        st.regroup
+    );
+}
+
+/// Where she stands for move `idx`.
+fn stand_for(pole: Pole, lucia_pos: Vec3, mv: NativeDanceMove) -> (Vec3, f32) {
+    let (stand, yaw, _, _) = escort::compute_pole_transforms_live(pole.pos, pole.floor_z, lucia_pos, mv);
+    (Vec3::new(stand.x, stand.y, pole.floor_z + PED_HALF_HEIGHT), yaw)
+}
+
+unsafe fn walk_to_pole(st: &mut Show, pole: Pole, _now: u64) {
+    let Some(lpos) = rva::entity_world_pos(st.lucia) else { return };
+    let (stand, yaw) = stand_for(pole, lpos, POLE_MOVES[0]);
+    let ok = unsafe { rva::task_follow_nav_mesh_to_coord_locked(st.lucia, stand, 1.4, -1, 0.35, yaw) };
+    tracing::info!("intimacy[lucia_stage]: Lucia walks to the pole ({:.1} m) tasked={ok}", lpos.dist(stand));
+}
+
+unsafe fn on_stage(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
+    let Some(pole) = st.pole else {
+        st.phase = Phase::Idle;
+        return;
+    };
+    let lucia = st.lucia;
+    if !usable(lucia) {
+        unsafe { end_show(st, now, "Lucia is gone", false) };
+        return;
+    }
+    // Jason left the club: the only way the show ends on its own.
+    let inside = rva::get_interior_at_coords(ppos) == pole.interior;
+    if inside {
+        st.left_club_ms = 0;
+    } else if st.left_club_ms == 0 {
+        st.left_club_ms = now;
+    }
+    if left_club(st.left_club_ms, now) {
+        unsafe { end_show(st, now, "Jason left the club", true) };
+        return;
+    }
+    let near = inside && ppos.dist_2d(pole.pos) <= t.stage_hype_range_m;
+    let dancing = matches!(st.phase, Phase::Dancing { .. });
+    let primary = if dancing { Some("Next Pole Move") } else { None };
+    let want = if near { (primary, Some("Strip / Restore Outfit"), Some("Stop Lucia")) } else { (None, None, None) };
+    apply_prompts(st, want);
+    let (p_next, p_strip, p_stop) = if near { crate::prompt::poll_escort_triggered() } else { (false, false, false) };
+    if p_stop {
+        unsafe { end_show(st, now, "stopped by Jason", false) };
+        return;
+    }
+    if p_strip {
+        cycle_outfit(st, now);
+    }
+    if st.reapply_lingerie_ms != 0 && now >= st.reapply_lingerie_ms {
+        st.reapply_lingerie_ms = 0;
+        undress::request_strip(lucia, StripLevel::StageLingerie, true);
+    }
+    match st.phase {
+        Phase::Walking { since_ms, tasked_ms } => {
+            let lpos = rva::entity_world_pos(lucia).unwrap_or(pole.pos);
+            let (stand, _) = stand_for(pole, lpos, POLE_MOVES[0]);
+            if lpos.dist_2d(stand) <= 0.6 || now.saturating_sub(since_ms) >= WALK_TIMEOUT_MS {
+                st.phase = Phase::Dancing { move_idx: 0, state: MoveState::Loading { since_ms: now } };
+            } else if now.saturating_sub(tasked_ms) >= WALK_RETASK_MS
+                && !rva::is_ped_task_active(lucia, rva::TASK_ID_CONTROL_MOVEMENT)
+            {
+                unsafe { walk_to_pole(st, pole, now) };
+                st.phase = Phase::Walking { since_ms, tasked_ms: now };
+            }
+        }
+        Phase::Dancing { move_idx, state } => {
+            let state = if p_next {
+                unsafe { rva::stop_anim_task_locked(lucia, POLE_MOVES[move_idx].resolved_dict_hash(), joaat32(POLE_MOVES[move_idx].clip), 0.35) };
+                st.phase = Phase::Dancing { move_idx: next_move(move_idx), state: MoveState::Loading { since_ms: now } };
+                None
+            } else {
+                Some(state)
+            };
+            if let Some(state) = state {
+                unsafe { step_move(st, t, pole, move_idx, state, now) };
+            }
+            unsafe { crowd_and_tips(st, t, player, pole, near, now) };
+        }
+        _ => {}
+    }
+}
+
+fn cycle_outfit(st: &mut Show, now: u64) {
+    st.strip = st.strip.next();
+    let lucia = st.lucia;
+    match st.strip {
+        Strip::Clothed => {
+            undress::request_restore_ped(lucia);
+            if st.outfit == Outfit::StageLingerie {
+                st.reapply_lingerie_ms = now + 500;
+                toast("OUTFIT", "Stage outfit restored");
+            } else {
+                toast("OUTFIT", "Outfit restored");
+            }
+        }
+        Strip::TopOff => {
+            undress::request_strip(lucia, StripLevel::Top, true);
+            toast("OUTFIT", "Top removed");
+        }
+        Strip::Nude => {
+            undress::request_strip(lucia, StripLevel::Full, true);
+            toast("OUTFIT", "Full nude");
+        }
+    }
+}
+
+unsafe fn step_move(st: &mut Show, t: &Tuning, pole: Pole, idx: usize, state: MoveState, now: u64) {
+    let lucia = st.lucia;
+    let mv = POLE_MOVES[idx];
+    let dict = mv.resolved_dict_hash();
+    let clip = joaat32(mv.clip);
+    let skip = |st: &mut Show, why: &str| {
+        tracing::warn!("intimacy[lucia_stage]: move '{}' skipped: {why}", mv.label);
+        st.phase = Phase::Dancing { move_idx: next_move(idx), state: MoveState::Loading { since_ms: now } };
+    };
+    match state {
+        MoveState::Loading { since_ms } => unsafe {
+            if !rva::has_current_script_handler_locked() {
+                return;
+            }
+            if !rva::does_anim_dict_exist_locked(dict) {
+                return skip(st, "dictionary missing");
+            }
+            rva::request_anim_dict_locked(dict);
+            if !rva::has_anim_dict_loaded_locked(dict) {
+                if now.saturating_sub(since_ms) > DICT_TIMEOUT_MS {
+                    skip(st, "dictionary did not load");
+                }
+                return;
+            }
+            let clip_ptr = rva::get_anim_clip_locked(dict, clip);
+            if clip_ptr == 0 {
+                return skip(st, "clip missing");
+            }
+            let lpos = rva::entity_world_pos(lucia).unwrap_or(pole.pos);
+            let (_, stand_yaw) = stand_for(pole, lpos, mv);
+            let mover = rva::clip_initial_mover_pos_locked(clip_ptr);
+            let (origin, yaw, extract) = escort::compute_native_pole_origin(pole.pos, pole.floor_z, stand_yaw, Vec3::ZERO, mover, mv);
+            // Never LOOPING: each move plays once and its end is seen when the task goes.
+            let flags = ANIM_FLAG_OVERRIDE_PHYSICS
+                | ANIM_FLAG_USE_KINEMATIC_PHYSICS
+                | ANIM_FLAG_NOT_INTERRUPTABLE
+                | if extract { ANIM_FLAG_EXTRACT_INITIAL_OFFSET } else { 0 };
+            if rva::task_scripted_anim_at_origin_locked(lucia, dict, clip, -1, flags, 0, 0.30, 0.35, origin, yaw).is_some() {
+                tracing::info!(
+                    "intimacy[lucia_stage]: move {} '{}' ({} / {}) extract={extract} origin=({:.2},{:.2},{:.2})",
+                    idx,
+                    mv.label,
+                    mv.dict,
+                    mv.clip,
+                    origin.x,
+                    origin.y,
+                    origin.z
+                );
+                st.phase = Phase::Dancing { move_idx: idx, state: MoveState::Playing { since_ms: now } };
+            } else {
+                skip(st, "TASK_SCRIPTED_ANIMATION refused");
+            }
+        },
+        MoveState::Playing { since_ms } => {
+            let age = now.saturating_sub(since_ms);
+            let ended = age >= MOVE_MIN_MS && !unsafe { rva::is_script_task_active_locked(lucia, TASK_ID_SCRIPTED_ANIM) };
+            if ended || age >= MOVE_MAX_MS {
+                if !ended {
+                    unsafe { rva::stop_anim_task_locked(lucia, dict, clip, 0.35) };
+                }
+                tracing::info!("intimacy[lucia_stage]: move '{}' ended after {age} ms; next in {} ms", mv.label, t.stage_pause_ms);
+                st.phase = Phase::Dancing { move_idx: idx, state: MoveState::Resting { until_ms: now + t.stage_pause_ms } };
+            }
+        }
+        MoveState::Resting { until_ms } => {
+            if now >= until_ms {
+                st.phase = Phase::Dancing { move_idx: next_move(idx), state: MoveState::Loading { since_ms: now } };
+            }
+        }
+    }
+}
+
+unsafe fn crowd_and_tips(st: &mut Show, t: &Tuning, player: usize, pole: Pole, hyped: bool, now: u64) {
+    let lucia = st.lucia;
+    // Men who died, got in a car or were taken by something else leave the crowd.
+    let before = st.crowd.len();
+    st.crowd.retain(|m| usable(m.ped));
+    let want = (t.stage_men as usize).min(MAX_STAGE_CROWD);
+    while st.crowd.len() > want {
+        if let Some(m) = st.crowd.pop() {
+            unsafe { release(m) };
+        }
+    }
+    if st.crowd.len() < want && now >= st.next_recruit_ms {
+        st.next_recruit_ms = now + RECRUIT_EVERY_MS;
+        if let Some(slot) = (0..MAX_STAGE_CROWD).find(|s| !st.crowd.iter().any(|m| m.slot == *s)) {
+            let mut best: Option<(usize, f32)> = None;
+            rva::for_each_live_ped(player, |ped, pos, _| {
+                let d = pos.dist(pole.pos);
+                if d <= strip_club::STAGE_CROWD_SCAN_RADIUS_M
+                    && ped != lucia
+                    && rva::is_ped_male_human(ped)
+                    && !is_in_crowd(ped)
+                    && crate::witness::can_be_tasked_any_outfit(ped)
+                    && rva::get_interior_at_coords(pos) == pole.interior
+                    && strip_club::is_patron_on_lower_floor(pos.z, pole.floor_z, pole.club_floor_z)
+                    && best.is_none_or(|b| d < b.1)
+                {
+                    best = Some((ped, d));
+                }
+            });
+            if let Some((ped, d)) = best {
+                let spot = st.slots[slot];
+                let face = (pole.pos.y - spot.y).atan2(pole.pos.x - spot.x) - std::f32::consts::FRAC_PI_2;
+                let ok = unsafe {
+                    rva::clear_ped_tasks_real_locked(ped);
+                    rva::set_ped_blocking_non_temp_events_locked(ped, true);
+                    rva::task_follow_nav_mesh_to_coord_locked(ped, spot, 1.15, -1, 0.85, face)
+                };
+                if ok {
+                    st.crowd.push(Man { ped, slot, since_ms: now, arrived: false, turned_ms: 0, clip: slot, clip_ms: 0 });
+                    tracing::info!("intimacy[lucia_stage]: man {ped:#x} walks to stage spot {slot} ({d:.1} m)");
+                } else {
+                    unsafe { rva::set_ped_blocking_non_temp_events_locked(ped, false) };
+                }
+            }
+        }
+    }
+    if st.crowd.len() != before || st.crowd.len() != CROWD.iter().filter(|c| c.load(Ordering::Acquire) != 0).count() {
+        set_crowd_registry(&st.crowd);
+    }
+    let mut dropped = Vec::new();
+    for m in &mut st.crowd {
+        let Some(pos) = rva::entity_world_pos(m.ped) else { continue };
+        if !m.arrived {
+            if pos.dist(st.slots[m.slot]) <= CROWD_ARRIVE_M {
+                m.arrived = true;
+                m.turned_ms = now;
+                unsafe { rva::task_turn_ped_to_face_entity_locked(m.ped, lucia, 4_000) };
+            } else if now.saturating_sub(m.since_ms) > CROWD_WALK_TIMEOUT_MS {
+                dropped.push(*m);
+            }
+            continue;
+        }
+        let first = m.clip_ms == 0 && now.saturating_sub(m.turned_ms) >= 1_200;
+        if first || (m.clip_ms != 0 && now.saturating_sub(m.clip_ms) >= CROWD_CLIP_SWAP_MS) {
+            let c = &CROWD_RAIN_CLIPS[m.clip % CROWD_RAIN_CLIPS.len()];
+            let (dh, ch) = (joaat32(c.dict), joaat32(c.clip));
+            if unsafe { rva::has_anim_dict_loaded_locked(dh) && rva::get_anim_clip_locked(dh, ch) != 0 }
+                && unsafe { rva::task_scripted_anim_locked(m.ped, dh, ch, -1, 1, 0, 0.28, 0.35) }.is_some()
+            {
+                m.clip = m.clip.wrapping_add(1);
+            } else {
+                unsafe { rva::request_anim_dict_locked(dh) };
+            }
+            m.clip_ms = now;
+        }
+    }
+    if !dropped.is_empty() {
+        st.crowd.retain(|m| !dropped.iter().any(|d| d.ped == m.ped));
+        for m in dropped {
+            unsafe { release(m) };
+        }
+        set_crowd_registry(&st.crowd);
+    }
+    // Tips while at least one man watches.
+    let watching = st.crowd.iter().filter(|m| m.arrived).count();
+    if watching == 0 {
+        st.next_tip_ms = 0;
+        return;
+    }
+    if st.next_tip_ms == 0 {
+        st.next_tip_ms = now + t.stage_tip_every_ms;
+        return;
+    }
+    if now < st.next_tip_ms {
+        return;
+    }
+    st.next_tip_ms = now + t.stage_tip_every_ms;
+    st.hype = next_hype(st.hype, hyped);
+    let tip = stage_tip_usd(st.hype, watching, st.strip.stage(), t.stage_tip_usd, hyped, t.stage_hype_bonus);
+    let title = if hyped { "STAGE TIP (JASON HYPED)" } else { "STAGE TIP" };
+    if unsafe { crate::rewards::credit_locked(tip, "lucia_stage", now) }.is_some() {
+        st.tips_usd += tip;
+        st.tips += 1;
+        undress::request_toast(title, &format!("+${tip}  (hype {}%, {watching} watching)", st.hype), 2.5);
+    }
+    unsafe { throw_bills(st, pole) };
+}
+
+unsafe fn throw_bills(st: &mut Show, pole: Pole) {
+    if !unsafe { rva::has_named_ptfx_asset_loaded_locked(strip_club::PTFX_ASSET_ANM_PAPER) } {
+        unsafe { rva::request_named_ptfx_asset_locked(strip_club::PTFX_ASSET_ANM_PAPER) };
+        return;
+    }
+    let top = Vec3::new(pole.pos.x, pole.pos.y, pole.floor_z + 1.55);
+    let fx = strip_club::FX_CASH_RAIN_VARIANTS[st.rain_variant % strip_club::FX_CASH_RAIN_VARIANTS.len()];
+    st.rain_variant = st.rain_variant.wrapping_add(1);
+    let mut thrown = false;
+    for m in st.crowd.iter().filter(|m| m.arrived).take(2) {
+        if let Some(hand) = strip_club::patron_hand_throw_origin(m.ped, top) {
+            let rot = strip_club::compute_cash_throw_rot_deg(hand, top);
+            thrown |= unsafe { rva::spawn_ptfx_at_coord_locked(strip_club::PTFX_ASSET_ANM_PAPER, fx, hand, rot, 1.15) };
+        }
+    }
+    if thrown {
+        let above = Vec3::new(pole.pos.x, pole.pos.y, pole.floor_z + 2.10);
+        unsafe { rva::spawn_ptfx_at_coord_locked(strip_club::PTFX_ASSET_ANM_PAPER, strip_club::FX_CASH_FALLING, above, Vec3::ZERO, 1.10) };
+    }
+}
+
+unsafe fn release(m: Man) {
+    if rva::is_ped_live(m.ped) {
+        unsafe {
+            if m.clip_ms != 0 {
+                let c = &CROWD_RAIN_CLIPS[m.clip.wrapping_sub(1) % CROWD_RAIN_CLIPS.len()];
+                rva::stop_anim_task_locked(m.ped, joaat32(c.dict), joaat32(c.clip), 0.35);
+            }
+            rva::clear_ped_tasks_real_locked(m.ped);
+            rva::set_ped_blocking_non_temp_events_locked(m.ped, false);
+        }
+    }
+}
+
+/// Ends the show: she stops, gets dressed, the men leave, the summary shows. `run_after`: Jason
+/// left, so she runs after him; otherwise she is handed back at once.
+unsafe fn end_show(st: &mut Show, now: u64, why: &str, run_after: bool) {
+    let lucia = st.lucia;
+    if let Phase::Dancing { move_idx, .. } = st.phase {
+        let mv = POLE_MOVES[move_idx];
+        if usable(lucia) {
+            unsafe { rva::stop_anim_task_locked(lucia, mv.resolved_dict_hash(), joaat32(mv.clip), 0.35) };
+        }
+    }
+    for m in std::mem::take(&mut st.crowd) {
+        unsafe { release(m) };
+    }
+    set_crowd_registry(&st.crowd);
+    apply_prompts(st, (None, None, None));
+    let was_on_stage = matches!(st.phase, Phase::Walking { .. } | Phase::Dancing { .. });
+    if was_on_stage && usable(lucia) {
+        undress::request_restore_ped(lucia);
+        unsafe { rva::clear_ped_tasks_real_locked(lucia) };
+    }
+    st.reapply_lingerie_ms = 0;
+    if was_on_stage {
+        let body = if st.tips == 0 {
+            "Lucia's stage show: no tips".to_owned()
+        } else {
+            format!("Lucia's stage show: ${} from {} tips", st.tips_usd, st.tips)
+        };
+        undress::request_toast("SHIFT SUMMARY", &body, 5.0);
+    }
+    tracing::info!("intimacy[lucia_stage]: show ended ({why}): ${} from {} tips", st.tips_usd, st.tips);
+    if run_after && usable(lucia) {
+        st.phase = Phase::Running { since_ms: now, tasked_ms: 0 };
+    } else {
+        unsafe { hand_back(st) };
+    }
+}
+
+/// She is Jason's companion again.
+unsafe fn hand_back(st: &mut Show) {
+    let lucia = st.lucia;
+    if usable(lucia) {
+        unsafe {
+            rva::set_ped_blocking_non_temp_events_locked(lucia, false);
+            if st.regroup
+                && let Some(player) = rva::local_player_ped()
+                && let Some(g) = rva::get_ped_group_index_locked(player)
+            {
+                rva::set_ped_as_group_member_locked(lucia, &g);
+            }
+        }
+    }
+    st.regroup = false;
+    st.phase = Phase::Idle;
+    st.pole = None;
+    st.scanned = None;
+}
+
+unsafe fn running(st: &mut Show, _player: usize, ppos: Vec3, since_ms: u64, tasked_ms: u64, now: u64) {
+    let lucia = st.lucia;
+    let Some(lpos) = rva::entity_world_pos(lucia).filter(|_| usable(lucia)) else {
+        unsafe { hand_back(st) };
+        return;
+    };
+    if lpos.dist(ppos) <= CAUGHT_UP_M || now.saturating_sub(since_ms) >= RUN_TIMEOUT_MS {
+        tracing::info!("intimacy[lucia_stage]: Lucia caught up ({:.1} m) after {} ms", lpos.dist(ppos), now - since_ms);
+        unsafe {
+            rva::clear_ped_tasks_real_locked(lucia);
+            hand_back(st);
+        }
+        return;
+    }
+    if tasked_ms == 0 || now.saturating_sub(tasked_ms) >= RUN_RETASK_MS {
+        unsafe { rva::task_follow_nav_mesh_to_coord_locked(lucia, ppos, RUN_SPEED, -1, CAUGHT_UP_M * 0.6, rva::DEFAULT_NAVMESH_FINAL_HEADING) };
+        st.phase = Phase::Running { since_ms, tasked_ms: now };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_top_tip_is_the_setting_and_lower_tips_scale_down_to_a_fifth() {
+        assert_eq!(stage_tip_usd(100, 4, 2, 75, false, 0.5), 75);
+        assert_eq!(stage_tip_usd(100, 4, 2, 250, false, 0.5), 250);
+        assert_eq!(stage_tip_usd(100, 4, 2, 1000, false, 0.5), 1000);
+        // Upstream's floor is $15 of $75.
+        assert_eq!(stage_tip_usd(0, 1, 0, 75, false, 0.5), 15);
+        assert_eq!(stage_tip_usd(0, 1, 0, 250, false, 0.5), 50);
+    }
+
+    #[test]
+    fn jason_hyping_adds_the_bonus_and_builds_hype_twice_as_fast() {
+        assert_eq!(stage_tip_usd(100, 4, 2, 100, true, 0.5), 150);
+        assert_eq!(stage_tip_usd(100, 4, 2, 100, true, 0.0), 100);
+        assert_eq!(stage_tip_usd(100, 4, 2, 100, true, 3.0), 400);
+        assert_eq!(next_hype(25, false), 31);
+        assert_eq!(next_hype(25, true), 37);
+        assert_eq!(next_hype(95, true), 100);
+    }
+
+    #[test]
+    fn moves_cycle_through_every_pole_move_then_wrap() {
+        let mut idx = 0;
+        let mut seen = vec![false; POLE_MOVES.len()];
+        for _ in 0..POLE_MOVES.len() {
+            seen[idx] = true;
+            idx = next_move(idx);
+        }
+        assert!(seen.iter().all(|s| *s));
+        assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn the_show_ends_only_after_jason_has_been_outside_a_moment() {
+        assert!(!left_club(0, 10_000));
+        assert!(!left_club(9_000, 10_000));
+        assert!(left_club(8_500, 10_000));
+    }
+
+    #[test]
+    fn outfit_cycles_clothed_topless_nude_and_back() {
+        assert_eq!(Strip::Clothed.next(), Strip::TopOff);
+        assert_eq!(Strip::TopOff.next(), Strip::Nude);
+        assert_eq!(Strip::Nude.next(), Strip::Clothed);
+        assert_eq!(Strip::Nude.stage(), 2);
+    }
+}

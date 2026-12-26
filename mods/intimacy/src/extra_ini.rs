@@ -143,6 +143,9 @@ pub struct Extras {
     pub getup_male: GameAnim,
     pub hurt_female: GameAnim,
     pub hurt_male: GameAnim,
+    /// `[lucia_stage] tip_usd`: the stage show's top tip past the Mod Settings slider's $250
+    /// (clamped to $50..$1000). `None` = the slider.
+    pub stage_tip_usd: Option<u32>,
 }
 
 impl Default for Extras {
@@ -154,6 +157,7 @@ impl Default for Extras {
             getup_male: d.getup_male,
             hurt_female: d.hurt_female,
             hurt_male: d.hurt_male,
+            stage_tip_usd: None,
         }
     }
 }
@@ -217,6 +221,10 @@ impl Extras {
             "hurt_anim.male_dict" => self.hurt_male.dict = anim_hash(v)?,
             "hurt_anim.male_clip" => self.hurt_male.clip = anim_hash(v)?,
             "hurt_anim.male_reverse" => self.hurt_male.reverse = flag(v)?,
+            "lucia_stage.tip_usd" => {
+                let usd: u32 = v.trim().trim_start_matches('$').parse().map_err(|_| format!("'{v}' is not a whole dollar amount"))?;
+                self.stage_tip_usd = Some(usd.clamp(50, 1_000));
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -269,6 +277,7 @@ pub fn default_ini_text() -> String {
     s.push_str("\n[hurt_anim]\n; A game animation each one plays after getting up (same rules as [getup]).\n");
     s.push_str(&anim("female", d.hurt_female));
     s.push_str(&anim("male", d.hurt_male));
+    s.push_str("\n[lucia_stage]\n; Lucia's stage show (playing Jason): the top tip in dollars, $50 to $1000. Overrides the\n; Mod Settings slider (which stops at $250) while set.\n; tip_usd = 75\n");
     s.push('\n');
     s.push_str(&crate::sounds::default_ini_section());
     s

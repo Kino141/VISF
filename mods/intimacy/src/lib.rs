@@ -155,6 +155,8 @@ mod scene_end;
 mod rewards;
 // Mod Settings rows for the fork's features. See `fork_settings.rs`.
 mod fork_settings;
+// KINOS: Lucia's stage show while playing Jason. See `lucia_stage.rs`.
+mod lucia_stage;
 // Fork: butt smack and oral sounds (see kino/mod.rs).
 mod kino;
 
