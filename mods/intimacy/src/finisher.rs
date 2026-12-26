@@ -1,4 +1,4 @@
-//! Scene finishers and completion rewards.
+//! Scene finishers and what plays after a scene.
 //!
 //! 1. **Finisher:** pressing *End Scene* no longer cuts the scene off. The male partner (always
 //!    `actor0`, whether the player is Jason or Lucia) finishes first: the rhythm builds up, he
@@ -6,44 +6,25 @@
 //!    (usually happy, sometimes disgusted), and the pair recover, the motion easing down to a
 //!    crawl with slow breathing sighs, before the scene ends normally. Pressing *End Scene* again
 //!    skips straight to the end. Toggle: `intimacy.finishers`.
-//! 2. **Money after a finished scene** ([`scene_money`], all ranges in Mod Settings (`extra_switches.rs`), each
-//!    growing with scene length, through the same Wallet calls the escort and club payouts use):
-//!    - **Jason pays** (`[jason_pays]`): Pester dates, flirt pickups and Mandy. Fappages escorts
-//!      already charge their ad rate; scenes with Lucia are free.
-//!    - **Quick Start** (`[quick_start]`, [`mark_quick_start`]): an encounter started with the Quick
-//!      Start hotkey with anyone else pays the player a small amount, Jason or Lucia.
-//!      With `[jason_pays] enabled = 0`, free encounters pay *him* instead (**Jason's Cut**,
-//!      `intimacy.jason_pay` tiers), as before.
-//!    - **Lucia earns** (`[lucia_earns]`) from every Pester date and Fappages man.
-//!    - **Arranged scenes** (`[arrange]`, [`mark_arranged`]): Jason is paid for giving Lucia to a
-//!      client; Lucia is paid for offering a woman to Jason.
-//!    - Escort jobs, strip-club VIP and Mandy mission scenes keep their own money flows.
-//! 3. **Afterglow:** a finished scene makes the player invincible for a short time
-//!    (`CHealthData::SetInvincible`, the writer behind `SET_ENTITY_INVINCIBLE`). It is only cleared
-//!    if we set it, so mission or other mods' invincibility is left alone. Choice:
-//!    `intimacy.afterglow`.
-//! 4. **Relationship:** a finished scene between Jason and Lucia raises the game's Jason/Lucia
-//!    relationship score (`relationship_boost` points, through the game's own score setter).
-//! 6. **Aftermath (Jason, random encounters):** after a finished Quick Start scene with a random
+//! 2. **After-scene animations:** `[getup]` / `[hurt_anim]` game animations
+//!    ([`queue_after_scene_anims`]).
+//! 3. **Aftermath (Jason, random encounters):** after a finished Quick Start scene with a random
 //!    stranger, everyone nearby panics and runs from him, as if he had fired a gun. See
 //!    [`queue_panic`].
-//! 5. **Climax visual:** upstream's OCum (`climax.rs`), fired at the finisher's climax beat.
+//! 4. **Climax visual:** upstream's OCum (`climax.rs`), fired at the finisher's climax beat.
 //!
-//! All numbers (timeline, payouts, Afterglow lengths, relationship points) come from
-//! Mod Settings ([`crate::extra_switches`]). Rewards need at least `min_scene_seconds` of scene
-//! time, so start/stop spam earns nothing.
-//! Cash and invincibility run on the script thread under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
+//! The money and relationship rewards of a finished scene are in `rewards.rs`.
+//! All numbers come from Mod Settings ([`crate::extra_switches`]).
+//! Script-thread work runs under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 
 // ---------------------------------------------------------------------------------------------
 // Settings
 
 static FINISHERS: AtomicBool = AtomicBool::new(true);
-static PAY_TIER: AtomicU32 = AtomicU32::new(PayTier::Normal as u32);
-static AFTERGLOW: AtomicU32 = AtomicU32::new(Afterglow::Minute as u32);
 
 pub fn finishers_enabled() -> bool {
     FINISHERS.load(Ordering::Relaxed)
@@ -51,112 +32,6 @@ pub fn finishers_enabled() -> bool {
 
 pub fn set_finishers_enabled(on: bool) {
     FINISHERS.store(on, Ordering::Relaxed);
-}
-
-/// How much Jason makes from a finished free encounter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PayTier {
-    Off = 0,
-    Small = 1,
-    Normal = 2,
-    Generous = 3,
-}
-
-impl PayTier {
-    /// Menu labels, with the dollar ranges from Mod Settings (`extra_switches.rs`).
-    pub fn labels() -> Vec<String> {
-        let t = crate::extra_switches::get();
-        let r = |(lo, hi): (u32, u32)| format!("${lo}-{hi}");
-        vec![
-            "Off".to_owned(),
-            format!("Small ({})", r(t.pay_small)),
-            format!("Normal ({})", r(t.pay_normal)),
-            format!("Generous ({})", r(t.pay_generous)),
-        ]
-    }
-
-    fn from_idx(i: usize) -> Self {
-        match i {
-            0 => Self::Off,
-            1 => Self::Small,
-            3 => Self::Generous,
-            _ => Self::Normal,
-        }
-    }
-
-    /// `(min, max)` dollars; the max is reached at `full_pay_scene_seconds` of scene time.
-    fn range(self, t: &Tuning) -> (u32, u32) {
-        match self {
-            Self::Off => (0, 0),
-            Self::Small => t.pay_small,
-            Self::Normal => t.pay_normal,
-            Self::Generous => t.pay_generous,
-        }
-    }
-}
-
-pub fn pay_tier_idx() -> usize {
-    PAY_TIER.load(Ordering::Relaxed) as usize
-}
-
-pub fn set_pay_tier_idx(i: usize) {
-    PAY_TIER.store(PayTier::from_idx(i) as u32, Ordering::Relaxed);
-}
-
-/// How long the Afterglow buff lasts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Afterglow {
-    Off = 0,
-    HalfMinute = 1,
-    Minute = 2,
-    TwoMinutes = 3,
-}
-
-fn secs_label(secs: u64) -> String {
-    if secs >= 60 && secs.is_multiple_of(60) {
-        format!("{} min", secs / 60)
-    } else {
-        format!("{secs} s")
-    }
-}
-
-impl Afterglow {
-    /// Menu labels, with the lengths from Mod Settings (`extra_switches.rs`).
-    pub fn labels() -> Vec<String> {
-        let t = crate::extra_switches::get();
-        vec![
-            "Off".to_owned(),
-            format!("Short ({})", secs_label(t.afterglow_short_secs)),
-            format!("Medium ({})", secs_label(t.afterglow_medium_secs)),
-            format!("Long ({})", secs_label(t.afterglow_long_secs)),
-        ]
-    }
-
-    fn from_idx(i: usize) -> Self {
-        match i {
-            0 => Self::Off,
-            1 => Self::HalfMinute,
-            3 => Self::TwoMinutes,
-            _ => Self::Minute,
-        }
-    }
-
-    fn duration_ms(self, t: &Tuning) -> u64 {
-        1000 * match self {
-            Self::Off => 0,
-            Self::HalfMinute => t.afterglow_short_secs,
-            Self::Minute => t.afterglow_medium_secs,
-            Self::TwoMinutes => t.afterglow_long_secs,
-        }
-    }
-}
-
-pub fn afterglow_idx() -> usize {
-    AFTERGLOW.load(Ordering::Relaxed) as usize
-}
-
-pub fn set_afterglow_idx(i: usize) {
-    AFTERGLOW.store(Afterglow::from_idx(i) as u32, Ordering::Relaxed);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -440,232 +315,6 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Completion rewards
-
-/// What a just-finished scene was.
-#[derive(Clone, Copy, Debug)]
-pub struct Completion {
-    /// Scene time (including the finisher), in milliseconds.
-    pub scene_ms: u64,
-    /// The player is Jason (not Lucia).
-    pub player_is_jason: bool,
-    /// Bootycall, escort job, strip-club VIP or Mandy mission scene (they have their own payouts).
-    pub paid_or_mission: bool,
-    /// The pair was Jason (`actor0`) and Lucia (`actor1`): the relationship gets a boost.
-    pub jason_and_lucia: bool,
-    /// The bootycall companion's source, when it was a bootycall scene.
-    pub companion: Option<crate::bootycall::CompanionSource>,
-    /// The player arranged the scene and only watched.
-    pub arranged: Option<ArrangeKind>,
-    /// Started with the Quick Start hotkey.
-    pub quick_start: bool,
-    /// Playing Lucia: a man walked up and asked her, and she accepted (`npc_sex.rs`).
-    pub npc_asked: bool,
-}
-
-/// A scene the player set up between the other protagonist and a third ped (Arrange hotkey).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArrangeKind {
-    /// Playing Jason: Lucia with a male client.
-    JasonGivesLucia,
-    /// Playing Lucia: Jason with a woman she found.
-    LuciaOffersGirl,
-}
-
-/// The arranged scene running now: `(kind, actor0, actor1)`.
-static ARRANGED: Mutex<Option<(ArrangeKind, usize, usize)>> = Mutex::new(None);
-
-/// The scene just started between `a0` and `a1` was arranged by the player.
-pub fn mark_arranged(kind: ArrangeKind, a0: usize, a1: usize) {
-    if let Ok(mut g) = ARRANGED.lock() {
-        *g = Some((kind, a0, a1));
-    }
-}
-
-/// Takes (and clears) the arranged kind if the scene between `a0` and `a1` was arranged.
-pub fn take_arranged(a0: usize, a1: usize) -> Option<ArrangeKind> {
-    let taken = ARRANGED.lock().ok().and_then(|mut g| g.take())?;
-    (taken.1 == a0 && taken.2 == a1).then_some(taken.0)
-}
-
-/// The Quick Start scene running now: `(actor0, actor1)`.
-static QUICK_START: Mutex<Option<(usize, usize)>> = Mutex::new(None);
-
-/// The scene just started between `a0` and `a1` came from the Quick Start hotkey.
-pub fn mark_quick_start(a0: usize, a1: usize) {
-    if let Ok(mut g) = QUICK_START.lock() {
-        *g = Some((a0, a1));
-    }
-}
-
-/// Takes (and clears) the Quick Start mark; `true` if it was for the scene between `a0` and `a1`.
-pub fn take_quick_start(a0: usize, a1: usize) -> bool {
-    QUICK_START.lock().ok().and_then(|mut g| g.take()) == Some((a0, a1))
-}
-
-/// The scene running now came from a man asking Lucia (`npc_sex.rs`): `(actor0, actor1)`.
-static NPC_ASKED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
-
-/// The scene just started between `a0` and `a1` is one Lucia accepted when a man asked her.
-pub fn mark_npc_asked(a0: usize, a1: usize) {
-    if let Ok(mut g) = NPC_ASKED.lock() {
-        *g = Some((a0, a1));
-    }
-}
-
-/// Takes (and clears) that mark; `true` if it was for the scene between `a0` and `a1`.
-pub fn take_npc_asked(a0: usize, a1: usize) -> bool {
-    NPC_ASKED.lock().ok().and_then(|mut g| g.take()) == Some((a0, a1))
-}
-
-/// Who pays whom after a finished scene.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Money {
-    None,
-    /// The player receives this, with this toast title.
-    Earn(u32, &'static str),
-    /// The player pays this.
-    Pay(u32),
-}
-
-/// Decides the money for a finished scene (pure; `jitter` is any `u64`).
-pub fn scene_money(t: &Tuning, cut_tier: PayTier, c: &Completion, jitter: u64) -> Money {
-    use crate::bootycall::CompanionSource as Src;
-    let amount = |range: (u32, u32)| scaled_usd(t, range, c.scene_ms, jitter);
-    let earn = |range, title| match amount(range) {
-        0 => Money::None,
-        usd => Money::Earn(usd, title),
-    };
-    if let Some(kind) = c.arranged {
-        return match kind {
-            ArrangeKind::JasonGivesLucia => earn(t.arrange_lucia_pay, "LUCIA'S CLIENT PAID"),
-            ArrangeKind::LuciaOffersGirl => earn(t.arrange_girl_pay, "JASON'S GIRL PAID"),
-        };
-    }
-    if c.jason_and_lucia {
-        return Money::None;
-    }
-    // A man asked a nude Lucia and she said yes: he pays her (`[npc_sex] lucia_pay_*`).
-    if c.npc_asked && !c.player_is_jason {
-        return earn(t.npc_sex_lucia_pay, "HE PAID LUCIA");
-    }
-    // Quick Start with anyone who has no money flow of their own: a small take for the player.
-    if c.quick_start && c.companion.is_none() && !c.paid_or_mission {
-        return if c.player_is_jason {
-            earn(t.quick_jason_pay, "JASON'S TIP")
-        } else {
-            earn(t.quick_lucia_pay, "LUCIA'S TIP")
-        };
-    }
-    if !c.player_is_jason {
-        return match c.companion {
-            Some(Src::Pester) => earn(t.lucia_pester_pay, "PESTER DATE PAID"),
-            Some(Src::Fappages) => earn(t.lucia_fappages_pay, "FAPPAGES CLIENT PAID"),
-            _ => Money::None,
-        };
-    }
-    if t.jason_pays {
-        let pays = match c.companion {
-            Some(Src::Pester | Src::Flirt) => true,
-            Some(Src::Mandy) => t.jason_pays_mandy,
-            Some(Src::Fappages | Src::Story) => false,
-            None => !c.paid_or_mission,
-        };
-        return match (pays, amount(t.jason_pay)) {
-            (true, usd) if usd > 0 => Money::Pay(usd),
-            _ => Money::None,
-        };
-    }
-    if c.companion.is_none() && !c.paid_or_mission && cut_tier != PayTier::Off {
-        return earn(cut_tier.range(t), "JASON'S CUT");
-    }
-    Money::None
-}
-
-/// Scene time from its start stamp (`0` = unknown start, which earns nothing).
-pub fn scene_time_ms(started_ms: u64, now_ms: u64) -> u64 {
-    if started_ms == 0 { 0 } else { now_ms.saturating_sub(started_ms) }
-}
-
-static PENDING_PAY_USD: AtomicU32 = AtomicU32::new(0);
-static PENDING_PAY_TITLE: Mutex<&'static str> = Mutex::new("JASON'S CUT");
-/// Cash the player owes for a finished scene (Jason paying her).
-static PENDING_CHARGE_USD: AtomicU32 = AtomicU32::new(0);
-static PENDING_AFTERGLOW_MS: AtomicU64 = AtomicU64::new(0);
-static PENDING_RELATIONSHIP: AtomicI32 = AtomicI32::new(0);
-/// `now_ms` at which the running Afterglow expires (`0` = none).
-static AFTERGLOW_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Clone, Copy, Debug)]
-struct Buff {
-    entity_id: u32,
-    hdata: usize,
-    /// We turned invincibility on (it was off), so we turn it off again.
-    we_set: bool,
-}
-
-static BUFF: Mutex<Option<Buff>> = Mutex::new(None);
-
-/// Payout for `scene_ms` of scene time: the tier's minimum at `min_scene_seconds`, rising
-/// linearly to its maximum at `full_pay_scene_seconds`, ±10% from `jitter` (any `u64`), rounded to $5.
-#[cfg(test)]
-fn payout_usd(tune: &Tuning, tier: PayTier, scene_ms: u64, jitter: u64) -> u32 {
-    scaled_usd(tune, tier.range(tune), scene_ms, jitter)
-}
-
-/// An amount in `(lo, hi)` dollars for `scene_ms` of scene time: `lo` at `min_scene_seconds`, rising
-/// linearly to `hi` at `full_pay_scene_seconds`, ±10% from `jitter` (any `u64`), rounded to $5.
-fn scaled_usd(tune: &Tuning, (lo, hi): (u32, u32), scene_ms: u64, jitter: u64) -> u32 {
-    let min_ms = tune.min_scene_secs * 1000;
-    let full_ms = (tune.full_pay_scene_secs * 1000).max(min_ms + 1);
-    if hi == 0 || scene_ms < min_ms {
-        return 0;
-    }
-    let span = (full_ms - min_ms) as f32;
-    let t = ((scene_ms - min_ms) as f32 / span).clamp(0.0, 1.0);
-    let base = lo as f32 + (hi - lo) as f32 * t;
-    let wobble = 0.9 + 0.2 * ((jitter % 1001) as f32 / 1000.0);
-    let usd = ((base * wobble) / 5.0).round() * 5.0;
-    (usd as u32).clamp(lo.saturating_sub(5).max(5), hi + 30)
-}
-
-/// Queues the rewards for a finished scene (called from `stop_scene` on a user exit).
-pub fn on_scene_completed(c: Completion, now_ms: u64) {
-    let tune = crate::extra_switches::get();
-    if c.scene_ms < tune.min_scene_secs * 1000 {
-        tracing::info!(
-            "intimacy[finisher]: scene lasted {} s (< {} s) -> no rewards",
-            c.scene_ms / 1000,
-            tune.min_scene_secs
-        );
-        return;
-    }
-    let tier = PayTier::from_idx(pay_tier_idx());
-    match scene_money(&tune, tier, &c, now_ms ^ c.scene_ms.rotate_left(17)) {
-        Money::Earn(usd, title) => {
-            if let Ok(mut t) = PENDING_PAY_TITLE.lock() {
-                *t = title;
-            }
-            PENDING_PAY_USD.fetch_add(usd, Ordering::AcqRel);
-            tracing::info!("intimacy[finisher]: queued +${usd} ({title}, {} s scene)", c.scene_ms / 1000);
-        }
-        Money::Pay(usd) => {
-            PENDING_CHARGE_USD.fetch_add(usd, Ordering::AcqRel);
-            tracing::info!("intimacy[finisher]: queued -${usd} (Jason pays her, {} s scene)", c.scene_ms / 1000);
-        }
-        Money::None => tracing::info!("intimacy[finisher]: no money for this scene ({c:?})"),
-    }
-    let glow = Afterglow::from_idx(afterglow_idx()).duration_ms(&tune);
-    if glow > 0 {
-        PENDING_AFTERGLOW_MS.store(glow, Ordering::Release);
-    }
-    if c.jason_and_lucia && tune.relationship_boost > 0 {
-        PENDING_RELATIONSHIP.fetch_add(tune.relationship_boost, Ordering::AcqRel);
-        tracing::info!("intimacy[finisher]: queued Jason/Lucia relationship +{}", tune.relationship_boost);
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
 // After-scene game animations (`[getup]` female_* / male_*, `[hurt_anim]`)
 
 /// One queued after-scene animation.
@@ -938,64 +587,18 @@ unsafe fn run_panic_locked() {
     tracing::info!("intimacy[aftermath]: {sent} of {} ped(s) within {} m sent running", peds.len(), tune.panic_radius_m);
 }
 
-/// Script-thread work is pending: a payout, a relationship boost, a new Afterglow, or an Afterglow
-/// to expire.
+/// Script-thread work is pending: after-scene animations or a bystander panic. (Scene money and
+/// the relationship boost are `rewards.rs`.)
 pub fn has_script_work() -> bool {
     let panic_at = PANIC_AT_MS.load(Ordering::Acquire);
-    if panic_at != 0 && crate::now_ms() >= panic_at {
-        return true;
-    }
-    if PENDING_PAY_USD.load(Ordering::Acquire) != 0
-        || PENDING_CHARGE_USD.load(Ordering::Acquire) != 0
-        || PENDING_AFTERGLOW_MS.load(Ordering::Acquire) != 0
-        || PENDING_RELATIONSHIP.load(Ordering::Acquire) != 0
-    {
-        return true;
-    }
-    if AFTER_ANIMS_PENDING.load(Ordering::Acquire) {
-        return true;
-    }
-    let until = AFTERGLOW_UNTIL_MS.load(Ordering::Acquire);
-    until != 0 && crate::now_ms() >= until
+    (panic_at != 0 && crate::now_ms() >= panic_at) || AFTER_ANIMS_PENDING.load(Ordering::Acquire)
 }
 
-/// Credits the payout and starts/expires the Afterglow.
+/// Plays the after-scene animations, looks up the `[getup]` dictionaries, runs the panic.
 ///
 /// # Safety
 /// Script thread, under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
-    let usd = PENDING_PAY_USD.swap(0, Ordering::AcqRel);
-    if usd != 0 {
-        match unsafe { crate::rva::add_player_cash_locked(usd) } {
-            Some(r) => {
-                let title = PENDING_PAY_TITLE.lock().map_or("PAID", |t| *t);
-                crate::scene_toast(title, &format!("+${usd}"), 3.5);
-                crate::sounds::fire(crate::sounds::Event::Paid);
-                tracing::info!(
-                    "intimacy[finisher]: credited +${usd} (Wallet {} -> {})",
-                    r.before.sp_96f2,
-                    r.after_immediate.sp_96f2
-                );
-            }
-            None => tracing::warn!("intimacy[finisher]: add_player_cash_locked(+${usd}) failed; payout dropped"),
-        }
-    }
-
-    let owed = PENDING_CHARGE_USD.swap(0, Ordering::AcqRel);
-    if owed != 0 {
-        match unsafe { crate::rva::remove_player_cash_locked(owed) } {
-            Some(r) if r.deducted_usd > 0 => {
-                crate::scene_toast("PAID HER", &format!("-${}", r.deducted_usd), 3.5);
-                tracing::info!("intimacy[finisher]: Jason paid ${} of ${owed} (Wallet {} -> {})", r.deducted_usd, r.before.sp_96f2, r.after_immediate.sp_96f2);
-            }
-            Some(_) => {
-                crate::scene_toast("PAID HER", "Wallet empty - she left unpaid", 3.5);
-                tracing::info!("intimacy[finisher]: Jason owed ${owed} but the Wallet is empty");
-            }
-            None => tracing::warn!("intimacy[finisher]: remove_player_cash_locked(-${owed}) failed; charge dropped"),
-        }
-    }
-
     if AFTER_ANIMS_PENDING.load(Ordering::Acquire) {
         unsafe { pump_after_anims_locked(now_ms) };
     }
@@ -1006,195 +609,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     if panic_at != 0 && now_ms >= panic_at && PANIC_AT_MS.compare_exchange(panic_at, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
         unsafe { run_panic_locked() };
     }
-
-    let points = PENDING_RELATIONSHIP.swap(0, Ordering::AcqRel);
-    if points != 0 {
-        match unsafe { crate::rva::boost_relationship_locked(points) } {
-            Some((before, after)) if after > before => {
-                crate::scene_toast("RELATIONSHIP", &format!("Jason & Lucia +{} ({after})", after - before), 3.5);
-                tracing::info!("intimacy[finisher]: relationship {before} -> {after}");
-            }
-            Some((before, _)) => tracing::info!("intimacy[finisher]: relationship already at its cap ({before})"),
-            None => tracing::warn!("intimacy[finisher]: relationship boost +{points} unavailable; dropped"),
-        }
-    }
-
-    let glow = PENDING_AFTERGLOW_MS.swap(0, Ordering::AcqRel);
-    if glow != 0 {
-        unsafe { start_afterglow_locked(now_ms, glow) };
-    }
-
-    let until = AFTERGLOW_UNTIL_MS.load(Ordering::Acquire);
-    if until != 0 && now_ms >= until {
-        unsafe { end_afterglow_locked() };
-    }
-}
-
-unsafe fn start_afterglow_locked(now_ms: u64, duration_ms: u64) {
-    let Some(ped) = crate::rva::local_player_ped() else { return };
-    let Some((entity_id, hdata)) = (unsafe { crate::rva::ped_health_data_locked(ped) }) else {
-        tracing::warn!("intimacy[finisher]: Afterglow skipped (no CHealthData for the player)");
-        return;
-    };
-    let Ok(mut buff) = BUFF.lock() else { return };
-    let extending = buff.is_some_and(|b| b.entity_id == entity_id && b.hdata == hdata);
-    if !extending {
-        let was = unsafe { crate::rva::health_invincible(hdata) };
-        if !was && !unsafe { crate::rva::set_health_invincible_locked(hdata, true) } {
-            tracing::warn!("intimacy[finisher]: Afterglow skipped (CHealthData::SetInvincible unavailable)");
-            return;
-        }
-        *buff = Some(Buff { entity_id, hdata, we_set: !was });
-    }
-    AFTERGLOW_UNTIL_MS.store(now_ms.saturating_add(duration_ms), Ordering::Release);
-    crate::scene_toast("AFTERGLOW", &format!("Invincible for {} s", duration_ms / 1000), 3.5);
-    tracing::info!(
-        "intimacy[finisher]: Afterglow {} for {} s (entity {entity_id:#x}, hdata {hdata:#x})",
-        if extending { "extended" } else { "started" },
-        duration_ms / 1000
-    );
-}
-
-unsafe fn end_afterglow_locked() {
-    AFTERGLOW_UNTIL_MS.store(0, Ordering::Release);
-    let Ok(mut buff) = BUFF.lock() else { return };
-    let Some(b) = buff.take() else { return };
-    if !b.we_set {
-        return;
-    }
-    // Only touch the same health block: after a death, reload or character switch it is gone.
-    let same = crate::rva::local_player_ped()
-        .and_then(|ped| unsafe { crate::rva::ped_health_data_locked(ped) })
-        .is_some_and(|(id, hdata)| id == b.entity_id && hdata == b.hdata);
-    if same {
-        unsafe { crate::rva::set_health_invincible_locked(b.hdata, false) };
-        crate::scene_toast("AFTERGLOW", "Worn off", 2.5);
-        tracing::info!("intimacy[finisher]: Afterglow ended");
-    } else {
-        tracing::info!("intimacy[finisher]: Afterglow ended (player health block changed; left untouched)");
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn completion(player_is_jason: bool) -> Completion {
-        Completion {
-            scene_ms: 120_000,
-            player_is_jason,
-            paid_or_mission: false,
-            jason_and_lucia: false,
-            companion: None,
-            arranged: None,
-            quick_start: false,
-            npc_asked: false,
-        }
-    }
-
-    #[test]
-    fn a_man_who_asked_lucia_pays_her_from_the_npc_sex_range() {
-        let t = D;
-        let c = Completion { npc_asked: true, ..completion(false) };
-        let Money::Earn(usd, "HE PAID LUCIA") = scene_money(&t, PayTier::Off, &c, 3) else { panic!() };
-        assert!(usd >= t.npc_sex_lucia_pay.0.saturating_sub(5) && usd <= t.npc_sex_lucia_pay.1 + 30);
-        let off = Tuning { npc_sex_lucia_pay: (0, 0), ..t };
-        assert_eq!(scene_money(&off, PayTier::Off, &c, 3), Money::None, "0 turns it off");
-        let jason = Completion { npc_asked: true, ..completion(true) };
-        assert!(!matches!(scene_money(&t, PayTier::Off, &jason, 3), Money::Earn(_, "HE PAID LUCIA")));
-    }
-
-    #[test]
-    fn quick_start_pays_the_player_a_small_amount() {
-        use crate::bootycall::CompanionSource as Src;
-        let t = D;
-        let q = |jason| Completion { quick_start: true, ..completion(jason) };
-        let Money::Earn(usd, "JASON'S TIP") = scene_money(&t, PayTier::Off, &q(true), 7) else { panic!() };
-        assert!(usd >= t.quick_jason_pay.0.saturating_sub(5) && usd <= t.quick_jason_pay.1 + 30);
-        assert!(matches!(scene_money(&t, PayTier::Off, &q(false), 7), Money::Earn(_, "LUCIA'S TIP")));
-        // Jason no longer pays a Quick Start stranger; without the mark he still does.
-        assert!(matches!(scene_money(&t, PayTier::Off, &completion(true), 7), Money::Pay(_)));
-        // Companions keep their own flows, Jason & Lucia stay free.
-        let pester = Completion { companion: Some(Src::Pester), paid_or_mission: true, ..q(true) };
-        assert!(matches!(scene_money(&t, PayTier::Off, &pester, 7), Money::Pay(_)));
-        let lucia_pester = Completion { companion: Some(Src::Pester), paid_or_mission: true, ..q(false) };
-        assert!(matches!(scene_money(&t, PayTier::Off, &lucia_pester, 7), Money::Earn(_, "PESTER DATE PAID")));
-        assert_eq!(scene_money(&t, PayTier::Off, &Completion { jason_and_lucia: true, ..q(true) }, 7), Money::None);
-        // Zero amounts in the INI turn it off.
-        let off = Tuning { quick_jason_pay: (0, 0), ..D };
-        assert_eq!(scene_money(&off, PayTier::Off, &q(true), 7), Money::None);
-    }
-
-    #[test]
-    fn take_quick_start_only_matches_the_same_pair() {
-        mark_quick_start(1, 2);
-        assert!(!take_quick_start(1, 3));
-        assert!(!take_quick_start(1, 2), "cleared by the previous take");
-        mark_quick_start(5, 6);
-        assert!(take_quick_start(5, 6));
-    }
-
-    #[test]
-    fn jason_pays_for_free_encounters_but_not_lucia_or_fappages() {
-        use crate::bootycall::CompanionSource as Src;
-        let t = D;
-        let tier = PayTier::Normal;
-        let pays = |c: &Completion| matches!(scene_money(&t, tier, c, 7), Money::Pay(_));
-        // A free encounter (not Quick Start), Pester date, flirt pickup, Mandy.
-        assert!(pays(&completion(true)));
-        for src in [Src::Pester, Src::Flirt, Src::Mandy] {
-            assert!(pays(&Completion { companion: Some(src), paid_or_mission: true, ..completion(true) }), "{src:?}");
-        }
-        // Fappages already charged the ad rate; Lucia is free; escort/club/mission scenes have their own flow.
-        assert_eq!(scene_money(&t, tier, &Completion { companion: Some(Src::Fappages), ..completion(true) }, 7), Money::None);
-        assert_eq!(scene_money(&t, tier, &Completion { jason_and_lucia: true, ..completion(true) }, 7), Money::None);
-        assert_eq!(scene_money(&t, tier, &Completion { paid_or_mission: true, ..completion(true) }, 7), Money::None);
-        // pay_mandy = 0 lets Mandy off.
-        let free_mandy = Tuning { jason_pays_mandy: false, ..D };
-        assert_eq!(
-            scene_money(&free_mandy, tier, &Completion { companion: Some(Src::Mandy), ..completion(true) }, 7),
-            Money::None
-        );
-        // Amount stays inside the range.
-        let Money::Pay(usd) = scene_money(&t, tier, &completion(true), 7) else { panic!() };
-        assert!(usd >= t.jason_pay.0 - 5 && usd <= t.jason_pay.1 + 30);
-    }
-
-    #[test]
-    fn jasons_cut_returns_when_jason_pays_is_off() {
-        let t = Tuning { jason_pays: false, ..D };
-        assert!(matches!(scene_money(&t, PayTier::Normal, &completion(true), 7), Money::Earn(_, "JASON'S CUT")));
-        assert_eq!(scene_money(&t, PayTier::Off, &completion(true), 7), Money::None);
-    }
-
-    #[test]
-    fn lucia_earns_from_pester_and_fappages_only() {
-        use crate::bootycall::CompanionSource as Src;
-        let t = D;
-        let m = |src| scene_money(&t, PayTier::Normal, &Completion { companion: Some(src), paid_or_mission: true, ..completion(false) }, 7);
-        assert!(matches!(m(Src::Pester), Money::Earn(_, "PESTER DATE PAID")));
-        assert!(matches!(m(Src::Fappages), Money::Earn(_, "FAPPAGES CLIENT PAID")));
-        assert_eq!(m(Src::Story), Money::None);
-        assert_eq!(scene_money(&t, PayTier::Normal, &completion(false), 7), Money::None);
-    }
-
-    #[test]
-    fn arranged_scenes_pay_the_player() {
-        let t = D;
-        let j = Completion { arranged: Some(ArrangeKind::JasonGivesLucia), ..completion(true) };
-        let l = Completion { arranged: Some(ArrangeKind::LuciaOffersGirl), ..completion(false) };
-        assert!(matches!(scene_money(&t, PayTier::Off, &j, 7), Money::Earn(_, "LUCIA'S CLIENT PAID")));
-        assert!(matches!(scene_money(&t, PayTier::Off, &l, 7), Money::Earn(_, "JASON'S GIRL PAID")));
-    }
-
-    #[test]
-    fn take_arranged_only_matches_the_same_pair() {
-        mark_arranged(ArrangeKind::JasonGivesLucia, 1, 2);
-        assert_eq!(take_arranged(1, 3), None);
-        assert_eq!(take_arranged(1, 2), None, "cleared by the previous take");
-        mark_arranged(ArrangeKind::LuciaOffersGirl, 5, 6);
-        assert_eq!(take_arranged(5, 6), Some(ArrangeKind::LuciaOffersGirl));
-    }
 
     #[test]
     fn flee_target_points_away_from_the_player() {
@@ -1261,45 +680,6 @@ mod tests {
         assert!((0.25..0.35).contains(&disgusted), "{disgusted}");
         assert!((0..500).all(|s| Tone::pick(s, 0.0) == Tone::Happy));
         assert!((0..500).all(|s| Tone::pick(s, 1.0) == Tone::Disgusted));
-    }
-
-    #[test]
-    fn payout_scales_with_scene_time_and_respects_tiers() {
-        let min_ms = D.min_scene_secs * 1000;
-        let full_ms = D.full_pay_scene_secs * 1000;
-        assert_eq!(payout_usd(&D, PayTier::Normal, min_ms - 1, 0), 0);
-        assert_eq!(payout_usd(&D, PayTier::Off, full_ms, 0), 0);
-        let short = payout_usd(&D, PayTier::Normal, min_ms, 500);
-        let long = payout_usd(&D, PayTier::Normal, full_ms * 3, 500);
-        assert_eq!((short, long), (50, 150));
-        for j in [0, 250, 999, 12345] {
-            let v = payout_usd(&D, PayTier::Small, 120_000, j);
-            assert!((15..=90).contains(&v) && v % 5 == 0, "{v}");
-            let g = payout_usd(&D, PayTier::Generous, full_ms, j);
-            assert!((270..=330).contains(&g), "{g}");
-        }
-        let custom = Tuning { pay_normal: (500, 1_000), ..D };
-        assert_eq!(payout_usd(&custom, PayTier::Normal, full_ms, 500), 1_000);
-    }
-
-    #[test]
-    fn relationship_boost_caps_and_never_lowers() {
-        use crate::rva::boosted_relationship_score as b;
-        assert_eq!(b(40, 100, 3), 43);
-        assert_eq!(b(99, 100, 3), 100);
-        assert_eq!(b(100, 100, 3), 100);
-        assert_eq!(b(120, 100, 3), 120, "already above the cap: untouched");
-        assert_eq!(b(10, 0, 5), 15, "unset max falls back to 100");
-        assert_eq!(b(98, -7, 5), 100);
-        assert_eq!(b(10, 100, -5), 10, "never lowers");
-    }
-
-    #[test]
-    fn labels_show_the_tuned_values() {
-        assert_eq!(secs_label(30), "30 s");
-        assert_eq!(secs_label(120), "2 min");
-        assert_eq!(PayTier::labels().len(), 4);
-        assert_eq!(Afterglow::labels().len(), 4);
     }
 
     #[test]

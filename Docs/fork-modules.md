@@ -21,7 +21,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 
 ## Fork-only files (whole modules)
 
-`finisher.rs`, `extra_switches.rs`, `extra_ini.rs`, `sounds.rs`, `npc_sex.rs`, `cash_menu.rs`, `slap.rs`,
+`finisher.rs`, `rewards.rs`, `extra_switches.rs`, `extra_ini.rs`, `sounds.rs`, `npc_sex.rs`, `cash_menu.rs`, `slap.rs`,
 `voice.rs`, `cheer.rs`, `witness.rs`, `strangers_frame.rs`.
 
 ## Upstream crates added to the payload
@@ -65,7 +65,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 |---|---|---|---|
 | `lib.rs` | `ambient_scene.rs` | Ambient NPC scenes (`npc_sex.rs`): start, tick, stop, speed ramp | `tick_frame` (`ambient_scene::frame`), `stop_scene` |
 | `lib.rs` | `getup.rs` | Get-up clip after the finisher; finisher frame step; End Scene with finishers | `tick_frame` (`getup::scene_frame`, `getup::on_end_scene_pressed`) |
-| `lib.rs` | `scene_end.rs` | Scene-end rewards, panic after a random partner, Quick Start nudity | `stop_scene` (`SceneEnd::take / stop_ambient / prepare / keep_nude / finish`) |
+| `lib.rs` | `scene_end.rs` | Scene-end rewards (`rewards.rs`), panic after a random partner, Quick Start nudity | `stop_scene` (`SceneEnd::take / stop_ambient / prepare / keep_nude / finish`) |
 | `lib.rs` | `arrange_scene.rs` | Arrange Scene hotkey | `tick_frame` |
 | `lib.rs` | `test_strip.rs` | LT+Y test strip | `tick_frame` (`test_strip::frame`) |
 | `lib.rs` | `pack_refresh.rs` | Reload packs when pack folders change | `start_scene`, `packs()` |
@@ -76,7 +76,6 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 | `rva.rs` | `rva/mission_entity.rs` | Claim / release mission entities | — |
 | `rva.rs` | `rva/cash.rs` | Cash inventory read / add / remove | — |
 | `rva.rs` | `rva/relationship.rs` | Jason-Lucia relationship score | — |
-| `rva.rs` | `rva/health.rs` | `CHealthData` invincibility (Afterglow) | — |
 | `audio.rs` | `audio/own_voice.rs` | Own-voice fallback for NPCs that reject VOFX banks | `tick_actor` |
 | `audio.rs` | `audio/voice_banks.rs` | Intense cues and bank ranges per voice | — |
 | `audio.rs` | `audio/speech_turns.rs` | One-shot / bark turn-taking timings | — |
@@ -106,7 +105,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
   phone root-data member for the Fappages conversation, and `ThrustImpactTracker.slap`. Rust
   types are declared in one place.
 - **One-line hook calls**: `sounds::fire(...)`, `voice::say(...)`, `extra_switches::get()` reads,
-  `finisher::mark_*`.
+  `rewards::mark_*`.
 - **PengVIn (Linux) port**: replacements like `extern "win64"` for `extern "system"/"C"`,
   `platform::key_down` for `GetAsyncKeyState`, and `cfg(windows)` splits in `dualsense.rs`,
   `gamepad.rs`, `haptics.rs`, `mandy_sink.rs`, `strangers_textures.rs`, `pack.rs::self_module_dir`,

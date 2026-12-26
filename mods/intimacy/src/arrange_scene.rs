@@ -5,7 +5,7 @@ use super::*;
 
 /// Arrange hotkey: with the other protagonist nearby, starts a scene between them and a third ped
 /// while the player watches. Playing Jason: Lucia with the nearest man. Playing Lucia: Jason with
-/// the nearest woman. The player is paid after the finished scene (`finisher::scene_money`).
+/// the nearest woman. The player is paid after the finished scene (`rewards::scene_money`).
 pub(super) fn try_arrange_scene() {
     let toast = |body: &str| undress::request_toast("ARRANGE", body, 3.5);
     let Some(player) = local_player_ped() else { return };
@@ -55,9 +55,9 @@ pub(super) fn try_arrange_scene() {
     };
     // actor0 is always the male, actor1 the female.
     let (actor0, actor1, kind) = if player_is_jason {
-        (client, other, finisher::ArrangeKind::JasonGivesLucia)
+        (client, other, rewards::ArrangeKind::JasonGivesLucia)
     } else {
-        (other, client, finisher::ArrangeKind::LuciaOffersGirl)
+        (other, client, rewards::ArrangeKind::LuciaOffersGirl)
     };
     let yaw = entity_yaw(actor1);
     let anchor = rva::adjust_anchor_for_boundaries(entity_world_pos(actor1).unwrap_or(other_pos), yaw);
@@ -66,7 +66,7 @@ pub(super) fn try_arrange_scene() {
     if start_scene(None, actor0, actor1, lucia_in_it, anchor, yaw, false, OutfitChoice::Auto, None, None, None, None)
         && is_scene_active()
     {
-        finisher::mark_arranged(kind, actor0, actor1);
+        rewards::mark_arranged(kind, actor0, actor1);
         tracing::info!("intimacy[arrange]: {kind:?} scene started (actor0 {actor0:#x}, actor1 {actor1:#x})");
     }
 }

@@ -161,7 +161,7 @@ pub(crate) fn start_npc_asked_scene(male: usize) -> bool {
     if start_scene(None, roles.actor0, roles.actor1, true, anchor, yaw, false, OutfitChoice::Auto, None, None, None, None)
         && is_scene_active()
     {
-        finisher::mark_npc_asked(roles.actor0, roles.actor1);
+        rewards::mark_npc_asked(roles.actor0, roles.actor1);
         return true;
     }
     false

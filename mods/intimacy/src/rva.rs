@@ -5054,19 +5054,11 @@ pub unsafe fn add_player_cash_locked(amount_usd: u32) -> Option<CashAddResult> {
 mod cash;
 pub use cash::{own_cash_inventory_locked, inventory_cash_locked, inventory_add_cash_locked, inventory_remove_cash_locked};
 
-// Jason-Lucia relationship score: read and boost (finisher rewards). See `rva/relationship.rs`.
+// Jason-Lucia relationship score: read and boost (scene rewards, `rewards.rs`). See `rva/relationship.rs`.
 mod relationship;
 pub use relationship::{relationship_score_locked, boost_relationship_locked};
 #[cfg(test)]
 pub use relationship::boosted_relationship_score;
-
-// ============================================================================
-// Player Health Data (`CHealthData`) Invincibility — Afterglow buff (`finisher.rs`)
-// ============================================================================
-
-// Player invincibility through CHealthData (Afterglow buff). See `rva/health.rs`.
-mod health;
-pub use health::{ped_health_data_locked, health_invincible, set_health_invincible_locked};
 
 /// Sets and displays the game's real bottom-center mission objective text (`HUD_OBJECTIVE_TEXT`) via
 /// `uiObjectivesDataProvider` (`0x09E2_4DE8`). Supports native rich-text color tags (`~COLOR_MISSION_SIDE~...~s~`).

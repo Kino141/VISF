@@ -151,6 +151,8 @@ mod arrange_scene;
 use arrange_scene::try_arrange_scene;
 // Scene end: rewards, panic after a random partner, Quick Start nudity. See `scene_end.rs`.
 mod scene_end;
+// Scene rewards (money, relationship) and the shared cash calls. See `rewards.rs`.
+mod rewards;
 // Mod Settings rows for the fork's features. See `fork_settings.rs`.
 mod fork_settings;
 // Fork: butt smack and oral sounds (see kino/mod.rs).
@@ -2389,7 +2391,7 @@ fn tick_frame() {
                         let stranger = is_random && !rva::is_jason_ped(ped) && !rva::is_lucia_ped(ped);
                         finisher::mark_random_partner(if stranger && is_scene_active() { ped } else { 0 });
                         if is_scene_active() {
-                            finisher::mark_quick_start(roles.actor0, roles.actor1);
+                            rewards::mark_quick_start(roles.actor0, roles.actor1);
                         }
                     } else {
                         undress::request_toast("INTIMACY", "No partner NPC nearby (within 8m)", 3.0);

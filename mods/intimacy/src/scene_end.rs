@@ -1,5 +1,5 @@
-//! Scene end (`lib.rs::stop_scene`): what the finisher rewards need, read before the other
-//! modules' `on_scene_stopped` hooks clear it, and given to `finisher` once the scene is over.
+//! Scene end (`lib.rs::stop_scene`): what the scene rewards (`rewards.rs`) need, read before the other
+//! modules' `on_scene_stopped` hooks clear it, and given to `rewards` once the scene is over.
 //! Also ends ambient NPC scenes on their own path, and keeps a Quick Start woman nude.
 //! (Kino141 fork addition, kept out of the upstream file so upstream merges stay clean.)
 
@@ -12,7 +12,7 @@ pub(super) struct SceneEnd {
     completed: bool,
     paid_or_mission: bool,
     companion: Option<bootycall::CompanionSource>,
-    arranged: Option<finisher::ArrangeKind>,
+    arranged: Option<rewards::ArrangeKind>,
     quick_start: bool,
     npc_asked: bool,
     player_is_jason: bool,
@@ -59,9 +59,9 @@ impl SceneEnd {
             || escort::in_paid_scene()
             || strip_club::in_paid_scene();
         self.companion = bootycall::scene_companion_source();
-        self.arranged = finisher::take_arranged(a0, a1);
-        self.quick_start = finisher::take_quick_start(a0, a1);
-        self.npc_asked = finisher::take_npc_asked(a0, a1);
+        self.arranged = rewards::take_arranged(a0, a1);
+        self.quick_start = rewards::take_quick_start(a0, a1);
+        self.npc_asked = rewards::take_npc_asked(a0, a1);
         // Arranged scenes don't include the player, so ask who is playing instead of the actor roles.
         self.player_is_jason = match rva::active_protagonist() {
             Some(rva::ActiveProtagonist::Jason) => true,
@@ -88,16 +88,16 @@ impl SceneEnd {
         }
     }
 
-    /// The scene is over: panic after a random partner, and the finisher rewards.
+    /// The scene is over: panic after a random partner, and the scene rewards.
     pub(super) fn finish(&self, a0: usize, a1: usize, now: u64) {
         let random_partner = finisher::take_random_partner();
         if self.completed && self.player_is_jason && random_partner != 0 && (random_partner == a0 || random_partner == a1) {
             finisher::queue_panic(now);
         }
         if self.completed {
-            finisher::on_scene_completed(
-                finisher::Completion {
-                    scene_ms: finisher::scene_time_ms(self.started_ms, now),
+            rewards::on_scene_completed(
+                rewards::Completion {
+                    scene_ms: rewards::scene_time_ms(self.started_ms, now),
                     player_is_jason: self.player_is_jason,
                     paid_or_mission: self.paid_or_mission,
                     jason_and_lucia: rva::is_jason_ped(a0) && rva::is_lucia_ped(a1),

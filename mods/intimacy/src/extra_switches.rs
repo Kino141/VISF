@@ -62,9 +62,6 @@ pub struct Tuning {
     pub pay_small: (u32, u32),
     pub pay_normal: (u32, u32),
     pub pay_generous: (u32, u32),
-    pub afterglow_short_secs: u64,
-    pub afterglow_medium_secs: u64,
-    pub afterglow_long_secs: u64,
     pub relationship_boost: i32,
 
     // [jason_pays]
@@ -239,9 +236,6 @@ impl Tuning {
         pay_small: (20, 60),
         pay_normal: (50, 150),
         pay_generous: (120, 300),
-        afterglow_short_secs: 30,
-        afterglow_medium_secs: 60,
-        afterglow_long_secs: 120,
         relationship_boost: 3,
 
         jason_pays: true,
@@ -351,9 +345,6 @@ impl Tuning {
         self.pay_small = pay(self.pay_small);
         self.pay_normal = pay(self.pay_normal);
         self.pay_generous = pay(self.pay_generous);
-        self.afterglow_short_secs = self.afterglow_short_secs.min(3_600);
-        self.afterglow_medium_secs = self.afterglow_medium_secs.min(3_600);
-        self.afterglow_long_secs = self.afterglow_long_secs.min(3_600);
         self.relationship_boost = self.relationship_boost.clamp(0, 100);
 
         self.jason_pay = pay(self.jason_pay);
@@ -516,7 +507,7 @@ rows! {
     slider GETUP_SPEED, "getup", "speed", "Get-Up Speed", "Playback speed of the get-up (100% = 7 seconds).", 25, 300, 5, P, 100.0, pc(D.getup_speed);
     slider HURT_DELAY, "hurt_anim", "delay_ms", "After-Scene Animation Delay", "Wait after the scene ends before the [hurt_anim] animations (intimacy-extras.ini) start.", 250, 20000, 50, MS, 1.0, n(D.hurt_delay_ms);
 
-    slider MIN_SCENE, "rewards", "min_scene_seconds", "Shortest Paid Scene", "Scenes shorter than this earn nothing (no cash, Afterglow or relationship boost).", 0, 3600, 5, S, 1.0, n(D.min_scene_secs);
+    slider MIN_SCENE, "rewards", "min_scene_seconds", "Shortest Paid Scene", "Scenes shorter than this earn nothing (no cash or relationship boost).", 0, 3600, 5, S, 1.0, n(D.min_scene_secs);
     slider FULL_PAY, "rewards", "full_pay_scene_seconds", "Full Pay Scene Length", "Payouts reach their maximum at this scene length.", 10, 7200, 10, S, 1.0, n(D.full_pay_scene_secs);
     slider PAY_SMALL_MIN, "rewards", "pay_small_min", "Jason's Cut: Small (min)", "Jason's Cut tiers (used when Jason Pays is off).", 0, 10000, 10, USD, 1.0, D.pay_small.0 as i32;
     slider PAY_SMALL_MAX, "rewards", "pay_small_max", "Jason's Cut: Small (max)", "", 0, 10000, 10, USD, 1.0, D.pay_small.1 as i32;
@@ -524,9 +515,6 @@ rows! {
     slider PAY_NORMAL_MAX, "rewards", "pay_normal_max", "Jason's Cut: Normal (max)", "", 0, 10000, 10, USD, 1.0, D.pay_normal.1 as i32;
     slider PAY_GEN_MIN, "rewards", "pay_generous_min", "Jason's Cut: Generous (min)", "", 0, 10000, 10, USD, 1.0, D.pay_generous.0 as i32;
     slider PAY_GEN_MAX, "rewards", "pay_generous_max", "Jason's Cut: Generous (max)", "", 0, 10000, 10, USD, 1.0, D.pay_generous.1 as i32;
-    slider GLOW_SHORT, "rewards", "afterglow_short_seconds", "Afterglow: Short", "Afterglow lengths (Mod Settings > Intimacy > Afterglow picks one).", 0, 3600, 5, S, 1.0, n(D.afterglow_short_secs);
-    slider GLOW_MEDIUM, "rewards", "afterglow_medium_seconds", "Afterglow: Medium", "", 0, 3600, 5, S, 1.0, n(D.afterglow_medium_secs);
-    slider GLOW_LONG, "rewards", "afterglow_long_seconds", "Afterglow: Long", "", 0, 3600, 5, S, 1.0, n(D.afterglow_long_secs);
     slider REL_BOOST, "rewards", "relationship_boost", "Relationship Boost", "Points Jason and Lucia gain per finished scene together (0 = off).", 0, 100, 1, "", 1.0, D.relationship_boost;
 
     switch JASON_PAYS, "jason_pays", "enabled", "Jason Pays", "Jason pays the women he sleeps with after a finished scene (off = Jason's Cut instead).", D.jason_pays;
@@ -759,9 +747,6 @@ pub fn get() -> Tuning {
         pay_small: usd(&PAY_SMALL_MIN, &PAY_SMALL_MAX),
         pay_normal: usd(&PAY_NORMAL_MIN, &PAY_NORMAL_MAX),
         pay_generous: usd(&PAY_GEN_MIN, &PAY_GEN_MAX),
-        afterglow_short_secs: ms(&GLOW_SHORT),
-        afterglow_medium_secs: ms(&GLOW_MEDIUM),
-        afterglow_long_secs: ms(&GLOW_LONG),
         relationship_boost: v(&REL_BOOST),
 
         jason_pays: on(&JASON_PAYS),

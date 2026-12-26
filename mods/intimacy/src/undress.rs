@@ -3002,7 +3002,7 @@ pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
     }
 }
 
-// Script-thread work of the fork's modules (finisher, cash menu, witness, crowd, NPC sex). See `undress/fork_pump.rs`.
+// Script-thread work of the fork's modules (finisher, rewards, cash menu, witness, crowd, NPC sex). See `undress/fork_pump.rs`.
 mod fork_pump;
 // Character names in every notification (`[names]`). See `undress/toast_names.rs`.
 mod toast_names;

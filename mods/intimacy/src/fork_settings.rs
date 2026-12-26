@@ -46,7 +46,7 @@ pub(super) fn register_npc_sex() {
     });
 }
 
-/// Finishers and their rewards.
+/// Finishers and the Jason's Cut reward.
 pub(super) fn register_finisher() {
     register(Switch {
         group: "Intimacy",
@@ -61,18 +61,9 @@ pub(super) fn register_finisher() {
         key: "intimacy.jason_pay",
         label: "Jason's Cut",
         help: "Cash Jason makes from a finished free encounter (scenes of 30 s or more; more for longer scenes). Bootycalls, escort jobs, club VIPs and mission scenes keep their own payouts.",
-        values: finisher::PayTier::labels,
-        get: finisher::pay_tier_idx,
-        set: finisher::set_pay_tier_idx,
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.afterglow",
-        label: "Afterglow",
-        help: "After a finished scene (30 s or more), the player is invincible for a while. Never clears invincibility a mission or another mod set.",
-        values: finisher::Afterglow::labels,
-        get: finisher::afterglow_idx,
-        set: finisher::set_afterglow_idx,
+        values: rewards::PayTier::labels,
+        get: rewards::pay_tier_idx,
+        set: rewards::set_pay_tier_idx,
     });
 }
 
