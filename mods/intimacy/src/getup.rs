@@ -141,6 +141,45 @@ pub(super) mod getup_tests {
     }
 }
 
+/// The running scene's stage has a matched climax clip (`<pack>__<stage>` in `climax\`) that
+/// `activate_climax_body_clip` would play. Stages without one (the foot packs, ...) keep the
+/// loop: the finisher only fires OCum there.
+fn has_matched_climax_clip() -> bool {
+    let Some(cpack) = climax_pack() else { return false };
+    let Some((pack_idx, stage_idx)) = SESSION.lock().ok().map(|s| (s.pack_idx, s.stage_idx)) else { return false };
+    let Ok(guard) = packs().lock() else { return false };
+    let Some(pack) = guard.get(pack_idx) else { return false };
+    let Some(st) = pack.stages.get(stage_idx) else { return false };
+    let key = format!("{}__{}", pack.id, st.id);
+    st.uses_paired_finish() && cpack.stages.iter().any(|c| c.id == key)
+}
+
+/// The finisher's climax clip (`finisher::ClipState`), every scene frame (player and ambient):
+/// starts the matched clip at the climax beat, and once it has played (or a stage switch cut it)
+/// blends back to the loop and starts the recovery.
+pub(super) fn finisher_clip_step(now: u64) {
+    if finisher::take_clip_request() {
+        if !has_matched_climax_clip() {
+            tracing::info!("intimacy[finisher]: no matched climax clip for this stage, OCum only");
+            return;
+        }
+        activate_climax_body_clip(now);
+        if SESSION.lock().is_ok_and(|s| s.active && s.climax_clip_active) {
+            finisher::clip_started();
+        }
+        return;
+    }
+    if finisher::clip_state() != finisher::ClipState::Playing {
+        return;
+    }
+    if SESSION.lock().is_ok_and(|s| s.climax_clip_active) && skeleton::reached_last_frame() {
+        restore_stage_after_climax(now);
+    }
+    if !SESSION.lock().is_ok_and(|s| s.climax_clip_active) {
+        finisher::clip_done(now);
+    }
+}
+
 /// `lib.rs::tick_frame` step while the player's scene runs: the finisher, then the get-up clip (or
 /// the game's get-up / hurt animations after the scene), the man's tremor, and the speed the
 /// finisher or get-up drives. Returns `None` when the scene ended this frame, else the speed.
@@ -157,6 +196,7 @@ pub(super) fn scene_frame(now: u64, actor0: usize, actor1: usize, speed: f32) ->
         stop_scene("user exit");
         return None;
     }
+    finisher_clip_step(now);
     let getup_until = GETUP_UNTIL_MS.load(Ordering::Acquire);
     if getup_until != 0 && now >= getup_until {
         tracing::info!("intimacy[getup]: done");

@@ -168,7 +168,7 @@ pub(crate) fn start_npc_asked_scene(male: usize) -> bool {
 }
 
 /// `stop_scene`'s ambient half: releases both NPCs without touching the player's camera or
-/// controls, and pays nothing. Both get back what the scene took off (she was nude below before,
+/// controls, and pays nothing (except a watched arranged scene, `arrange_scene.rs`). Both get back what the scene took off (she was nude below before,
 /// so she stays nude); women left nude earlier by the player stay outfit-locked.
 pub(super) fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
     skeleton::clear();
@@ -178,6 +178,7 @@ pub(super) fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
     undress::request_restore_all_keeping_locks(0);
     undress::request_unlock_all();
     npc_sex::on_ambient_scene_ended(male, female, reason == "ambient done");
+    arrange_scene::on_ambient_scene_ended(male, female, reason == "ambient done", now_ms());
     tracing::info!("intimacy[npc_sex]: scene STOPPED ({reason})");
 }
 
@@ -221,6 +222,7 @@ pub(super) fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1:
         stop_scene("ambient done");
         return true;
     }
+    getup::finisher_clip_step(now);
     match finisher::male_tremor(now) {
         Some((amp, hz)) => skeleton::set_male_tremor(amp, hz),
         None => skeleton::set_male_tremor(0.0, 1.0),

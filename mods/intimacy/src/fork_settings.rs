@@ -67,8 +67,16 @@ pub(super) fn register_finisher() {
     });
 }
 
-/// Controller: Arrange Scene.
+/// Arranged Scenes: Just Watch, then the controller's Arrange Scene combo.
 pub(super) fn register_pad_arrange() {
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.arrange_watch",
+        label: "Arranged Scenes: Just Watch",
+        help: "On: an arranged scene plays like the NPC scenes - no scene camera, you keep walking around and watch; it runs for the NPC Sex time, then he finishes, and you still get paid. Needs a clear spot by her, else the normal scene. Off: the scene camera and stage controls.",
+        get: arrange_scene::just_watch,
+        set: arrange_scene::set_just_watch,
+    });
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.pad_arrange",

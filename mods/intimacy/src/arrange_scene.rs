@@ -3,9 +3,70 @@
 
 use super::*;
 
+/// Mod Settings `intimacy.arrange_watch`: an arranged scene plays as an NPC scene (no scene
+/// camera; the player keeps walking around and watches) instead of a scene with the scene
+/// camera and stage controls.
+static JUST_WATCH: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn just_watch() -> bool {
+    JUST_WATCH.load(Ordering::Relaxed)
+}
+
+pub(super) fn set_just_watch(on: bool) {
+    JUST_WATCH.store(on, Ordering::Relaxed);
+}
+
+/// The arranged scene running as an NPC scene: `(kind, actor0, actor1, started_ms)`. NPC scenes
+/// pay nothing, so its payout is made here when it ends ([`on_ambient_scene_ended`]).
+static WATCHED: Mutex<Option<(rewards::ArrangeKind, usize, usize, u64)>> = Mutex::new(None);
+
+/// `stop_ambient_scene`: an NPC scene between `a0` and `a1` ended (`finished` = it ran its time
+/// and the finisher). The arranged one pays as the arranged scene would.
+pub(super) fn on_ambient_scene_ended(a0: usize, a1: usize, finished: bool, now: u64) {
+    let Some((kind, w0, w1, started)) = WATCHED.lock().ok().and_then(|mut g| g.take()) else { return };
+    if (w0, w1) != (a0, a1) {
+        return;
+    }
+    if !finished {
+        tracing::info!("intimacy[arrange]: watched {kind:?} scene cut short, no payout");
+        return;
+    }
+    let player_is_jason = !matches!(rva::active_protagonist(), Some(rva::ActiveProtagonist::Lucia));
+    rewards::on_scene_completed(
+        rewards::Completion {
+            scene_ms: rewards::scene_time_ms(started, now),
+            player_is_jason,
+            paid_or_mission: false,
+            jason_and_lucia: false,
+            companion: None,
+            arranged: Some(kind),
+            quick_start: false,
+            npc_asked: false,
+        },
+        now,
+    );
+}
+
+/// Just Watch: starts the arranged pair as an NPC scene. `false` when there is no stage, no clear
+/// spot or another scene is bound (the caller then starts a normal arranged scene).
+fn start_watched(actor0: usize, actor1: usize, kind: rewards::ArrangeKind) -> bool {
+    let now = now_ms();
+    let Some((pack, stage, spot, scene_ms)) = npc_sex::watch_plan(actor0, actor1, now) else { return false };
+    if !start_ambient_scene(actor0, actor1, pack, stage, spot, now + scene_ms) {
+        return false;
+    }
+    if let Ok(mut g) = WATCHED.lock() {
+        *g = Some((kind, actor0, actor1, now));
+    }
+    tracing::info!("intimacy[arrange]: {kind:?} scene started to watch ({} s, actor0 {actor0:#x}, actor1 {actor1:#x})", scene_ms / 1000);
+    true
+}
+
 /// Arrange hotkey: with the other protagonist nearby, starts a scene between them and a third ped
 /// while the player watches. Playing Jason: Lucia with the nearest man. Playing Lucia: Jason with
 /// the nearest woman. The player is paid after the finished scene (`rewards::scene_money`).
+/// With Just Watch on it plays as an NPC scene ([`start_watched`]); without a clear spot there it
+/// falls back to the normal scene.
 pub(super) fn try_arrange_scene() {
     let toast = |body: &str| undress::request_toast("ARRANGE", body, 3.5);
     let Some(player) = local_player_ped() else { return };
@@ -59,6 +120,14 @@ pub(super) fn try_arrange_scene() {
     } else {
         (other, client, rewards::ArrangeKind::LuciaOffersGirl)
     };
+    if just_watch() {
+        if start_watched(actor0, actor1, kind) {
+            toast(&format!("{other_name} is busy - watch and get paid"));
+            return;
+        }
+        toast("No clear spot to just watch: using the scene camera");
+        tracing::info!("intimacy[arrange]: just watch not possible here, normal scene instead");
+    }
     let yaw = entity_yaw(actor1);
     let anchor = rva::adjust_anchor_for_boundaries(entity_world_pos(actor1).unwrap_or(other_pos), yaw);
     // Pack choice follows the female: Lucia's packs when she is in it.

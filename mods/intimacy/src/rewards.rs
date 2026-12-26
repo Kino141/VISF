@@ -8,9 +8,10 @@
 //!    `finisher.rs`. All ranges come from Mod Settings (`extra_switches.rs`), each growing with
 //!    scene length:
 //!    - **Jason pays** (`[jason_pays]`): Pester dates, flirt pickups and Mandy. Fappages escorts
-//!      already charge their ad rate; scenes with Lucia are free.
+//!      already charge their ad rate; scenes with Lucia are free (Quick Start: the tip below).
 //!    - **Quick Start** (`[quick_start]`, [`mark_quick_start`]): an encounter started with the Quick
-//!      Start hotkey with anyone else pays the player a small amount, Jason or Lucia.
+//!      Start hotkey pays the player a small amount, Jason or Lucia, also when Jason and Lucia
+//!      are together (their other scenes stay free).
 //!      With `[jason_pays] enabled = 0`, free encounters pay *him* instead (**Jason's Cut**,
 //!      `intimacy.jason_pay` tiers).
 //!    - **Lucia earns** (`[lucia_earns]`) from every Pester date and Fappages man, and from a man
@@ -322,8 +323,14 @@ pub fn scene_money(t: &Tuning, cut_tier: PayTier, c: &Completion, jitter: u64) -
             ArrangeKind::LuciaOffersGirl => earn(t.arrange_girl_pay, "JASON'S GIRL PAID"),
         };
     }
+    let tip = || if c.player_is_jason {
+        earn(t.quick_jason_pay, "JASON'S TIP")
+    } else {
+        earn(t.quick_lucia_pay, "LUCIA'S TIP")
+    };
+    // Jason & Lucia: free, except a Quick Start scene, which pays the player the same tip.
     if c.jason_and_lucia {
-        return Money::None;
+        return if c.quick_start && !c.paid_or_mission { tip() } else { Money::None };
     }
     // A man asked a nude Lucia and she said yes: he pays her (`[npc_sex] lucia_pay_*`).
     if c.npc_asked && !c.player_is_jason {
@@ -331,11 +338,7 @@ pub fn scene_money(t: &Tuning, cut_tier: PayTier, c: &Completion, jitter: u64) -
     }
     // Quick Start with anyone who has no money flow of their own: a small take for the player.
     if c.quick_start && c.companion.is_none() && !c.paid_or_mission {
-        return if c.player_is_jason {
-            earn(t.quick_jason_pay, "JASON'S TIP")
-        } else {
-            earn(t.quick_lucia_pay, "LUCIA'S TIP")
-        };
+        return tip();
     }
     if !c.player_is_jason {
         return match c.companion {
@@ -527,7 +530,17 @@ mod tests {
         assert!(matches!(scene_money(&t, PayTier::Off, &pester, 7), Money::Pay(_)));
         let lucia_pester = Completion { companion: Some(Src::Pester), paid_or_mission: true, ..q(false) };
         assert!(matches!(scene_money(&t, PayTier::Off, &lucia_pester, 7), Money::Earn(_, "PESTER DATE PAID")));
-        assert_eq!(scene_money(&t, PayTier::Off, &Completion { jason_and_lucia: true, ..q(true) }, 7), Money::None);
+        // Jason & Lucia: a Quick Start scene pays the same tip, whoever the player is (also when
+        // Lucia is his story companion); without Quick Start they stay free.
+        let jl = |jason| Completion { jason_and_lucia: true, ..q(jason) };
+        assert!(matches!(scene_money(&t, PayTier::Off, &jl(true), 7), Money::Earn(_, "JASON'S TIP")));
+        assert!(matches!(scene_money(&t, PayTier::Off, &jl(false), 7), Money::Earn(_, "LUCIA'S TIP")));
+        let story = Completion { companion: Some(Src::Story), ..jl(true) };
+        assert!(matches!(scene_money(&t, PayTier::Off, &story, 7), Money::Earn(_, "JASON'S TIP")));
+        let mission = Completion { paid_or_mission: true, ..jl(true) };
+        assert_eq!(scene_money(&t, PayTier::Off, &mission, 7), Money::None);
+        let plain = Completion { quick_start: false, ..jl(true) };
+        assert_eq!(scene_money(&t, PayTier::Off, &plain, 7), Money::None);
         // Zero amounts in the INI turn it off.
         let off = Tuning { quick_jason_pay: (0, 0), ..D };
         assert_eq!(scene_money(&off, PayTier::Off, &q(true), 7), Money::None);

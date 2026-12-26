@@ -12,6 +12,9 @@
 //!    stranger, everyone nearby panics and runs from him, as if he had fired a gun. See
 //!    [`queue_panic`].
 //! 4. **Climax visual:** upstream's OCum (`climax.rs`), fired at the finisher's climax beat.
+//!    With it the stage's matched climax clip (`mods\intimacy\climax\<pack>__<stage>.panim`)
+//!    plays at its own speed ([`ClipState`]); the recovery crawl starts once it has blended back
+//!    to the loop. Stages without a matched clip keep the loop (OCum only).
 //!
 //! The money and relationship rewards of a finished scene are in `rewards.rs`.
 //! All numbers come from Mod Settings ([`crate::extra_switches`]).
@@ -95,7 +98,25 @@ struct Run {
     female_breathed: bool,
     /// Ambient NPC scene (`npc_sex.rs`): no toasts, the player isn't in it.
     quiet: bool,
+    clip: ClipState,
 }
+
+/// The matched climax clip started at the finisher's climax beat (`getup.rs` / `ambient_scene.rs`
+/// start it and report back).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipState {
+    /// No clip (not reached the climax yet, or the stage has no matched clip).
+    None,
+    /// The climax beat fired: the caller should start the clip.
+    Wanted,
+    /// The clip is playing at [`CLIP_SPEED`]; the finisher waits for it.
+    Playing,
+    /// The clip ended at this time: the recovery crawl counts from here.
+    Done(u64),
+}
+
+/// The climax clip plays at its authored pace.
+pub const CLIP_SPEED: f32 = 1.0;
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -128,6 +149,27 @@ fn speed_at(t: &Tuning, elapsed_ms: u64, base: f32) -> f32 {
     }
     let x = ((elapsed_ms - climax) as f32 / t.recovery_ms as f32).min(1.0);
     t.crawl_speed + (t.climax_speed - t.crawl_speed) * (1.0 - x).powf(t.recovery_ease)
+}
+
+/// [`speed_at`] with the climax clip: its own pace while it plays, then the recovery crawl
+/// counted from its end.
+fn speed_with_clip(t: &Tuning, elapsed_ms: u64, base: f32, clip: ClipState, now_ms: u64) -> f32 {
+    match clip {
+        ClipState::Playing => CLIP_SPEED,
+        ClipState::Done(at) => speed_at(t, climax_at(t) + now_ms.saturating_sub(at), base),
+        ClipState::None | ClipState::Wanted => speed_at(t, elapsed_ms, base),
+    }
+}
+
+/// Whether the finisher is over `elapsed_ms` in (`now_ms` absolute): after its total time, or,
+/// with a climax clip, a full recovery after the clip ended.
+fn finished(t: &Tuning, elapsed_ms: u64, clip: ClipState, now_ms: u64) -> bool {
+    match clip {
+        ClipState::Playing => false,
+        ClipState::Done(at) => now_ms.saturating_sub(at) >= t.recovery_ms,
+        // A request nobody took (no scene frame ran the clip step) must not hold the finisher.
+        ClipState::None | ClipState::Wanted => elapsed_ms >= t.finisher_total_ms(),
+    }
 }
 
 /// After the last shake, the finish itself: one stronger shudder that dies away over this long.
@@ -199,6 +241,7 @@ fn begin_with(now_ms: u64, male: usize, female: usize, base_speed: f32, tune: Tu
         male_breathed: false,
         female_breathed: false,
         quiet,
+        clip: ClipState::None,
     });
     RUNNING.store(true, Ordering::Release);
     tracing::info!(
@@ -228,7 +271,45 @@ pub fn speed_override(now_ms: u64) -> Option<f32> {
         return None;
     }
     let run = (*RUN.lock().ok()?)?;
-    Some(speed_at(&run.tune, now_ms.saturating_sub(run.started_ms), run.base_speed))
+    Some(speed_with_clip(&run.tune, now_ms.saturating_sub(run.started_ms), run.base_speed, run.clip, now_ms))
+}
+
+/// The finisher's climax clip state (`ClipState::None` when no finisher runs).
+pub fn clip_state() -> ClipState {
+    RUN.lock().ok().and_then(|g| g.map(|r| r.clip)).unwrap_or(ClipState::None)
+}
+
+/// Takes the climax beat's clip request: `true` once, right after the climax fired.
+pub fn take_clip_request() -> bool {
+    let Ok(mut g) = RUN.lock() else { return false };
+    match g.as_mut() {
+        Some(r) if r.clip == ClipState::Wanted => {
+            r.clip = ClipState::None;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The climax clip requested by [`take_clip_request`] started.
+pub fn clip_started() {
+    if let Ok(mut g) = RUN.lock()
+        && let Some(r) = g.as_mut()
+    {
+        r.clip = ClipState::Playing;
+        tracing::info!("intimacy[finisher]: climax clip playing");
+    }
+}
+
+/// The climax clip ended (blended back to the loop) at `now_ms`: the recovery starts.
+pub fn clip_done(now_ms: u64) {
+    if let Ok(mut g) = RUN.lock()
+        && let Some(r) = g.as_mut()
+        && r.clip == ClipState::Playing
+    {
+        r.clip = ClipState::Done(now_ms);
+        tracing::info!("intimacy[finisher]: climax clip done, recovery for {} ms", r.tune.recovery_ms);
+    }
 }
 
 /// Advances the finisher: fires the shake grunts, the climax yells and the recovery breaths, and
@@ -273,6 +354,9 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
         }
         // Upstream's OCum 3D climax effect (climax.rs public API) at the finisher's climax beat.
         let _ = crate::climax::trigger_climax(now_ms, "finisher");
+        if !skip {
+            run.clip = ClipState::Wanted;
+        }
         tracing::info!("intimacy[finisher]: climax (male ped {:#x}, her tone {:?})", run.male, run.tone);
     }
     let (yell, follow) = run.tone.partner_lines();
@@ -305,7 +389,7 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
             voice::say(run.female, Line::Breath);
         }
     }
-    if elapsed >= total {
+    if skip || finished(&t, elapsed, run.clip, now_ms) {
         *guard = None;
         RUNNING.store(false, Ordering::Release);
         tracing::info!("intimacy[finisher]: done{}", if skip { " (skipped)" } else { "" });
@@ -626,6 +710,9 @@ mod tests {
 
     const D: Tuning = Tuning::DEFAULT;
 
+    /// The tests that drive the shared `RUN` take turns.
+    static RUN_TESTS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn finisher_speed_builds_shakes_then_crawls() {
         let t = D;
@@ -667,6 +754,50 @@ mod tests {
     }
 
     #[test]
+    fn climax_clip_plays_at_its_pace_then_recovery_counts_from_its_end() {
+        let t = D;
+        let c = climax_at(&t);
+        let start = 1_000;
+        // Playing: its own pace, and never over however long it runs.
+        assert_eq!(speed_with_clip(&t, c + 50, 1.0, ClipState::Playing, start + c + 50), CLIP_SPEED);
+        assert!(!finished(&t, t.finisher_total_ms() * 5, ClipState::Playing, start + t.finisher_total_ms() * 5));
+        assert!(finished(&t, t.finisher_total_ms(), ClipState::Wanted, start + t.finisher_total_ms()), "untaken request");
+        // Done at `end`: the recovery starts at the climax pace and lasts `recovery_ms` from there.
+        let end = start + c + 4_600;
+        let done = ClipState::Done(end);
+        assert!((speed_with_clip(&t, c + 4_600, 1.0, done, end) - t.climax_speed).abs() < 1e-6);
+        assert!((speed_with_clip(&t, 0, 1.0, done, end + t.recovery_ms) - t.crawl_speed).abs() < 1e-6);
+        assert!(!finished(&t, 0, done, end + t.recovery_ms - 1));
+        assert!(finished(&t, 0, done, end + t.recovery_ms));
+        // No clip: today's timeline.
+        assert_eq!(speed_with_clip(&t, c + 300, 1.0, ClipState::None, 0), speed_at(&t, c + 300, 1.0));
+        assert!(finished(&t, t.finisher_total_ms(), ClipState::None, 0));
+    }
+
+    #[test]
+    fn climax_beat_requests_the_clip_once_and_waits_for_it() {
+        let _serial = RUN_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        cancel();
+        set_finishers_enabled(true);
+        let s = 200_000;
+        assert!(begin_with(s, 0x10, 0x20, 1.0, D, true));
+        assert!(!take_clip_request(), "not before the climax");
+        assert!(!tick(s + climax_at(&D), false));
+        assert!(take_clip_request());
+        assert!(!take_clip_request(), "only once");
+        clip_started();
+        assert_eq!(clip_state(), ClipState::Playing);
+        assert_eq!(speed_override(s + climax_at(&D) + 10), Some(CLIP_SPEED));
+        assert!(!tick(s + D.finisher_total_ms() + 10_000, false), "waits for the clip");
+        let end = s + D.finisher_total_ms() + 10_000;
+        clip_done(end);
+        assert!(!tick(end + D.recovery_ms - 1, false));
+        assert!(tick(end + D.recovery_ms, false));
+        assert_eq!(clip_state(), ClipState::None);
+        set_finishers_enabled(false);
+    }
+
+    #[test]
     fn no_shakes_goes_straight_to_recovery() {
         let t = Tuning { shake_count: 0, ..D };
         assert_eq!(climax_at(&t), t.build_ms);
@@ -684,6 +815,7 @@ mod tests {
 
     #[test]
     fn finisher_runs_once_and_ends_after_total() {
+        let _serial = RUN_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         cancel();
         set_finishers_enabled(true);
         assert!(begin_with(1_000, 0x10, 0x20, 1.0, D, false));

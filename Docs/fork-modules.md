@@ -66,7 +66,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 | `lib.rs` | `ambient_scene.rs` | Ambient NPC scenes (`npc_sex.rs`): start, tick, stop, speed ramp | `tick_frame` (`ambient_scene::frame`), `stop_scene` |
 | `lib.rs` | `getup.rs` | Get-up clip after the finisher; finisher frame step; End Scene with finishers | `tick_frame` (`getup::scene_frame`, `getup::on_end_scene_pressed`) |
 | `lib.rs` | `scene_end.rs` | Scene-end rewards (`rewards.rs`), panic after a random partner, Quick Start nudity | `stop_scene` (`SceneEnd::take / stop_ambient / prepare / keep_nude / finish`) |
-| `lib.rs` | `arrange_scene.rs` | Arrange Scene hotkey | `tick_frame` |
+| `lib.rs` | `arrange_scene.rs` | Arrange Scene hotkey; Just Watch (`intimacy.arrange_watch`: the pair as an NPC scene, `npc_sex::watch_plan`, paid from `stop_ambient_scene`) | `tick_frame` |
 | `lib.rs` | `test_strip.rs` | LT+Y test strip | `tick_frame` (`test_strip::frame`) |
 | `lib.rs` | `pack_refresh.rs` | Reload packs when pack folders change | `start_scene`, `packs()` |
 | `lib.rs` | `fork_settings.rs` | Mod Settings rows of fork features | `register_switches` (5 calls, at the rows' old positions so the menu order is unchanged) |
@@ -132,6 +132,11 @@ The fork merges two upstreams by fxceless:
   climax's Auto-Climax Timer on Manual and End Scene After Climax off while finishers are on.
   Side effects of using only the public API: climax's peak moan and its speed envelope still
   play with the OCum burst, and the Climax key (C / LB+RS) is still upstream's paired climax clip.
+- The finisher's climax clip: at the climax beat `finisher.rs` asks for the clip
+  (`finisher::ClipState`); `getup::finisher_clip_step` (player and NPC scenes) starts it with
+  `lib.rs`'s own `activate_climax_body_clip` only when the stage has an exact `<pack>__<stage>`
+  clip (no legacy fallback), returns to the loop with `restore_stage_after_climax` at its last
+  frame, and the recovery counts from there. No upstream code changed for it.
 
 ## Known upstream issue
 

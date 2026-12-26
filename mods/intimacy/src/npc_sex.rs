@@ -402,6 +402,23 @@ fn live_clear_spot(female: usize, radius: f32) -> Option<Vec3> {
     )
 }
 
+/// An arranged scene in Just Watch mode (`arrange_scene.rs`): a stage NPC pairs may use
+/// (`[npc_sex]` styles, free-standing packs), a clear spot by her for it and a scene length from
+/// `[npc_sex]`, all as for an NPC pair. `None` when no stage or no clear spot. Frame thread.
+pub(crate) fn watch_plan(male: usize, female: usize, now_ms: u64) -> Option<(usize, usize, Vec3, u64)> {
+    let t = crate::extra_switches::get();
+    let (pack, stage, style) = crate::with_packs(|packs| {
+        let c = candidate_stages(packs, crate::is_ambient_pack, &t);
+        let (pi, si) = c[pick(c.len(), roll(male as u32, now_ms))?];
+        let st = &packs[pi].stages[si];
+        Some((pi, si, classify(&st.id, &st.label, st.oral_role)?))
+    })
+    .flatten()?;
+    let spot = live_clear_spot(female, footprint_radius(style))?;
+    tracing::info!("intimacy[arrange]: just watch: {style:?} at ({:.2},{:.2},{:.2})", spot.x, spot.y, spot.z);
+    Some((pack, stage, spot, scene_ms(&t, roll((female as u32) ^ (male as u32).rotate_left(7), now_ms))))
+}
+
 /// Picks one of `n` with a 0..1 `roll`.
 fn pick(n: usize, roll: f32) -> Option<usize> {
     (n > 0).then(|| ((roll.clamp(0.0, 0.999_9) * n as f32) as usize).min(n - 1))
