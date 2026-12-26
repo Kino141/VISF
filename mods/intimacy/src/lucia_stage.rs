@@ -167,7 +167,9 @@ struct Show {
     rain_variant: usize,
     last_scan_ms: u64,
     scanned: Option<Pole>,
-    scan_cache: Vec<(Vec3, f32, f32)>,
+    /// Stage poles found this session: `(venue, seed it was found from, the pole)`. `None` = that
+    /// seed had no pole near it (so it is not probed again).
+    poles: Vec<(usize, Vec3, Option<PoleSpot>)>,
     /// The last idle gate logged (only changes are logged).
     idle_reason: &'static str,
     /// The prompts last applied (primary, secondary, cancel).
@@ -195,7 +197,7 @@ impl Show {
             rain_variant: 0,
             last_scan_ms: 0,
             scanned: None,
-            scan_cache: Vec::new(),
+            poles: Vec::new(),
             idle_reason: "",
             shown: (None, None, None),
         }
@@ -208,10 +210,6 @@ static ARMED: AtomicBool = AtomicBool::new(false);
 /// Our prompts are on screen: Jason's patron prompts stand down (`strip_club.rs`).
 static OWNS_PROMPTS: AtomicBool = AtomicBool::new(false);
 static NEXT_IDLE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
-/// Set during Jason's pole scan: `escort::scan_nearby_stripper_pole` then also runs its physical
-/// stage-pole probe, which it otherwise does only on Lucia's shift (club stage poles are part of the
-/// interior, not props the entity scan sees).
-static SCANNING: AtomicBool = AtomicBool::new(false);
 /// Up to four men in the stage crowd (for `witness::can_be_tasked`).
 static CROWD: [AtomicUsize; MAX_STAGE_CROWD] = [const { AtomicUsize::new(0) }; MAX_STAGE_CROWD];
 
@@ -225,11 +223,6 @@ pub(crate) fn has_script_work() -> bool {
 /// Our prompts are on screen: Jason's patron offers wait.
 pub(crate) fn owns_prompts() -> bool {
     OWNS_PROMPTS.load(Ordering::Acquire)
-}
-
-/// Jason's pole scan is running (see `SCANNING`).
-pub(crate) fn scanning_for_jason() -> bool {
-    SCANNING.load(Ordering::Acquire)
 }
 
 /// `ped` stands in the stage crowd.
@@ -289,20 +282,66 @@ fn find_lucia(player: usize, ppos: Vec3) -> Option<usize> {
 }
 
 /// A stage pole within `reach_m` of Jason in a supported club.
-fn scan_pole(st: &mut Show, ppos: Vec3, reach_m: f32) -> Option<Pole> {
+fn scan_pole(st: &mut Show, player: usize, ppos: Vec3, reach_m: f32) -> Option<Pole> {
     let venue = strip_club::detect_current_club_venue(ppos)?;
-    SCANNING.store(true, Ordering::Release);
-    let target = escort::scan_nearby_stripper_pole(ppos, &mut st.scan_cache);
-    SCANNING.store(false, Ordering::Release);
-    let target = target?;
-    if target.dist_2d > reach_m {
-        return None;
+    let v = &CLUB_VENUES[venue];
+    // Club stage poles are part of the interior, not props: start from where poles are known to be
+    // (the club's verified list) and where its stage dancers stand, then pin each down once with
+    // upstream's physical brass-pole probe. Lucia's own shift does the same from the same seeds.
+    let club_z = v.main_floor_ped_z.unwrap_or(ppos.z);
+    let mut seeds: Vec<Vec3> = v.stage_poles.to_vec();
+    rva::for_each_live_ped(player, |ped, pos, _| {
+        if pos.dist_2d(ppos) <= reach_m + 2.5
+            && !rva::is_lucia_ped(ped)
+            && rva::is_ped_female_human(ped)
+            && strip_club::is_stage_dancer_pos(v, pos, club_z, 0)
+        {
+            seeds.push(pos);
+        }
+    });
+    let mut best: Option<(Vec3, f32, f32)> = None;
+    for seed in seeds {
+        if seed.dist_2d(ppos) > reach_m + 2.5 {
+            continue;
+        }
+        let known = st.poles.iter().find(|(vi, s, p)| *vi == venue && (s.dist_2d(seed) < 0.6 || p.is_some_and(|(c, _)| c.dist_2d(seed) < 0.9)));
+        let found = match known {
+            Some(&(_, _, p)) => p,
+            None => {
+                let p = probe_pole_near(seed);
+                tracing::info!("intimacy[lucia_stage]: pole probe at seed ({:.2},{:.2},{:.2}) -> {p:?}", seed.x, seed.y, seed.z);
+                st.poles.push((venue, seed, p));
+                p
+            }
+        };
+        if let Some((c, floor)) = found {
+            let d = c.dist_2d(ppos);
+            if d <= reach_m && best.is_none_or(|b| d < b.2) {
+                best = Some((c, floor, d));
+            }
+        }
     }
-    let pos = target.world_pos;
-    let floor_z = escort::probe_stage_deck_floor_z(pos.x, pos.y, ppos.z).unwrap_or(target.floor_z);
+    let (pos, floor_z, _) = best?;
     let jason_below = ppos.z - PED_HALF_HEIGHT < floor_z - 0.25;
     let club_floor_z = CLUB_VENUES[venue].main_floor_ped_z.unwrap_or(if jason_below { ppos.z } else { f32::NAN });
     Some(Pole { pos, floor_z, club_floor_z, interior: rva::get_interior_at_coords(ppos), venue })
+}
+
+/// A pinned-down stage pole: `(centre, deck_z)`.
+type PoleSpot = (Vec3, f32);
+
+/// The brass pole near `seed` (a ped-centre spot on the stage): `(centre, deck_z)`.
+fn probe_pole_near(seed: Vec3) -> Option<PoleSpot> {
+    let deck = escort::probe_stage_deck_floor_z(seed.x, seed.y, seed.z).unwrap_or(seed.z - PED_HALF_HEIGHT);
+    for (ox, oy) in [(0.0f32, 0.0f32), (0.85, 0.0), (-0.85, 0.0), (0.0, 0.85), (0.0, -0.85)] {
+        let origin = Vec3::new(seed.x + ox, seed.y + oy, deck + PED_HALF_HEIGHT);
+        if let Some((c, floor, _, _)) = escort::probe_physical_stage_brass_pole(origin, deck)
+            && c.dist_2d(seed) <= 1.6
+        {
+            return Some((Vec3::new(c.x, c.y, floor + 1.4), floor));
+        }
+    }
+    None
 }
 
 /// Shows the wanted prompts (only on a change: the native prompt is rebuilt on each call).
@@ -403,7 +442,7 @@ unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
     ARMED.store(true, Ordering::Release);
     if st.scanned.is_none_or(|p| p.pos.dist_2d(ppos) > t.stage_prompt_m) && now.saturating_sub(st.last_scan_ms) >= POLE_SCAN_MS {
         st.last_scan_ms = now;
-        st.scanned = scan_pole(st, ppos, t.stage_prompt_m);
+        st.scanned = scan_pole(st, player, ppos, t.stage_prompt_m);
     }
     let Some(pole) = st.scanned else {
         log_idle(st, "no stage pole within Pole Prompt Distance");
@@ -469,6 +508,17 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
     st.crowd.clear();
     set_crowd_registry(&st.crowd);
     st.slots = strip_club::compute_crowd_watch_slots(pole.pos, pole.floor_z, pole.club_floor_z);
+    // The club's own dancer on this pole steps off (Lucia's shift clears the stage the same way).
+    let mut dancers = Vec::new();
+    rva::for_each_live_ped(player, |ped, pos, _| {
+        if ped != lucia && !rva::is_lucia_ped(ped) && rva::is_ped_female_human(ped) && pos.dist_2d(pole.pos) <= 1.2 && (pos.z - PED_HALF_HEIGHT - pole.floor_z).abs() <= 0.6 {
+            dancers.push(ped);
+        }
+    });
+    for ped in dancers {
+        let ok = rva::dismiss_ambient_ped_native(ped);
+        tracing::info!("intimacy[lucia_stage]: club dancer {ped:#x} leaves the pole ok={ok}");
+    }
     st.next_tip_ms = 0;
     st.next_recruit_ms = now;
     st.left_club_ms = 0;

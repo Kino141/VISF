@@ -1407,7 +1407,7 @@ pub(crate) fn probe_stage_deck_floor_z(cx: f32, cy: f32, ref_ped_z: f32) -> Opti
 /// exact physical center `(x, y)` and stage-deck `floor_z` of a thin vertical floor-to-ceiling
 /// brass stripper pole baked into an interior stage mesh.
 /// Returns `(pole_center, pole_floor_z, measured_radius, dist_from_origin)`.
-fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(Vec3, f32, f32, f32)> {
+pub(crate) fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(Vec3, f32, f32, f32)> {
     const N_DIRS: usize = 36;
     const MAX_SCAN_M: f32 = 2.15;
     let z_low = scan_floor_z + 0.70;
@@ -1547,8 +1547,7 @@ pub(crate) fn scan_nearby_stripper_pole(
     snapped_cache: &mut Vec<(Vec3, f32, f32)>,
 ) -> Option<StripperPoleTarget> {
     let indoors = get_interior_at_coords(player_pos) != 0;
-    // KINOS: Jason's scan for Lucia's stage show also finds club stage poles (lucia_stage.rs).
-    let on_shift = crate::strip_club::is_on_shift() || crate::lucia_stage::scanning_for_jason();
+    let on_shift = crate::strip_club::is_on_shift();
     if !indoors || !on_shift {
         snapped_cache.clear();
     }
