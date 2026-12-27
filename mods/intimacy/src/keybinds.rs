@@ -415,6 +415,13 @@ pub enum PadAction {
     RowPrimary,
     RowSecondary,
     RowCancel,
+    /// KINOS: the name typing box (`name_entry.rs`).
+    NameNext,
+    NamePrev,
+    NameAdd,
+    NameDelete,
+    NameSave,
+    NameCancel,
 }
 
 impl PadAction {
@@ -443,6 +450,12 @@ impl PadAction {
         PadAction::RowPrimary,
         PadAction::RowSecondary,
         PadAction::RowCancel,
+        PadAction::NameNext,
+        PadAction::NamePrev,
+        PadAction::NameAdd,
+        PadAction::NameDelete,
+        PadAction::NameSave,
+        PadAction::NameCancel,
     ];
 
     pub const fn ini_key(self) -> &'static str {
@@ -471,6 +484,12 @@ impl PadAction {
             Self::RowPrimary => "pad_row_primary",
             Self::RowSecondary => "pad_row_secondary",
             Self::RowCancel => "pad_row_cancel",
+            Self::NameNext => "pad_name_next",
+            Self::NamePrev => "pad_name_prev",
+            Self::NameAdd => "pad_name_add",
+            Self::NameDelete => "pad_name_delete",
+            Self::NameSave => "pad_name_save",
+            Self::NameCancel => "pad_name_cancel",
         }
     }
 
@@ -661,6 +680,13 @@ impl Bindings {
         pad[PadAction::RowPrimary.idx()] = PadBind::single(gamepad::BTN_Y);
         pad[PadAction::RowSecondary.idx()] = PadBind::single(gamepad::BTN_X);
         pad[PadAction::RowCancel.idx()] = PadBind::single(gamepad::BTN_B);
+        // KINOS: the name typing box (`name_entry.rs`), vi-body's preset-name controls.
+        pad[PadAction::NameNext.idx()] = PadBind::single(gamepad::BTN_DPAD_UP);
+        pad[PadAction::NamePrev.idx()] = PadBind::single(gamepad::BTN_DPAD_DOWN);
+        pad[PadAction::NameAdd.idx()] = PadBind::single(gamepad::BTN_DPAD_RIGHT);
+        pad[PadAction::NameDelete.idx()] = PadBind::single(gamepad::BTN_DPAD_LEFT);
+        pad[PadAction::NameSave.idx()] = PadBind::single(gamepad::BTN_A);
+        pad[PadAction::NameCancel.idx()] = PadBind::single(gamepad::BTN_B);
         pad
     }
 
@@ -814,7 +840,8 @@ impl Bindings {
              ; Combos use '+' (e.g. pad_end_scene = LB+B). PlayStation names (L1/R1/L2/R2/Cross/Circle/Square/Triangle) also parse.\r\n\
              ; look / pad_look = hold to look at a pole, the other lead or a person (look = None: the game's aim key).\r\n\
              ; pad_row_primary / pad_row_secondary / pad_row_cancel = the context prompt row (dance, escort, stage show,\r\n\
-             ; Knock Down, VIP): the prompt shows and takes the button set here; its keyboard key is the game's own for that button.\r\n\r\n",
+             ; Knock Down, VIP): the prompt shows and takes the button set here; its keyboard key is the game's own for that button.\r\n\
+             ; pad_name_* = the name typing box (Mod Settings > Names): next / previous letter, add, delete, save, cancel.\r\n\r\n",
         );
         s.push_str(&format!("preset = {}\r\n", self.detect_preset().id()));
         s.push_str(&format!(

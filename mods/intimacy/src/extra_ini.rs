@@ -350,6 +350,11 @@ pub fn poll() {
     reload();
 }
 
+/// Re-reads both files now (after `name_entry.rs` writes a name).
+pub(crate) fn reload_now() {
+    reload();
+}
+
 fn reload() {
     let (old_p, new_p) = (old_tuning_ini_path(), ini_path());
     let read = |p: &Option<PathBuf>| p.as_ref().and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();

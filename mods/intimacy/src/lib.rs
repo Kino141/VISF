@@ -166,6 +166,8 @@ mod look_target;
 mod prompt_row;
 // KINOS: your partner as the second trio guest. See `partner_trio.rs`.
 mod partner_trio;
+// KINOS: renaming Jason and Lucia in-game (Mod Settings > Names). See `name_entry.rs`.
+mod name_entry;
 // Fork: butt smack and oral sounds (see kino/mod.rs).
 mod kino;
 
@@ -1933,6 +1935,12 @@ fn tick_frame() {
         || pole_cam_orbit;
     mouse::set_capture(want_mouse);
 
+    // KINOS: the name typing box owns all input while open (`name_entry.rs`).
+    if name_entry::frame(now, &binds, &pad, &keys, foreground, game_paused, active) {
+        mute_dualsense_outputs();
+        return;
+    }
+
     if foreground && !active && !game_paused && pester::is_strangers_deck_open()
         && (pad.pressed(gamepad::BTN_Y) || keys.pressed(0x2E)) {
         pester::on_remove_pressed(now);
@@ -3126,6 +3134,7 @@ fn register_switches() {
         set: audio::set_vocal_intensity_idx,
     });
     fork_settings::register_finisher();
+    name_entry::register(); // KINOS
     register(Switch {
         group: "Intimacy",
         key: "intimacy.flirt",

@@ -811,6 +811,9 @@ pub static ORIG_CONTROL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 pub extern "win64" fn hook_control_update() {
     if crate::is_scene_active() {
         unsafe { crate::rva::lock_gameplay_controls_for_frame(crate::rva::ControlLockMode::FullScene) };
+    } else if crate::name_entry::is_open() {
+        // KINOS: the name typing box (`name_entry.rs`): every game control is off while typing.
+        unsafe { crate::rva::lock_gameplay_controls_for_frame(crate::rva::ControlLockMode::FullScene) };
     } else if crate::cash_menu::is_open() {
         // Relationship menu: the game's aim / attack / sprint / jump / reload on its buttons are off.
         use crate::gamepad::{BTN_A, BTN_B, BTN_DPAD_RIGHT, BTN_LT, BTN_RT};
