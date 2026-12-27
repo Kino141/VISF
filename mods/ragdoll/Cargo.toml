@@ -11,8 +11,12 @@ description = "VISF add-on: hold LT, look at a person, press Y and they ragdoll 
 [lib]
 crate-type = ["cdylib"]
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+# Linux (PengVIn): its own `<title.mods>/ragdoll/` mod (`requires = ["bbc-mods"]`).
+[target.'cfg(not(windows))'.dependencies]
+visf-pengvin-addon = { path = "../../pengvin/addon" }
 
 [profile.release]
 opt-level = 3

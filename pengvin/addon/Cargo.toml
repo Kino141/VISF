@@ -1,0 +1,18 @@
+# Kino141 fork: Linux (PengVIn) glue for the separate BBC mods (ragdoll, car-wardrobe, vi-body).
+# Each mod's Linux build uses it for its PengVIn entry (`addon_mod!`), finding the BBC Mods core
+# (`bbc-mods/libbbc_mods.so`) and Win32 look-alikes (`win32`), so the mods' Windows code is unchanged.
+[package]
+name = "visf-pengvin-addon"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "pengvin_addon"
+
+[dependencies]
+pengvin-mod = { git = "https://git.gtahub.st/Panzanella/PengVIn", rev = "bd66bedcb0c35edd55cee7e90a3a0a9e207dce47" }
+libc = "0.2"
+
+[workspace]

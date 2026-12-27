@@ -12,7 +12,11 @@ use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+#[cfg(not(windows))]
+use pengvin_addon::win32::{GetModuleHandleA, GetProcAddress, GetTickCount64};
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+#[cfg(windows)]
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
 // ---------------------------------------------------------------------------------------------
@@ -59,7 +63,8 @@ unsafe fn call(n: Native, args: &[u64]) -> u64 {
     let mut r = Slots([0; 64]);
     r.0[0] = u64::MAX;
     let mut ctx = Context { args: a.0.as_mut_ptr(), result: r.0.as_mut_ptr(), count: args.len() as i32, reserved: [0; 59] };
-    let f: unsafe extern "system" fn(*mut Context) = unsafe { std::mem::transmute(BASE.load(Ordering::Acquire) + n.0) };
+    // `win64`: the title's calling convention (the same as `system` on Windows x64; PengVIn on Linux).
+    let f: unsafe extern "win64" fn(*mut Context) = unsafe { std::mem::transmute(BASE.load(Ordering::Acquire) + n.0) };
     unsafe { f(&mut ctx) };
     r.0[0]
 }
@@ -395,6 +400,10 @@ pub extern "C" fn bbc_mod_init(base: usize, _tls_index: u32) {
     }
     log(&format!("loaded v{} (LT+Y Knock Down, testing)", env!("CARGO_PKG_VERSION")));
 }
+
+// Linux (PengVIn): `<title.mods>/ragdoll/libragdoll.so`, started after the core like on Windows.
+#[cfg(not(windows))]
+pengvin_addon::addon_mod!("ragdoll", bbc_mod_init);
 
 #[cfg(test)]
 mod tests {

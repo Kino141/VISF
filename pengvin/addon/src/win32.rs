@@ -1,0 +1,327 @@
+//! Look-alikes of the Win32 calls the separate BBC mods make, for their PengVIn builds. Same
+//! names, argument types and return values as `windows-sys` 0.61, so a mod's code only swaps its
+//! `use` line under `#[cfg(not(windows))]`.
+//!
+//! - Modules: `GetModuleHandleA/W(null)` is the title, `("bbc_mods.dll")` the BBC Mods core
+//!   (`bbc-mods/libbbc_mods.so`); `GetProcAddress` looks symbols up in the core.
+//! - Memory: `ReadProcessMemory` is PengVIn's guarded read; `VirtualProtect` is `mprotect`
+//!   (the old protection read from `/proc/self/maps`); `VirtualAlloc` is `mmap`;
+//!   `FlushInstructionCache` does nothing (x86-64 keeps code coherent).
+//! - Input: `GetAsyncKeyState` is PengVIn's key state (Win32 virtual-key codes); the window is
+//!   "foreground" while the game window has focus.
+#![allow(non_snake_case, non_camel_case_types, clippy::missing_safety_doc)]
+
+use std::ffi::c_void;
+
+pub type BOOL = i32;
+pub type HANDLE = *mut c_void;
+pub type HMODULE = *mut c_void;
+pub type HINSTANCE = *mut c_void;
+pub type HWND = *mut c_void;
+pub type PCSTR = *const u8;
+pub type PCWSTR = *const u16;
+pub type FARPROC = Option<unsafe extern "system" fn() -> isize>;
+pub type PAGE_PROTECTION_FLAGS = u32;
+pub type VIRTUAL_ALLOCATION_TYPE = u32;
+pub type VIRTUAL_FREE_TYPE = u32;
+
+pub const TRUE: BOOL = 1;
+pub const FALSE: BOOL = 0;
+
+pub const PAGE_NOACCESS: PAGE_PROTECTION_FLAGS = 0x01;
+pub const PAGE_READONLY: PAGE_PROTECTION_FLAGS = 0x02;
+pub const PAGE_READWRITE: PAGE_PROTECTION_FLAGS = 0x04;
+pub const PAGE_WRITECOPY: PAGE_PROTECTION_FLAGS = 0x08;
+pub const PAGE_EXECUTE: PAGE_PROTECTION_FLAGS = 0x10;
+pub const PAGE_EXECUTE_READ: PAGE_PROTECTION_FLAGS = 0x20;
+pub const PAGE_EXECUTE_READWRITE: PAGE_PROTECTION_FLAGS = 0x40;
+pub const PAGE_EXECUTE_WRITECOPY: PAGE_PROTECTION_FLAGS = 0x80;
+
+pub const MEM_COMMIT: VIRTUAL_ALLOCATION_TYPE = 0x1000;
+pub const MEM_RESERVE: VIRTUAL_ALLOCATION_TYPE = 0x2000;
+pub const MEM_RELEASE: VIRTUAL_FREE_TYPE = 0x8000;
+
+// Win32 virtual-key codes used by the mods (`VIRTUAL_KEY` is `u16` in `windows-sys`).
+pub const VK_SHIFT: u16 = 0x10;
+pub const VK_CONTROL: u16 = 0x11;
+pub const VK_MENU: u16 = 0x12;
+pub const VK_BACK: u16 = 0x08;
+pub const VK_RETURN: u16 = 0x0D;
+pub const VK_ESCAPE: u16 = 0x1B;
+pub const VK_LEFT: u16 = 0x25;
+pub const VK_UP: u16 = 0x26;
+pub const VK_RIGHT: u16 = 0x27;
+pub const VK_DOWN: u16 = 0x28;
+
+// ---------------------------------------------------------------------------------------------
+// Modules
+
+fn is_core_name(name: &[u8]) -> bool {
+    name.eq_ignore_ascii_case(b"bbc_mods.dll") || name.eq_ignore_ascii_case(b"bbc_mods")
+}
+
+unsafe fn c_bytes<'a>(p: PCSTR) -> &'a [u8] {
+    unsafe { std::ffi::CStr::from_ptr(p.cast()) }.to_bytes()
+}
+
+pub unsafe fn GetModuleHandleA(name: PCSTR) -> HMODULE {
+    if name.is_null() {
+        return crate::title_base() as HMODULE;
+    }
+    if is_core_name(unsafe { c_bytes(name) }) { crate::core_handle() } else { std::ptr::null_mut() }
+}
+
+pub unsafe fn GetModuleHandleW(name: PCWSTR) -> HMODULE {
+    if name.is_null() {
+        return crate::title_base() as HMODULE;
+    }
+    let mut n = 0;
+    while unsafe { *name.add(n) } != 0 && n < 260 {
+        n += 1;
+    }
+    let wide = unsafe { std::slice::from_raw_parts(name, n) };
+    let narrow: Vec<u8> = wide.iter().map(|&c| if c < 0x80 { c as u8 } else { b'?' }).collect();
+    if is_core_name(&narrow) { crate::core_handle() } else { std::ptr::null_mut() }
+}
+
+/// Symbols of the core (or another `dlopen` handle). The title's own exports are not served.
+pub unsafe fn GetProcAddress(module: HMODULE, name: PCSTR) -> FARPROC {
+    if module.is_null() || name.is_null() || module as usize == crate::title_base() {
+        return None;
+    }
+    let p = unsafe { libc::dlsym(module, name.cast()) };
+    // SAFETY: a symbol address, used by the caller only after transmuting to its real type.
+    (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, unsafe extern "system" fn() -> isize>(p) })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Process / time
+
+pub unsafe fn GetCurrentProcess() -> HANDLE {
+    usize::MAX as HANDLE // the Win32 pseudo-handle (-1); only ever "this process"
+}
+
+pub unsafe fn GetCurrentProcessId() -> u32 {
+    std::process::id()
+}
+
+pub unsafe fn GetCurrentThreadId() -> u32 {
+    // SAFETY: gettid has no preconditions.
+    unsafe { libc::gettid() as u32 }
+}
+
+pub unsafe fn GetTickCount64() -> u64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a valid out-pointer.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000
+}
+
+pub unsafe fn GetTickCount() -> u32 {
+    unsafe { GetTickCount64() as u32 }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Memory
+
+/// Reads our own memory through PengVIn's guarded read (falls back to a page check + copy).
+pub unsafe fn ReadProcessMemory(
+    _process: HANDLE,
+    src: *const c_void,
+    dst: *mut c_void,
+    len: usize,
+    read: *mut usize,
+) -> BOOL {
+    let ok = len > 0
+        && (src as usize) >= 0x10000
+        && {
+            let out = unsafe { std::slice::from_raw_parts_mut(dst.cast::<u8>(), len) };
+            match crate::host() {
+                Some(h) => h.memory().read(src as usize, out),
+                None => protection(src as usize, len).is_some_and(|p| p & 1 != 0) && {
+                    unsafe { std::ptr::copy_nonoverlapping(src.cast::<u8>(), out.as_mut_ptr(), len) };
+                    true
+                },
+            }
+        };
+    if !read.is_null() {
+        unsafe { *read = if ok { len } else { 0 } };
+    }
+    ok as BOOL
+}
+
+pub unsafe fn WriteProcessMemory(
+    _process: HANDLE,
+    dst: *const c_void,
+    src: *const c_void,
+    len: usize,
+    written: *mut usize,
+) -> BOOL {
+    let data = unsafe { std::slice::from_raw_parts(src.cast::<u8>(), len) };
+    let ok = len > 0 && crate::host().is_some_and(|h| unsafe { h.memory().write(dst as usize, data) });
+    if !written.is_null() {
+        unsafe { *written = if ok { len } else { 0 } };
+    }
+    ok as BOOL
+}
+
+pub unsafe fn FlushInstructionCache(_process: HANDLE, _base: *const c_void, _size: usize) -> BOOL {
+    TRUE
+}
+
+const PAGE: usize = 4096;
+
+/// `PROT_*` bits (`1` read, `2` write, `4` exec) of every page in `addr..addr+len`, `None` if a
+/// page is not mapped. Several regions: the bits all of them have.
+fn protection(addr: usize, len: usize) -> Option<i32> {
+    let end = addr.checked_add(len.max(1))?;
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    let mut at = addr;
+    let mut bits = 7;
+    for line in maps.lines() {
+        let mut it = line.split_whitespace();
+        let (Some(range), Some(perms)) = (it.next(), it.next()) else { continue };
+        let Some((lo, hi)) = range.split_once('-') else { continue };
+        let (Ok(lo), Ok(hi)) = (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16)) else { continue };
+        if hi <= at || lo > at {
+            continue;
+        }
+        let p = perms.as_bytes();
+        let b = (p.first() == Some(&b'r')) as i32 | ((p.get(1) == Some(&b'w')) as i32) << 1 | ((p.get(2) == Some(&b'x')) as i32) << 2;
+        bits &= b;
+        at = hi;
+        if at >= end {
+            return Some(bits);
+        }
+    }
+    None
+}
+
+fn to_page_flags(prot: i32) -> PAGE_PROTECTION_FLAGS {
+    match (prot & 1 != 0, prot & 2 != 0, prot & 4 != 0) {
+        (_, true, true) => PAGE_EXECUTE_READWRITE,
+        (_, false, true) => PAGE_EXECUTE_READ,
+        (_, true, false) => PAGE_READWRITE,
+        (true, false, false) => PAGE_READONLY,
+        _ => PAGE_NOACCESS,
+    }
+}
+
+fn to_prot(flags: PAGE_PROTECTION_FLAGS) -> i32 {
+    match flags & 0xFF {
+        PAGE_READONLY => libc::PROT_READ,
+        PAGE_READWRITE | PAGE_WRITECOPY => libc::PROT_READ | libc::PROT_WRITE,
+        PAGE_EXECUTE => libc::PROT_EXEC,
+        PAGE_EXECUTE_READ => libc::PROT_READ | libc::PROT_EXEC,
+        PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY => libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+        _ => libc::PROT_NONE,
+    }
+}
+
+/// `mprotect` on the pages of `addr..addr+size`; `*old` gets their previous protection.
+pub unsafe fn VirtualProtect(
+    addr: *const c_void,
+    size: usize,
+    new: PAGE_PROTECTION_FLAGS,
+    old: *mut PAGE_PROTECTION_FLAGS,
+) -> BOOL {
+    let a = addr as usize;
+    if a < 0x10000 || size == 0 {
+        return FALSE;
+    }
+    let Some(prev) = protection(a, size) else { return FALSE };
+    let start = a & !(PAGE - 1);
+    let end = (a + size + PAGE - 1) & !(PAGE - 1);
+    // SAFETY: page-aligned range of mapped pages (checked above).
+    if unsafe { libc::mprotect(start as *mut c_void, end - start, to_prot(new)) } != 0 {
+        return FALSE;
+    }
+    if !old.is_null() {
+        unsafe { *old = to_page_flags(prev) };
+    }
+    TRUE
+}
+
+/// Anonymous `mmap`. A non-null `addr` is a hint (`MAP_FIXED_NOREPLACE`), as callers that want
+/// memory near the title ask for: it fails rather than replace a mapping.
+pub unsafe fn VirtualAlloc(
+    addr: *const c_void,
+    size: usize,
+    _kind: VIRTUAL_ALLOCATION_TYPE,
+    protect: PAGE_PROTECTION_FLAGS,
+) -> *mut c_void {
+    if size == 0 {
+        return std::ptr::null_mut();
+    }
+    let len = (size + PAGE - 1) & !(PAGE - 1);
+    let mut flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS;
+    if !addr.is_null() {
+        flags |= libc::MAP_FIXED_NOREPLACE;
+    }
+    // SAFETY: a fresh anonymous mapping.
+    let p = unsafe { libc::mmap(addr as *mut c_void, len, to_prot(protect), flags, -1, 0) };
+    if p == libc::MAP_FAILED { std::ptr::null_mut() } else { p }
+}
+
+pub unsafe fn VirtualFree(addr: *mut c_void, size: usize, _kind: VIRTUAL_FREE_TYPE) -> BOOL {
+    if addr.is_null() {
+        return FALSE;
+    }
+    // Win32 MEM_RELEASE passes size 0: unmap the one page we know about at least.
+    let len = if size == 0 { PAGE } else { (size + PAGE - 1) & !(PAGE - 1) };
+    (unsafe { libc::munmap(addr, len) } == 0) as BOOL
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input / window
+
+/// Bit 15 set while the key is down (PengVIn's key state, Win32 VK codes).
+pub unsafe fn GetAsyncKeyState(vk: i32) -> i16 {
+    let down = (0..=255).contains(&vk) && crate::host().is_some_and(|h| h.input().is_key_down(vk as u8));
+    if down { i16::MIN } else { 0 }
+}
+
+/// A non-null stand-in while the game window has focus, null otherwise.
+pub unsafe fn GetForegroundWindow() -> HWND {
+    if crate::host().is_none_or(|h| h.input().window_focused()) { 1 as HWND } else { std::ptr::null_mut() }
+}
+
+/// The stand-in window belongs to this process.
+pub unsafe fn GetWindowThreadProcessId(hwnd: HWND, pid: *mut u32) -> u32 {
+    if hwnd.is_null() {
+        return 0;
+    }
+    if !pid.is_null() {
+        unsafe { *pid = std::process::id() };
+    }
+    unsafe { GetCurrentThreadId() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protect_round_trips_and_reads_own_memory() {
+        let p = unsafe { VirtualAlloc(std::ptr::null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) };
+        assert!(!p.is_null());
+        let mut old = 0;
+        assert_eq!(unsafe { VirtualProtect(p, 16, PAGE_READONLY, &mut old) }, TRUE);
+        assert_eq!(old, PAGE_READWRITE);
+        assert_eq!(unsafe { VirtualProtect(p, 16, old, &mut old) }, TRUE);
+        assert_eq!(old, PAGE_READONLY);
+        let src = [7u8; 8];
+        let mut dst = [0u8; 8];
+        let mut n = 0;
+        let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), src.as_ptr().cast(), dst.as_mut_ptr().cast(), 8, &mut n) };
+        assert!(ok == TRUE && n == 8 && dst == src);
+        assert_eq!(unsafe { VirtualFree(p, 0, MEM_RELEASE) }, TRUE);
+    }
+
+    #[test]
+    fn modules_without_a_host() {
+        assert!(unsafe { GetModuleHandleA(c"kernel32.dll".as_ptr().cast()) }.is_null());
+        assert_eq!(unsafe { GetAsyncKeyState(0x41) }, 0);
+        assert!(unsafe { GetTickCount64() } > 0);
+    }
+}

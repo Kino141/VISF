@@ -25,6 +25,8 @@
 
 #[cfg(target_os = "linux")]
 mod glibc_compat;
+// The rest of the Windows core's C SDK, for the separate mods' Linux builds.
+mod sdk_more;
 
 use std::ffi::{CStr, c_char};
 use std::io::Write;

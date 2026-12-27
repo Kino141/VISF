@@ -1,0 +1,8 @@
+name = "VISF Ragdoll (LT+Y Knock Down)"
+version = "0.1.0"
+author = "Kino141"
+description = "Hold LT, look at a person, press Y and they ragdoll (testing). Needs BBC Mods (VISF). Mod Settings > Ragdoll (Testing)."
+library = "libragdoll.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"
