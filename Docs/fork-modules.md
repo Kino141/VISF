@@ -158,11 +158,32 @@ Upstream files that call Win32 directly build on Linux through fork look-alikes,
 | `mods/intimacy/src/ocum_d3d12_off.rs` | `ocum_d3d12.rs` + `present_queue.rs` (D3D12 / DXGI): OCum off | `climax.rs`, `lib.rs` |
 | `src/pause_entries.rs` (`is_committed_exec`, Linux twin) | `VirtualQuery` | the same file |
 
+### Separate mods on Linux
+
+Each Windows DLL is its own PengVIn mod folder, so players still pick them one by one:
+
+| Folder (`<title.mods>/`) | Library | Source | Notes |
+|---|---|---|---|
+| `bbc-mods/` | `libbbc_mods.so` | `pengvin/` | the core: VISF + Undress Wardrobe + the full BBC SDK (`pengvin/src/sdk_more.rs`) |
+| `ragdoll/` | `libragdoll.so` | `mods/ragdoll/` | `requires = ["bbc-mods"]` |
+| `car-wardrobe/` | `libcar_wardrobe.so` | `mods/car-wardrobe/` (copy of upstream's) | `requires = ["bbc-mods"]` |
+| `vi-body/` | `libvi_body.so` | `mods/vi-body/` | `requires = ["bbc-mods"]`; `build.rs` wraps `acosf` / `asinf` / `atan2f` (glibc) |
+
+Shared Linux glue:
+
+- `pengvin/addon/` (`pengvin_addon`): `addon_mod!(id, bbc_mod_init)` turns a mod's `bbc_mod_init` into a PengVIn entry (finds the core with `dlopen(.../bbc-mods/libbbc_mods.so)`); `win32` look-alikes with windows-sys signatures (`ReadProcessMemory` = `process_vm_readv`, `VirtualQuery` / `VirtualProtect` from `/proc/self/maps`, `VirtualAlloc` = `mmap`, `GetAsyncKeyState` / `XInputGetState` = PengVIn input, `GetModuleHandleA("bbc_mods.dll")` = the core); `log_file(name)` = `.pengvin/logs/<name>`; feature `glibc-wrap`.
+- `pengvin/windows-sys-shim/`: a crate named `windows_sys` re-exporting those under windows-sys's module paths. A mod adds it for `cfg(not(windows))` and builds unchanged; a Win32 call it lacks fails the Linux build.
+- In upstream code the only edits are hook lines: `extern "system"` → `extern "win64"` on game routines and hooks (the same ABI on Windows x64), `#[cfg]` pairs on `use` lines, and `.hidden` for `global_asm!` stubs that `jmp [rip + STATIC]`.
+
 After each upstream merge, check that Linux still builds (a new direct Win32 call breaks it):
 
 ```
 wsl.exe -d Ubuntu -- bash -lc 'cd /mnt/d/CodeStuff/GTAVI-dev-mods/VISF && cargo check --manifest-path pengvin/Cargo.toml --target-dir /tmp/visf-linux-check'
 ```
+
+`VISF-packager-linux.ps1` builds all four and checks each `.so` (glibc version, `pengvin_mod_entry`, `mod.toml` library name).
+
+Known on Linux: two upstream intimacy tests use Windows paths and fail there (`sounds::tests::entry_paths_resolve_relative_to_the_sounds_folder`, `strangers_textures::tests::run_uses_only_the_launcher_target`); the packager runs the tests on Windows.
 
 ## intimacy kino (butt smack, oral sounds)
 

@@ -2,10 +2,13 @@
 
 `libbbc_mods.so`: VISF built as a native mod for [PengVIn](https://git.gtahub.st/Panzanella/PengVIn), the Linux-only host for the Xbox title (build **1.0.2.1**). No Wine or Proton is involved. The gameplay code is the same as in the Windows `bbc_mods.dll`; this crate only replaces the host glue.
 
-**VISF is the BBC Mods core on Linux.** It installs as `<title.mods>/bbc-mods/libbbc_mods.so`, the folder and library the PengVIn builds of the separate BBC mods (**VI-Body**, **Lucia Emotes**, **Car Wardrobe**, **Salon Plus**; they declare `requires = ["bbc-mods"]`) look for. It exports their C SDK (`bbc_sdk_version`, `bbc_sdk_register_switch`, `bbc_sdk_register_choice`, `bbc_sdk_set_dynamic_label`, `bbc_sdk_log`, `bbc_sdk_detour`, `bbc_sdk_title_base`) plus `visf_sound_event`, so their switches appear in the same **Pause → Mod Settings** screen.
+**VISF is the BBC Mods core on Linux.** It installs as `<title.mods>/bbc-mods/libbbc_mods.so`, the folder and library the PengVIn builds of the separate BBC mods (**VI-Body**, **Ragdoll**, **Car Wardrobe**, and others; they declare `requires = ["bbc-mods"]`) look for. It exports the same C SDK as the Windows `bbc_mods.dll` (`bbc_sdk_*`, `bbc_wardrobe_*_v1`, the `_v1` renderer / pose / pause / notice / phone ... APIs, `visf_addon_*_v1`, `visf_sound_event`), so their switches appear in the same **Pause → Mod Settings** screen.
+
+**The separate mods are built here too**, each its own folder so players pick which to run: `ragdoll/`, `car-wardrobe/`, `vi-body/` (see `Docs/fork-modules.md`, "Separate mods on Linux").
 
 - **Replaces the bbc-mods repo's own core.** That core bundles an older VISF; install only one `bbc-mods/` folder.
-- **Not included:** the bbc-mods core's Undress & Character Swap Wardrobe, Classic Mode and First Person, and its wardrobe exports (`bbc_wardrobe_preview_v1`, `bbc_wardrobe_naked_v1`). VI-Body runs without them; its wardrobe preview / naked-wardrobe features stay off.
+- **Included:** the Undress & Character Swap Wardrobe and its exports (`bbc_wardrobe_preview_v1`, `bbc_wardrobe_naked_v1`), so VI-Body's wardrobe preview and naked wardrobe work.
+- **Not included:** BBCVIHook / `zz_BBCVIFrame.dll` (a Windows plugin host), the OCum effect and the strip-club VIP HUD (D3D12 / GDI).
 
 ## Requirements
 
@@ -15,7 +18,7 @@
 
 ## Build and install
 
-**From Windows (WSL):** run `.\VISF-packager-linux.ps1 -Label <name>` in the repo root. It checks WSL, Rust and the C compiler, runs the tests, builds `libbbc_mods.so` inside WSL Ubuntu, checks it exports the SDK, and writes `dist\linux\VISF-<version>-<label>\bbc-mods\` plus a `.zip` to unzip into `title.mods`.
+**From Windows (WSL):** run `.\VISF-packager-linux.ps1 -Label <name>` in the repo root. It checks WSL, Rust and the C compiler, runs the tests, builds `libbbc_mods.so` inside WSL Ubuntu, checks it exports the SDK, and writes `dist\linux\VISF-<version>-<label>\` (`bbc-mods\`, `ragdoll\`, `car-wardrobe\`, `vi-body\`) plus a `.zip` to unzip into `title.mods`. It also checks each `.so` against PengVIn's glibc minimum.
 
 **On Linux:**
 
@@ -35,7 +38,8 @@ Resulting layout:
     mod.toml              # library = "libbbc_mods.so", abi = "1.4"
     libbbc_mods.so
     packs/                # the drop-in .panim packs
-  vi-body/, lucia-emotes/, ...   # optional: the separate BBC mods (built from the bbc-mods repo)
+  ragdoll/, car-wardrobe/, vi-body/   # optional: the separate mods, each mod.toml + lib*.so
+                        # (vi-body keeps presets in <game>/mods/body_studio, as on Windows)
   .pengvin/
     config/bbc-mods.toml  # PengVIn's copy of the Mod Settings switches
     data/bbc-mods/        # mods.ini, intimacy-keys.ini, intimacy-tuning.ini
