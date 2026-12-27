@@ -143,9 +143,10 @@ use pack_refresh::{PACKS_FINGERPRINT, refresh_packs_if_changed};
 // LT+Y test strip: strips (or dresses again) the nearest woman. See `test_strip.rs`.
 mod test_strip;
 use test_strip::TEST_STRIP_ENABLED;
-// Post-finisher get-up clip (built-in getup.panim or after-finisher/getup.panim override). See `getup.rs`.
+// Finisher frame step and End Scene with finishers. See `getup.rs`.
 mod getup;
-use getup::{GETUP_UNTIL_MS, GETUP_SPEED_BITS, getup_running, try_start_getup};
+// After the finisher she (and optionally he) goes limp. See `limp.rs`.
+mod limp;
 // Arranged NPC scenes: the player sets two nearby NPCs up for a scene. See `arrange_scene.rs`.
 mod arrange_scene;
 use arrange_scene::try_arrange_scene;
@@ -1594,7 +1595,6 @@ fn restore_stage_after_climax(now: u64) {
 
 fn stop_scene(reason: &str) {
     SCENE_ACTIVE.store(false, Ordering::Release);
-    GETUP_UNTIL_MS.store(0, Ordering::Release);
     // A finisher cut short by anything else (despawn, mod disabled, ...) earns nothing.
     let finisher_was_running = finisher::is_running();
     finisher::cancel();
@@ -1810,7 +1810,7 @@ fn tick_frame() {
         if RESET_FREE_MOVE.swap(false, Ordering::AcqRel) {
             apply_scene_nudge(Vec3::ZERO, 0.0, true, true);
         }
-        // Finisher and get-up (getup.rs): may end the scene, and may drive the speed.
+        // Finisher (getup.rs): may end the scene, and may drive the speed.
         let Some(speed) = ocumstick::try_catch("INTIMACY ERROR", "getup::scene_frame", || -> Result<Option<f32>, String> {
             Ok(getup::scene_frame(now, actor0, actor1, speed))
         })
@@ -2453,7 +2453,7 @@ fn tick_frame() {
     };
     let exit_pressed = check_kb_scene(keybinds::Action::EndScene, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::EndScene, scene_mods);
-    // End Scene with finishers on (getup.rs): finisher, skip, or skip the get-up.
+    // End Scene with finishers on (getup.rs): finisher, or skip it.
     if exit_pressed && PENDING_USER_EXIT_AT_MS.load(Ordering::Acquire) == 0 && getup::on_end_scene_pressed() {
         return;
     }
@@ -2477,8 +2477,8 @@ fn tick_frame() {
         }
         PendingExitStep::Waiting | PendingExitStep::Idle => {}
     }
-    // The finisher and the get-up play out on their own: no stage, speed or pack changes meanwhile.
-    if finisher::is_running() || getup_running() {
+    // The finisher plays out on its own: no stage, speed or pack changes meanwhile.
+    if finisher::is_running() {
         return;
     }
     if check_kb_scene(keybinds::Action::NextStage, &mut wheel_consumed)

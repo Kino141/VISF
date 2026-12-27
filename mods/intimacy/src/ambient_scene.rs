@@ -202,17 +202,9 @@ pub(super) fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1:
         stop_scene("actor despawned");
         return true;
     }
-    let getup_until = GETUP_UNTIL_MS.load(Ordering::Acquire);
     if finisher::is_running() {
-        if finisher::tick(now, false) && !try_start_getup(now) {
-            finisher::queue_after_scene_anims(now, actor0, actor1, true);
-            stop_scene("ambient done");
-            return true;
-        }
-    } else if getup_until != 0 {
-        if now >= getup_until {
-            tracing::info!("intimacy[getup]: done (NPC pair)");
-            finisher::queue_after_scene_anims(now, actor0, actor1, false);
+        if finisher::tick(now, false) {
+            finisher::queue_after_scene_anims(now, actor0, actor1, getup::limp_allowed());
             stop_scene("ambient done");
             return true;
         }
@@ -233,7 +225,6 @@ pub(super) fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1:
             face::update_speed(fs);
             fs
         }
-        None if GETUP_UNTIL_MS.load(Ordering::Acquire) != 0 => f32::from_bits(GETUP_SPEED_BITS.load(Ordering::Relaxed)),
         None => {
             // The ramp: voices and face follow in 0.05 steps, not every frame.
             let sent = f32::from_bits(AMBIENT_SENT_SPEED_BITS.load(Ordering::Relaxed));

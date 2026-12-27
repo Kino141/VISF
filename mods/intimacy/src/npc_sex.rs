@@ -5,8 +5,8 @@
 //! have sex where she stands for `min_seconds`..`max_seconds` with a doggy style, missionary,
 //! blowjob or deepthroat stage, as an *ambient* scene (`crate::start_ambient_scene`): no camera,
 //! controls, prompts or rewards, so the player carries on playing. When the time is up they get the
-//! player's finisher (build-up, shakes, yells, mess, recovery) and get-up, plus the `[getup]` /
-//! `[hurt_anim]` game animations (`lib.rs` `tick_ambient`). Afterwards (or after a no) he
+//! player's finisher (build-up, shakes, yells, mess, recovery), then her limp (his too when set)
+//! and the `[hurt_anim]` game animations (`lib.rs` `tick_ambient`). Afterwards (or after a no) he
 //! walks away and does not ask anyone again for `cooldown_seconds` (at least 2 minutes); she is not
 //! asked again for `female_cooldown_seconds`.
 //!
@@ -48,7 +48,7 @@ const RUN_SPEED: f32 = 3.0;
 const WALK_TIMEOUT_MS: i32 = 30_000;
 /// After a scene he leaves this long after release (the unlock and clothes restore run first).
 const LEAVE_AFTER_SCENE_MS: u64 = 1_500;
-/// Time given to a `[getup]` / `[hurt_anim]` game animation before he is sent walking.
+/// Time given to a `[hurt_anim]` game animation before he is sent walking.
 const AFTER_ANIM_ALLOW_MS: u64 = 5_000;
 /// A man who cannot be tasked yet is retried this long, then let go.
 const LEAVE_GRACE_MS: u64 = 5_000;
@@ -195,13 +195,15 @@ pub fn on_ambient_scene_ended(male: usize, female: usize, finished: bool) {
     if let Phase::InAmbient { pair } = st.phase {
         if pair.male.ped == male && pair.female.ped == female {
             let t = crate::extra_switches::get();
-            let wait = if finished { leave_after_scene_ms(&t) } else { LEAVE_AFTER_SCENE_MS };
+            // The finisher played: she (and he, when set) went limp first (`limp.rs`).
+            let (her_limp, his_limp) = crate::finisher::limp_times(finished && crate::finisher::finishers_enabled());
+            let wait = if finished { leave_after_scene_ms(&t, his_limp) } else { LEAVE_AFTER_SCENE_MS };
             let now = crate::now_ms();
             // She runs from him like women run from Jason after a Quick Start (`[aftermath]`).
             let from = if live(pair.male) { rva::entity_world_pos(pair.male.ped) } else { None };
             st.finish(pair, now, &t, wait, if finished { "done" } else { "cut short" });
             if let (true, false, Some(from)) = (finished && t.npc_sex_run_away_m > 0.0, pair.player, from) {
-                st.leaving.push(Leave { who: pair.female, at_ms: now + run_after_scene_ms(&t), from, run: true });
+                st.leaving.push(Leave { who: pair.female, at_ms: now + run_after_scene_ms(&t, her_limp), from, run: true });
             }
         }
     }
@@ -275,27 +277,22 @@ fn candidate_stages(packs: &[AnimPack], usable_pack: impl Fn(&AnimPack) -> bool,
     out
 }
 
-/// How long after a finished scene he waits before walking away: long enough for his `[getup]`
-/// and `[hurt_anim]` game animations (when set) to play, so the walk does not cut them off.
-/// When she starts running: after her own get-up / game animation.
-fn run_after_scene_ms(t: &Tuning) -> u64 {
-    let mut wait = LEAVE_AFTER_SCENE_MS;
-    if t.getup_female.is_complete() {
-        wait = wait.max(450 + AFTER_ANIM_ALLOW_MS);
-    }
-    if t.hurt_female.is_complete() {
-        wait = wait.max(t.hurt_delay_ms + AFTER_ANIM_ALLOW_MS);
-    }
-    wait
+/// How long after a finished scene he waits before walking away (`limp_ms` = his limp, 0 =
+/// none): long enough for his limp and `[hurt_anim]` game animation (when set) to play, so the
+/// walk does not cut them off. When she starts running: after her own limp / game animation.
+fn run_after_scene_ms(t: &Tuning, limp_ms: u64) -> u64 {
+    after_scene_wait(t.hurt_female.is_complete(), t.hurt_delay_ms, limp_ms)
 }
 
-fn leave_after_scene_ms(t: &Tuning) -> u64 {
-    let mut wait = LEAVE_AFTER_SCENE_MS;
-    if t.getup_male.is_complete() {
-        wait = wait.max(450 + AFTER_ANIM_ALLOW_MS);
-    }
-    if t.hurt_male.is_complete() {
-        wait = wait.max(t.hurt_delay_ms + AFTER_ANIM_ALLOW_MS);
+fn leave_after_scene_ms(t: &Tuning, limp_ms: u64) -> u64 {
+    after_scene_wait(t.hurt_male.is_complete(), t.hurt_delay_ms, limp_ms)
+}
+
+fn after_scene_wait(hurt_set: bool, hurt_delay_ms: u64, limp_ms: u64) -> u64 {
+    let limp = crate::limp::busy_ms(limp_ms);
+    let mut wait = LEAVE_AFTER_SCENE_MS.max(limp);
+    if hurt_set {
+        wait = wait.max(limp + hurt_delay_ms + AFTER_ANIM_ALLOW_MS);
     }
     wait
 }
@@ -817,7 +814,8 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
         Phase::InAmbient { .. } => {}
         Phase::InPlayer { pair } => {
             if !crate::is_scene_active() {
-                st.finish(pair, now_ms, t, leave_after_scene_ms(t), "Lucia's scene over");
+                let his_limp = crate::finisher::limp_times(crate::finisher::finishers_enabled()).1;
+                st.finish(pair, now_ms, t, leave_after_scene_ms(t, his_limp), "Lucia's scene over");
             }
         }
     }
@@ -971,11 +969,12 @@ mod tests {
     fn he_waits_for_his_after_scene_animations_before_walking_off() {
         let mut t = Tuning::DEFAULT;
         t.hurt_male = crate::extra_switches::GameAnim::NONE;
-        t.getup_male = t.hurt_male;
-        assert_eq!(leave_after_scene_ms(&t), LEAVE_AFTER_SCENE_MS, "nothing to wait for");
+        assert_eq!(leave_after_scene_ms(&t, 0), LEAVE_AFTER_SCENE_MS, "nothing to wait for");
+        assert_eq!(leave_after_scene_ms(&t, 3_000), crate::limp::busy_ms(3_000), "his limp and stand-up");
         t.hurt_male = crate::extra_switches::GameAnim { dict: 1, clip: 2, reverse: false };
         t.hurt_delay_ms = 2_000;
-        assert_eq!(leave_after_scene_ms(&t), 2_000 + AFTER_ANIM_ALLOW_MS);
+        assert_eq!(leave_after_scene_ms(&t, 0), 2_000 + AFTER_ANIM_ALLOW_MS);
+        assert_eq!(leave_after_scene_ms(&t, 3_000), crate::limp::busy_ms(3_000) + 2_000 + AFTER_ANIM_ALLOW_MS);
     }
 
     /// A test world: flat floor at z = 0 (standing z ~0.96), a wall along x = `wall_x`, and a

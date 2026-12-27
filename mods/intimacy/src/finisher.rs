@@ -6,8 +6,8 @@
 //!    (usually happy, sometimes disgusted), and the pair recover, the motion easing down to a
 //!    crawl with slow breathing sighs, before the scene ends normally. Pressing *End Scene* again
 //!    skips straight to the end. Toggle: `intimacy.finishers`.
-//! 2. **After-scene animations:** `[getup]` / `[hurt_anim]` game animations
-//!    ([`queue_after_scene_anims`]).
+//! 2. **After the scene:** she goes limp (and he too when his time is above 0, `limp.rs`), then
+//!    the `[hurt_anim]` game animations play ([`queue_after_scene_anims`]).
 //! 3. **Aftermath (Jason, random encounters):** after a finished Quick Start scene with a random
 //!    stranger, everyone nearby panics and runs from him, as if he had fired a gun. See
 //!    [`queue_panic`].
@@ -399,13 +399,13 @@ pub fn tick(now_ms: u64, skip: bool) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// After-scene game animations (`[getup]` female_* / male_*, `[hurt_anim]`)
+// After the scene: the limp (`limp.rs`), then the `[hurt_anim]` game animations
 
 /// One queued after-scene animation.
 #[derive(Clone, Copy, Debug)]
 struct AfterAnimReq {
     ped: usize,
-    /// For the log, e.g. "female getup".
+    /// For the log, e.g. "female hurt".
     who: &'static str,
     anim: crate::extra_switches::GameAnim,
     not_before_ms: u64,
@@ -417,75 +417,29 @@ struct AfterAnimReq {
 static AFTER_ANIMS: Mutex<Vec<AfterAnimReq>> = Mutex::new(Vec::new());
 static AFTER_ANIMS_PENDING: AtomicBool = AtomicBool::new(false);
 const AFTER_ANIM_STREAM_TIMEOUT_MS: u64 = 5_000;
-/// Game get-ups start this long after the scene ends: after the actors are unlocked (their tasks
-/// cleared ~220 ms after the clothing restore), so nothing cancels them.
-const GAME_GETUP_DELAY_MS: u64 = 450;
-
-/// Per actor (female, male): the `[getup]` dictionary last looked up on the script thread
-/// (low 32 bits), bit 32 = it exists. `u64::MAX` = not looked up yet.
-static GETUP_DICT_SEEN: [AtomicU64; 2] = [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)];
-static GETUP_DICT_CHECKED_MS: AtomicU64 = AtomicU64::new(0);
-/// Missing dictionaries are looked up again this often (one may only be known once the game has
-/// loaded far enough).
-const GETUP_DICT_RECHECK_MS: u64 = 5_000;
-
-fn getup_dict_exists(i: usize, dict: u32) -> bool {
-    let v = GETUP_DICT_SEEN[i].load(Ordering::Acquire);
-    v != u64::MAX && v as u32 == dict && v & (1 << 32) != 0
-}
-
-/// `true` when a `[getup]` game animation is complete for either actor AND its dictionary exists in
-/// the game: the built-in get-up clip is then skipped and the game's plays after the scene
-/// instead. A dictionary that is missing (or not looked up yet) leaves the built-in clip on.
-pub fn game_getup_configured() -> bool {
-    let t = crate::extra_switches::get();
-    (t.getup_female.is_complete() && getup_dict_exists(0, t.getup_female.dict))
-        || (t.getup_male.is_complete() && getup_dict_exists(1, t.getup_male.dict))
-}
-
-/// Looks up the `[getup]` dictionaries (when they change, and missing ones every few seconds).
-///
-/// # Safety
-/// Script thread, under `RVA_NATIVES_LOCK`.
-unsafe fn check_getup_dicts_locked(now_ms: u64) {
-    let t = crate::extra_switches::get();
-    let due = now_ms.saturating_sub(GETUP_DICT_CHECKED_MS.load(Ordering::Relaxed)) >= GETUP_DICT_RECHECK_MS;
-    for (i, who, a) in [(0, "female", t.getup_female), (1, "male", t.getup_male)] {
-        if !a.is_complete() {
-            continue;
-        }
-        let v = GETUP_DICT_SEEN[i].load(Ordering::Acquire);
-        let same = v != u64::MAX && v as u32 == a.dict;
-        if same && (v & (1 << 32) != 0 || !due) {
-            continue;
-        }
-        let exists = unsafe { crate::rva::does_anim_dict_exist_locked(a.dict) };
-        GETUP_DICT_SEEN[i].store(u64::from(a.dict) | (u64::from(exists) << 32), Ordering::Release);
-        if !same {
-            tracing::info!(
-                "intimacy[getup]: {who} [getup] dictionary {:#010x} {}",
-                a.dict,
-                if exists { "found: the game get-up replaces the built-in clip" } else { "not found: the built-in clip plays" }
-            );
-        }
+/// The limp times for a scene that just ended: `(hers, his)` in ms, `(0, 0)` when `limp` is off
+/// (the finisher did not play, or a car seat / hood scene).
+pub fn limp_times(limp: bool) -> (u64, u64) {
+    if !limp {
+        return (0, 0);
     }
-    if due {
-        GETUP_DICT_CHECKED_MS.store(now_ms, Ordering::Relaxed);
-    }
+    let t = crate::extra_switches::get();
+    (t.woman_limp_ms, t.man_limp_ms)
 }
 
-/// Queues the game animations for a scene that just ended (`male` = actor0, `female` = actor1):
-/// the `[getup]` ones when `with_getup`, then the `[hurt_anim]` ones. Complete entries play;
+/// Queues what plays after a scene that just ended (`male` = actor0, `female` = actor1): with
+/// `limp` (the finisher played), she goes limp and so does he when his time is above 0
+/// (`limp.rs`); then the `[hurt_anim]` ones, once each is up again. Complete entries play;
 /// half-filled ones are only looked up (the log says what each hash is); empty ones are ignored.
-pub fn queue_after_scene_anims(now_ms: u64, male: usize, female: usize, with_getup: bool) {
+pub fn queue_after_scene_anims(now_ms: u64, male: usize, female: usize, limp: bool) {
     let t = crate::extra_switches::get();
-    let mut list = Vec::new();
-    if with_getup {
-        list.push((female, "female getup", t.getup_female, GAME_GETUP_DELAY_MS));
-        list.push((male, "male getup", t.getup_male, GAME_GETUP_DELAY_MS));
-    }
-    list.push((female, "female hurt", t.hurt_female, t.hurt_delay_ms));
-    list.push((male, "male hurt", t.hurt_male, t.hurt_delay_ms));
+    let (her_limp, his_limp) = limp_times(limp);
+    crate::limp::queue(now_ms, female, "female", her_limp);
+    crate::limp::queue(now_ms, male, "male", his_limp);
+    let list = [
+        (female, "female hurt", t.hurt_female, t.hurt_delay_ms + crate::limp::busy_ms(her_limp)),
+        (male, "male hurt", t.hurt_male, t.hurt_delay_ms + crate::limp::busy_ms(his_limp)),
+    ];
     let Ok(mut q) = AFTER_ANIMS.lock() else { return };
     // Only these two peds' old entries: another pair's animations (an NPC pair right after the
     // player's scene, or the other way round) keep playing.
@@ -675,10 +629,12 @@ unsafe fn run_panic_locked() {
 /// the relationship boost are `rewards.rs`.)
 pub fn has_script_work() -> bool {
     let panic_at = PANIC_AT_MS.load(Ordering::Acquire);
-    (panic_at != 0 && crate::now_ms() >= panic_at) || AFTER_ANIMS_PENDING.load(Ordering::Acquire)
+    (panic_at != 0 && crate::now_ms() >= panic_at)
+        || AFTER_ANIMS_PENDING.load(Ordering::Acquire)
+        || crate::limp::has_script_work()
 }
 
-/// Plays the after-scene animations, looks up the `[getup]` dictionaries, runs the panic.
+/// Plays the after-scene limp and animations, runs the panic.
 ///
 /// # Safety
 /// Script thread, under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
@@ -687,7 +643,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         unsafe { pump_after_anims_locked(now_ms) };
     }
 
-    unsafe { check_getup_dicts_locked(now_ms) };
+    unsafe { crate::limp::pump_locked(now_ms) };
 
     let panic_at = PANIC_AT_MS.load(Ordering::Acquire);
     if panic_at != 0 && now_ms >= panic_at && PANIC_AT_MS.compare_exchange(panic_at, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {

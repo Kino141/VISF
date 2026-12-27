@@ -44,12 +44,12 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 
 - **`extra_switches.rs`**: every fork setting that is a number, on/off or pick is a Mod Settings
   row (`Switch` / `Slider` / `Choice`, the bbc-mods way), saved in `mods.ini` under `visf.<area>.<key>`.
-  One tab per area: Scene, Finisher, Get-Up, Rewards, Jason Pays, Lucia Earns, Arrange, Cash Menu,
+  One tab per area: Scene, Finisher, After Finisher, Rewards, Jason Pays, Lucia Earns, Arrange, Cash Menu,
   Quick Start, Strip, Sound, Aftermath, Witness, NPC Sex, Sex Crowd, Camera. Rows hold display
   units (ms, %, m, cm, $); `extra_switches::get()` returns them as one `Tuning` in game units,
   clamped.
 - **`extra_ini.rs`** (`intimacy-extras.ini`, next to `intimacy-keys.ini`): the text settings only:
-  `[names]`, `[getup]` / `[hurt_anim]` game animations, `[sounds]` files.
+  `[names]`, `[hurt_anim]` game animations, `[sounds]` files.
   Written on first run with every line commented out; re-read when it changes.
 - **Old `intimacy-tuning.ini`**: still read first for its text settings (`intimacy-extras.ini` wins).
   Its numbers are copied into Mod Settings once, when `intimacy-extras.ini` is first created.
@@ -64,7 +64,8 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 | Parent | Fork module | What it holds | Hooked from |
 |---|---|---|---|
 | `lib.rs` | `ambient_scene.rs` | Ambient NPC scenes (`npc_sex.rs`): start, tick, stop, speed ramp | `tick_frame` (`ambient_scene::frame`), `stop_scene` |
-| `lib.rs` | `getup.rs` | Get-up clip after the finisher; finisher frame step; End Scene with finishers | `tick_frame` (`getup::scene_frame`, `getup::on_end_scene_pressed`) |
+| `lib.rs` | `getup.rs` | Finisher frame step; End Scene with finishers; ends the scene into the limp | `tick_frame` (`getup::scene_frame`, `getup::on_end_scene_pressed`) |
+| `lib.rs` | `limp.rs` | After the finisher she (and he, when *His Limp Time* > 0) goes limp: `TASK_KNOCKED_OUT` called directly, IDs checked; queued by `finisher::queue_after_scene_anims`, run in `finisher::pump_script_thread_locked` | `mod limp;` |
 | `lib.rs` | `scene_end.rs` | Scene-end rewards (`rewards.rs`), panic after a random partner, Quick Start nudity | `stop_scene` (`SceneEnd::take / stop_ambient / prepare / keep_nude / finish`) |
 | `lib.rs` | `arrange_scene.rs` | Arrange Scene hotkey; Just Watch (`intimacy.arrange_watch`: the pair as an NPC scene, `npc_sex::watch_plan`, paid from `stop_ambient_scene`) | `tick_frame` |
 | `undress/fork_pump.rs` | `lucia_stage.rs` | Lucia's stage show while playing Jason: clock-in modal, at a stage pole, the Delights cage (paired with the club's cage dancer, `strip_club::{DELIGHTS_CAGE_CENTER, CAGE_DICTS, DELIGHTS_CAGE_MOVE_CLIPS}`) or the NINE1NINE sky stage (put up on it, `escort::TWERK_MOVES`, `strip_club::NINE1NINE_STAGE_*`), moves played once each with a pause, stage crowd + bills, stage tips (Jason hype bonus), ends when Jason leaves the club and she runs after him. Finds poles from `strip_club::CLUB_VENUES[..].stage_poles` and stage dancers (`is_stage_dancer_pos`), pinned with `escort::probe_physical_stage_brass_pole`. Uses upstream's `escort::{POLE_MOVES, probe_stage_deck_floor_z, compute_pole_transforms_live, compute_native_pole_origin}` and `strip_club::{compute_crowd_watch_slots, patron_hand_throw_origin, is_patron_on_lower_floor, detect_current_club_venue, CROWD_RAIN_CLIPS, compute_stage_tip_usd}` (made `pub(crate)`). `strip_club::tick_frame` skips Jason's patron tick while its prompts are up (`lucia_stage::owns_prompts`) | `fork_pump::pump_locked` (script thread) |

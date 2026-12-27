@@ -449,8 +449,8 @@ fn self_module_dir() -> Option<PathBuf> {
     PathBuf::from(path).parent().map(PathBuf::from)
 }
 
-/// Folders under `packs\` that are not animation packs (`after-finisher\getup.panim` is the
-/// post-scene get-up, loaded on its own).
+/// Folders under `packs\` that are not animation packs (`after-finisher\` held the old post-scene
+/// get-up clip, now unused: an old copy left there must not load as a pack).
 const RESERVED_DIRS: [&str; 1] = ["after-finisher"];
 
 /// `dir` is a pack folder: a `pack.json`, or at least one `.panim` (and not a reserved folder).

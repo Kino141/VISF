@@ -39,18 +39,14 @@ pub struct Tuning {
     pub female_breath_ms: u64,
     pub female_disgusted_chance: f32,
 
-    // [getup]
-    /// After the finisher, he gets up from a kneel and she from lying on her back before the scene ends.
-    pub getup: bool,
-    /// Get-up playback speed (1.0 = the clip's 7.0 s).
-    pub getup_speed: f32,
-
-    /// Game get-up animations (`[getup] female_* / male_*`); a complete one replaces the built-in clip.
-    pub getup_female: GameAnim,
-    pub getup_male: GameAnim,
+    // [after_finisher]
+    /// After the finisher she goes limp (the game's knock-out) this long, then the game stands her up.
+    pub woman_limp_ms: u64,
+    /// The same for him; `0` = he does not go limp.
+    pub man_limp_ms: u64,
 
     // [hurt_anim]
-    /// Game animation each actor plays after getting up (female = actor1, male = actor0).
+    /// Game animation each actor plays after the scene, once up (female = actor1, male = actor0).
     pub hurt_female: GameAnim,
     pub hurt_male: GameAnim,
     /// Wait after the scene ends before the hurt animations start.
@@ -239,12 +235,8 @@ impl Tuning {
         female_breath_ms: 3_600,
         female_disgusted_chance: 0.3,
 
-        getup: true,
-        getup_speed: 1.0,
-
-        // The game's own get-up clips (hashes from the user; kind unconfirmed, see visf.log).
-        getup_female: GameAnim { dict: 0, clip: 0xCCB8_0502, reverse: true },
-        getup_male: GameAnim { dict: 0, clip: 0x173F_7AA1, reverse: true },
+        woman_limp_ms: 3_000,
+        man_limp_ms: 0,
 
         hurt_female: GameAnim::NONE,
         hurt_male: GameAnim::NONE,
@@ -365,7 +357,8 @@ impl Tuning {
         self.male_breath_ms = self.male_breath_ms.min(60_000);
         self.female_breath_ms = self.female_breath_ms.min(60_000);
         self.female_disgusted_chance = self.female_disgusted_chance.clamp(0.0, 1.0);
-        self.getup_speed = self.getup_speed.clamp(0.25, 3.0);
+        self.woman_limp_ms = self.woman_limp_ms.clamp(1_000, 15_000);
+        self.man_limp_ms = self.man_limp_ms.min(15_000);
         self.hurt_delay_ms = self.hurt_delay_ms.clamp(250, 20_000);
 
         self.min_scene_secs = self.min_scene_secs.min(3_600);
@@ -538,9 +531,9 @@ rows! {
     slider FEMALE_BREATH, "finisher", "female_breath_ms", "Her Breath", "Her breathing sigh, this long after recovery starts.", 0, 60000, 100, MS, 1.0, n(D.female_breath_ms);
     slider DISGUSTED, "finisher", "female_disgusted_chance", "Disgusted Chance", "Chance her yell is disgusted instead of happy.", 0, 100, 5, P, 100.0, pc(D.female_disgusted_chance);
 
-    switch GETUP, "getup", "enabled", "Get-Up After Finishing", "The pair get up before the scene ends (built-in mocap get-up; packs\\after-finisher\\getup.panim replaces it).", D.getup;
-    slider GETUP_SPEED, "getup", "speed", "Get-Up Speed", "Playback speed of the get-up (100% = 7 seconds).", 25, 300, 5, P, 100.0, pc(D.getup_speed);
-    slider HURT_DELAY, "hurt_anim", "delay_ms", "After-Scene Animation Delay", "Wait after the scene ends before the [hurt_anim] animations (intimacy-extras.ini) start.", 250, 20000, 50, MS, 1.0, n(D.hurt_delay_ms);
+    slider WOMAN_LIMP, "after_finisher", "woman_limp_ms", "Her Limp Time", "After the finisher she goes limp this long, then gets up by herself (not in car seat or hood scenes).", 1000, 15000, 500, MS, 1.0, n(D.woman_limp_ms);
+    slider MAN_LIMP, "after_finisher", "man_limp_ms", "His Limp Time", "The same for him (0 = he does not go limp).", 0, 15000, 500, MS, 1.0, n(D.man_limp_ms);
+    slider HURT_DELAY, "hurt_anim", "delay_ms", "After-Scene Animation Delay", "Wait after the scene ends (after any limp) before the [hurt_anim] animations (intimacy-extras.ini) start.", 250, 20000, 50, MS, 1.0, n(D.hurt_delay_ms);
 
     slider MIN_SCENE, "rewards", "min_scene_seconds", "Shortest Paid Scene", "Scenes shorter than this earn nothing (no cash or relationship boost).", 0, 3600, 5, S, 1.0, n(D.min_scene_secs);
     slider FULL_PAY, "rewards", "full_pay_scene_seconds", "Full Pay Scene Length", "Payouts reach their maximum at this scene length.", 10, 7200, 10, S, 1.0, n(D.full_pay_scene_secs);
@@ -650,7 +643,7 @@ fn tab(section: &str) -> &'static str {
     match section {
         "scene" => "Scene",
         "finisher" => "Finisher",
-        "getup" | "hurt_anim" => "Get-Up",
+        "after_finisher" | "hurt_anim" => "After Finisher",
         "rewards" => "Rewards",
         "jason_pays" => "Jason Pays",
         "lucia_earns" => "Lucia Earns",
@@ -779,10 +772,8 @@ pub fn get() -> Tuning {
         female_breath_ms: ms(&FEMALE_BREATH),
         female_disgusted_chance: frac(&DISGUSTED),
 
-        getup: on(&GETUP),
-        getup_speed: frac(&GETUP_SPEED),
-        getup_female: x.getup_female,
-        getup_male: x.getup_male,
+        woman_limp_ms: ms(&WOMAN_LIMP),
+        man_limp_ms: ms(&MAN_LIMP),
         hurt_female: x.hurt_female,
         hurt_male: x.hurt_male,
         hurt_delay_ms: ms(&HURT_DELAY),

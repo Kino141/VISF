@@ -1,6 +1,7 @@
 //! `intimacy-extras.ini`: the VISF settings that are text, not numbers or on/off, so they cannot be
-//! Mod Settings rows: the protagonists' `[names]`, the game animations for `[getup]` /
-//! `[hurt_anim]`, and the `[sounds]` files.
+//! Mod Settings rows: the protagonists' `[names]`, the `[hurt_anim]` game animations, and the
+//! `[sounds]` files. (`[getup]` lines from older builds are read and ignored: the finisher's limp
+//! replaced the get-up.)
 //! Every other setting is a Mod Settings row (`extra_switches.rs`, saved in `mods.ini`).
 //!
 //! Lives next to `intimacy-keys.ini` (override with `BBC_INTIMACY_EXTRAS_INI`). Written on first
@@ -139,8 +140,6 @@ pub enum Protagonist {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extras {
     pub names: Names,
-    pub getup_female: GameAnim,
-    pub getup_male: GameAnim,
     pub hurt_female: GameAnim,
     pub hurt_male: GameAnim,
     /// `[lucia_stage] tip_usd`: the stage show's top tip past the Mod Settings slider's $250
@@ -153,8 +152,6 @@ impl Default for Extras {
         let d = crate::extra_switches::Tuning::DEFAULT;
         Self {
             names: Names::default(),
-            getup_female: d.getup_female,
-            getup_male: d.getup_male,
             hurt_female: d.hurt_female,
             hurt_male: d.hurt_male,
             stage_tip_usd: None,
@@ -209,12 +206,9 @@ impl Extras {
         let key = key.replacen("after_anim.", "hurt_anim.", 1);
         match key.as_str() {
             "names.jason" | "names.lucia" => self.names.set(&key, v)?,
-            "getup.female_dict" => self.getup_female.dict = anim_hash(v)?,
-            "getup.female_clip" => self.getup_female.clip = anim_hash(v)?,
-            "getup.female_reverse" => self.getup_female.reverse = flag(v)?,
-            "getup.male_dict" => self.getup_male.dict = anim_hash(v)?,
-            "getup.male_clip" => self.getup_male.clip = anim_hash(v)?,
-            "getup.male_reverse" => self.getup_male.reverse = flag(v)?,
+            // The get-up is gone (the finisher's limp replaced it): old lines are not errors.
+            "getup.female_dict" | "getup.female_clip" | "getup.female_reverse" | "getup.male_dict"
+            | "getup.male_clip" | "getup.male_reverse" => {}
             "hurt_anim.female_dict" => self.hurt_female.dict = anim_hash(v)?,
             "hurt_anim.female_clip" => self.hurt_female.clip = anim_hash(v)?,
             "hurt_anim.female_reverse" => self.hurt_female.reverse = flag(v)?,
@@ -266,15 +260,12 @@ pub fn default_ini_text() -> String {
          ; jason = Jason\n\
          ; lucia = Lucia\n\
          \n\
-         [getup]\n\
-         ; The game's own get-up, played once the scene has ended. dict = the animation dictionary,\n\
+         [hurt_anim]\n\
+         ; A game animation each one plays after the scene, once up. dict = the animation dictionary,\n\
          ; clip = the clip inside it, each a hash (0xCCB80502) or a name (get_up@standard). Used only\n\
          ; when BOTH are filled in. reverse = 1 plays it backwards. visf.log ('intimacy[anim]') says\n\
          ; whether each hash exists as a dictionary.\n",
     );
-    s.push_str(&anim("female", d.getup_female));
-    s.push_str(&anim("male", d.getup_male));
-    s.push_str("\n[hurt_anim]\n; A game animation each one plays after getting up (same rules as [getup]).\n");
     s.push_str(&anim("female", d.hurt_female));
     s.push_str(&anim("male", d.hurt_male));
     s.push_str("\n[lucia_stage]\n; Lucia's stage show (playing Jason): the top tip in dollars, $50 to $1000. Overrides the\n; Mod Settings slider (which stops at $250) while set.\n; tip_usd = 75\n");
@@ -416,14 +407,15 @@ mod tests {
         let (e, p) = parse(
             "",
             "[getup]\nfemale_dict = 0x0000ABCD\nfemale_clip = get_up@standard\nfemale_reverse = 0\nmale_dict =\nmale_clip =\n\
-             [hurt_anim]\nfemale_clip = 0x173F7AA1\n[after_anim]\nmale_dict = hurt_dict\nmale_clip = hurt\n",
+             [hurt_anim]\nfemale_dict = 0x0000ABCD\nfemale_clip = get_up@standard\nfemale_reverse = 0\n\
+             [after_anim]\nmale_dict = hurt_dict\nmale_clip = hurt\n",
         );
-        assert!(p.is_empty(), "{p:?}");
-        assert_eq!(e.getup_female.dict, 0xABCD);
-        assert_eq!(e.getup_female.clip, crate::math::joaat32("get_up@standard"));
-        assert!(e.getup_female.is_complete() && !e.getup_female.reverse);
-        assert!(!e.getup_male.is_complete() && !e.getup_male.is_partial(), "emptied = not used");
-        assert!(e.hurt_female.is_partial(), "clip alone is not used");
+        assert!(p.is_empty(), "old [getup] lines are ignored, not reported: {p:?}");
+        assert_eq!(e.hurt_female.dict, 0xABCD);
+        assert_eq!(e.hurt_female.clip, crate::math::joaat32("get_up@standard"));
+        assert!(e.hurt_female.is_complete() && !e.hurt_female.reverse);
+        let (e2, _) = parse("", "[hurt_anim]\nfemale_clip = 0x173F7AA1\n");
+        assert!(e2.hurt_female.is_partial(), "clip alone is not used");
         assert!(e.hurt_male.is_complete(), "old [after_anim] name still read");
         assert_eq!(hash_text(0xCCB8_0502), "0xCCB80502");
         assert!(anim_hash("0xZZ").is_err());
