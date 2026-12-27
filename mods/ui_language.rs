@@ -3,10 +3,22 @@ use std::borrow::Cow;
 use std::ffi::c_char;
 use std::sync::OnceLock;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleA(name: *const c_char) -> usize;
     fn GetProcAddress(module: usize, name: *const c_char) -> usize;
+}
+// KINOS: Linux (PengVIn): the same two calls through `pengvin/addon` (the core is `bbc-mods/libbbc_mods.so`).
+#[cfg(not(windows))]
+#[allow(non_snake_case)]
+unsafe fn GetModuleHandleA(name: *const c_char) -> usize {
+    unsafe { pengvin_addon::win32::GetModuleHandleA(name.cast()) as usize }
+}
+#[cfg(not(windows))]
+#[allow(non_snake_case)]
+unsafe fn GetProcAddress(module: usize, name: *const c_char) -> usize {
+    unsafe { pengvin_addon::win32::GetProcAddress(module as _, name.cast()) }.map_or(0, |f| f as usize)
 }
 
 type Mode = extern "C" fn() -> u8;

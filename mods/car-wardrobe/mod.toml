@@ -1,0 +1,8 @@
+name = "Car Trunk Wardrobe"
+version = "1.0.0"
+author = "fxceless (bbc-mods); Linux build by Kino141"
+description = "A native Wardrobe prompt at the back of your Personal Vehicle or last-driven car opens the Safehouse Wardrobe. Needs BBC Mods (VISF)."
+library = "libcar_wardrobe.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"

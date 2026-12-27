@@ -85,6 +85,16 @@ pub fn title_tls_index(h: &Host) -> Option<u32> {
     }
 }
 
+/// `<title.mods>/.pengvin/logs/<name>`, where PengVIn keeps every mod's log (the Windows mods
+/// write `logs\\<name>` beside the launcher).
+pub fn log_file(name: &str) -> std::path::PathBuf {
+    let dir = host()
+        .and_then(|h| Path::new(h.data_dir()).parent()?.parent().map(|p| p.join("logs")))
+        .unwrap_or_else(|| std::path::PathBuf::from("logs"));
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join(name)
+}
+
 /// Logs through this mod's PengVIn log.
 pub fn log(msg: &str) {
     if let Some(h) = host() {
