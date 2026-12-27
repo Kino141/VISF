@@ -162,6 +162,8 @@ mod lucia_stage;
 pub mod addon_api;
 // KINOS: hold LT and look at a thing (stage pole, the other lead). See `look_target.rs`.
 mod look_target;
+// KINOS: the context prompt row's buttons from intimacy-keys.ini. See `prompt_row.rs`.
+mod prompt_row;
 // Fork: butt smack and oral sounds (see kino/mod.rs).
 mod kino;
 
@@ -1762,6 +1764,7 @@ fn tick_frame() {
 
     if !ENABLED.load(Ordering::Relaxed) {
         focus::clear();
+        look_target::clear(); // KINOS
         phone::reset_siren();
         stop_scene("mod disabled");
         bootycall::request_abort();
@@ -1905,6 +1908,8 @@ fn tick_frame() {
     );
     pad.poll(suppress_iopad, foreground);
     focus::poll(foreground && !game_paused && !active, &pad, &keys);
+    // KINOS: the Look button from intimacy-keys.ini (`look_target.rs`).
+    look_target::poll(foreground && !game_paused && !active, &pad, &keys);
 
     let pad_any = pad.any_input_active();
     if kb_any || mouse_active {
@@ -2061,9 +2066,10 @@ fn tick_frame() {
         native_choice: pad.any_held(gamepad::BTN_A | gamepad::BTN_B)
             || keys.held(keybinds::VK_CONTROL) || keys.held(VK_SPACE as i32)
             || keys.held(VK_RETURN as i32) || keys.held(VK_BACK as i32),
-        accept_pressed: pad.pressed(gamepad::BTN_X) || VIP_KEYS.iter().any(|&key| keys.pressed(key)),
-        accept_held: (pad.held(gamepad::BTN_X) || VIP_KEYS.iter().any(|&key| keys.held(key)))
-            && !pad.any_held(gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_B),
+        // KINOS: the pad button is the prompt row's secondary (`prompt_row.rs`, default X).
+        accept_pressed: prompt_row::pad_pressed(1, &pad) || VIP_KEYS.iter().any(|&key| keys.pressed(key)),
+        accept_held: (prompt_row::pad_held(1, &pad) || VIP_KEYS.iter().any(|&key| keys.held(key)))
+            && !pad.any_held((gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_B) & !prompt_row::bind(1).modifier),
     };
     strip_club::tick_frame(foreground, game_paused, active, vip_input);
     escort::tick_frame(true, game_paused, active, kb_twerk_toggle || pad_twerk_toggle);
@@ -2896,6 +2902,7 @@ fn register_switches() {
             ENABLED.store(on, Ordering::Relaxed);
             if !on {
                 focus::clear();
+                look_target::clear(); // KINOS
                 stop_scene("switch off");
                 bootycall::request_abort();
                 escort::request_abort("switch off");

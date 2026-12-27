@@ -1133,6 +1133,12 @@ pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel
     if !ensure_initialized(&mut mgr, base) {
         return true;
     }
+    // KINOS: the row's buttons from intimacy-keys.ini (`prompt_row.rs`).
+    for row in 0..3 {
+        if let Some(b) = crate::prompt_row::needs_sync(row, mgr.slots[6 + row].last_pad_bind) {
+            unsafe { sync_slot_controls(base, &mut mgr.slots[6 + row], 6 + row, b, false) };
+        }
+    }
     apply_escort_primary(base, &mut mgr);
     apply_slot(base, &mut mgr.slots[7], secondary);
     apply_slot(base, &mut mgr.slots[8], cancel);
@@ -1176,6 +1182,12 @@ pub(super) fn set_vip_prompt(label: Option<&str>) -> bool {
     let Ok(mut mgr) = PROMPTS.try_lock() else { return false };
     if label.is_some() && !ensure_initialized(&mut mgr, base) {
         return false;
+    }
+    // KINOS: the row's secondary button from intimacy-keys.ini (`prompt_row.rs`).
+    if label.is_some()
+        && let Some(b) = crate::prompt_row::needs_sync(1, mgr.slots[7].last_pad_bind)
+    {
+        unsafe { sync_slot_controls(base, &mut mgr.slots[7], 7, b, false) };
     }
     let slot = &mut mgr.slots[7];
     apply_slot(base, slot, label);

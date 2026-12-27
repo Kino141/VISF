@@ -70,6 +70,9 @@ pub enum Action {
     NudgeReset,
     Arrange,
     CashMenu,
+    /// KINOS: "hold to look at it" (stage pole, the other lead, LT+Y Knock Down). `None` = the
+    /// game's aim key (`look_target.rs`).
+    Look,
 }
 
 impl Action {
@@ -109,6 +112,7 @@ impl Action {
         Action::NudgeReset,
         Action::Arrange,
         Action::CashMenu,
+        Action::Look,
     ];
 
     pub const fn ini_key(self) -> &'static str {
@@ -148,6 +152,7 @@ impl Action {
             Self::NudgeReset => "nudge_reset",
             Self::Arrange => "arrange",
             Self::CashMenu => "cash_menu",
+            Self::Look => "look",
         }
     }
 
@@ -404,6 +409,12 @@ pub enum PadAction {
     ErectDown,
     Arrange,
     CashMenu,
+    /// KINOS: hold to look at it (`look_target.rs`). Default LT, the game's own aim.
+    Look,
+    /// KINOS: the context prompt row (`prompt_row.rs`): escort / dance / stage show / Knock Down.
+    RowPrimary,
+    RowSecondary,
+    RowCancel,
 }
 
 impl PadAction {
@@ -428,6 +439,10 @@ impl PadAction {
         PadAction::ErectDown,
         PadAction::Arrange,
         PadAction::CashMenu,
+        PadAction::Look,
+        PadAction::RowPrimary,
+        PadAction::RowSecondary,
+        PadAction::RowCancel,
     ];
 
     pub const fn ini_key(self) -> &'static str {
@@ -452,6 +467,10 @@ impl PadAction {
             Self::ErectDown => "pad_erect_down",
             Self::Arrange => "pad_arrange",
             Self::CashMenu => "pad_cash_menu",
+            Self::Look => "pad_look",
+            Self::RowPrimary => "pad_row_primary",
+            Self::RowSecondary => "pad_row_secondary",
+            Self::RowCancel => "pad_row_cancel",
         }
     }
 
@@ -637,6 +656,11 @@ impl Bindings {
         pad[PadAction::ResetPos.idx()] = PadBind::combo(mv, gamepad::BTN_LTHUMB);
         pad[PadAction::ErectUp.idx()] = PadBind::NONE;
         pad[PadAction::ErectDown.idx()] = PadBind::NONE;
+        // KINOS: hold-to-look and the context prompt row; the buttons they always used.
+        pad[PadAction::Look.idx()] = PadBind::single(gamepad::BTN_LT);
+        pad[PadAction::RowPrimary.idx()] = PadBind::single(gamepad::BTN_Y);
+        pad[PadAction::RowSecondary.idx()] = PadBind::single(gamepad::BTN_X);
+        pad[PadAction::RowCancel.idx()] = PadBind::single(gamepad::BTN_B);
         pad
     }
 
@@ -787,7 +811,10 @@ impl Bindings {
              ; Shift, Ctrl, Alt, LMB, RMB, MMB, Mouse4, Mouse5, WheelUp, WheelDown, None.\r\n\
              ; KB+M combos use '+' (e.g. spend_time = Alt+E, send_home = Ctrl+G, next_stage = Alt+WheelUp). Comma separates 2 alternates.\r\n\
              ; Controller names: A, B, X, Y, LB, RB, LT, RT, L3, R3, DpadUp, DpadDown, DpadLeft, DpadRight, Start, Back, None.\r\n\
-             ; Combos use '+' (e.g. pad_end_scene = LB+B). PlayStation names (L1/R1/L2/R2/Cross/Circle/Square/Triangle) also parse.\r\n\r\n",
+             ; Combos use '+' (e.g. pad_end_scene = LB+B). PlayStation names (L1/R1/L2/R2/Cross/Circle/Square/Triangle) also parse.\r\n\
+             ; look / pad_look = hold to look at a pole, the other lead or a person (look = None: the game's aim key).\r\n\
+             ; pad_row_primary / pad_row_secondary / pad_row_cancel = the context prompt row (dance, escort, stage show,\r\n\
+             ; Knock Down, VIP): the prompt shows and takes the button set here; its keyboard key is the game's own for that button.\r\n\r\n",
         );
         s.push_str(&format!("preset = {}\r\n", self.detect_preset().id()));
         s.push_str(&format!(
@@ -1194,6 +1221,28 @@ fn write_ini_atomic(path: &Path, text: &str) -> Result<(), std::io::Error> {
     Ok(())
 }
 
+/// KINOS: `key = value` lines for every entry `text` does not set yet (values from `b`).
+fn missing_ini_lines(text: &str, b: &Bindings) -> String {
+    let has = |key: &str| {
+        text.lines().any(|l| {
+            let l = l.trim();
+            !l.starts_with(';') && !l.starts_with('#') && l.split_once('=').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+        })
+    };
+    let mut out = String::new();
+    for &a in Action::ALL {
+        if !has(a.ini_key()) {
+            out.push_str(&format!("{} = {}\r\n", a.ini_key(), b.keys[a.idx()].format_ini()));
+        }
+    }
+    for &pa in PadAction::ALL {
+        if !has(pa.ini_key()) {
+            out.push_str(&format!("{} = {}\r\n", pa.ini_key(), b.pad[pa.idx()].format_ini()));
+        }
+    }
+    out
+}
+
 /// Loads `intimacy-keys.ini` on startup (creating it with defaults if missing).
 pub fn init() {
     let Ok(mut g) = state().lock() else { return };
@@ -1209,6 +1258,20 @@ pub fn init() {
     let Some(path) = ini_path() else { return };
     if let Ok(text) = fs::read_to_string(&path) {
         g.bindings = Bindings::parse_ini(&text);
+        // KINOS: entries a newer build added are appended (with their defaults), so every
+        // button stays editable in the file; the user's own lines and comments are kept.
+        let missing = missing_ini_lines(&text, &g.bindings);
+        if !missing.is_empty() {
+            let mut t = text.clone();
+            if !t.ends_with('\n') {
+                t.push_str("\r\n");
+            }
+            t.push_str("\r\n; Added by a newer VISF build (defaults; edit freely)\r\n");
+            t.push_str(&missing);
+            if write_ini_atomic(&path, &t).is_ok() {
+                tracing::info!("intimacy: appended new keybind entries to {}", path.display());
+            }
+        }
         let icon_map = g.icon_map;
         if sanitize_crib_kb_binds(&mut g.bindings, &icon_map) {
             save_locked(&mut g);
@@ -2173,6 +2236,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn new_entries_are_appended_with_defaults_and_old_lines_are_kept() {
+        let old = "preset = default\r\npad_end_scene = LB+B\r\n; pad_look = RB\r\n";
+        let b = Bindings::parse_ini(old);
+        let add = missing_ini_lines(old, &b);
+        assert!(add.contains("pad_look = LT"), "{add}");
+        assert!(add.contains("pad_row_primary = Y") && add.contains("pad_row_secondary = X") && add.contains("pad_row_cancel = B"), "{add}");
+        assert!(add.contains("look = None"), "{add}");
+        assert!(!add.contains("pad_end_scene"), "set lines are not repeated: {add}");
+        let full = b.to_ini();
+        assert_eq!(missing_ini_lines(&full, &b), "", "a full file needs nothing");
+        let rebound = Bindings::parse_ini("pad_row_primary = LB+Y\r\npad_look = LB\r\n");
+        assert_eq!(rebound.get_pad(PadAction::RowPrimary), PadBind::combo(gamepad::BTN_LB, gamepad::BTN_Y));
+        assert_eq!(rebound.get_pad(PadAction::Look), PadBind::single(gamepad::BTN_LB));
     }
 
     #[test]
