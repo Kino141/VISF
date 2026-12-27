@@ -627,9 +627,9 @@ fn skin_tone_melanin(tone_hash: u32) -> Option<f32> {
     {
         return None;
     }
-    let lookup_tone: unsafe extern "system" fn(u32) -> usize =
+    let lookup_tone: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + RVA_LOOKUP_SKIN_TONE_RECORD) };
-    let lookup_base: unsafe extern "system" fn(u32) -> usize =
+    let lookup_base: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + RVA_LOOKUP_SKIN_BASE_RECORD) };
     unsafe {
         let tone = lookup_tone(tone_hash);

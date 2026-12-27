@@ -154,7 +154,7 @@ pub fn ped_ref(ped: usize) -> Option<EntityRef16> {
     if !on_frame() || !rva::is_ped_live(ped) {
         return None;
     }
-    let convert: unsafe extern "system" fn(usize, *mut EntityRef16, u32) = unsafe { std::mem::transmute(rva::base() + rva::RVA_ENTITY_TO_REF16) };
+    let convert: unsafe extern "win64" fn(usize, *mut EntityRef16, u32) = unsafe { std::mem::transmute(rva::base() + rva::RVA_ENTITY_TO_REF16) };
     let mut id = EntityRef16::default();
     unsafe { convert(ped, &mut id, 0) };
     (id.0[0] != 0 || id.0[1] != 0).then_some(id)

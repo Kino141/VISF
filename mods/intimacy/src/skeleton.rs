@@ -7443,7 +7443,7 @@ pub extern "win64" fn hook_pose_update(skel: usize, frame_data: usize, map: usiz
 
     let orig_pose = ORIG_POSE_UPDATE.load(Ordering::Acquire);
     if orig_pose != 0 {
-        let f: extern "system" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig_pose) };
+        let f: extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig_pose) };
         crate::pose_event::evaluate(f, skel, frame_data, map);
     }
 

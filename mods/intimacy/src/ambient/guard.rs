@@ -141,7 +141,7 @@ unsafe fn query_locked(at: usize, id: EntityRef16) -> u32 {
         count: 2,
         reserved: [0; 59],
     };
-    let query: unsafe extern "system" fn(*mut Context) = unsafe { std::mem::transmute(at) };
+    let query: unsafe extern "win64" fn(*mut Context) = unsafe { std::mem::transmute(at) };
     unsafe { query(&mut context) };
     result.0[0] as u32
 }
@@ -157,7 +157,7 @@ fn unowned(id: EntityRef16, mut query: impl FnMut(usize) -> u32) -> bool {
 pub(super) unsafe fn unowned_locked(ped: usize) -> bool {
     let base = rva::base();
     // Match BBCVIHook's enumeration mode (0) for existing world entities.
-    let convert: unsafe extern "system" fn(usize, *mut EntityRef16, u32) =
+    let convert: unsafe extern "win64" fn(usize, *mut EntityRef16, u32) =
         unsafe { std::mem::transmute(base + rva::RVA_ENTITY_TO_REF16) };
     let mut id = EntityRef16::default();
     unsafe { convert(ped, &mut id, 0) };
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn native_query_passes_both_words_and_rejects_no_result() {
-        unsafe extern "system" fn mock(ctx: *mut Context) {
+        unsafe extern "win64" fn mock(ctx: *mut Context) {
             let ctx = unsafe { &mut *ctx };
             if ctx.count == 2 && unsafe { *ctx.args == 17 && *ctx.args.add(1) == 23 } {
                 unsafe { *ctx.result = 0 };

@@ -109,7 +109,7 @@ unsafe fn call(n: Native, args: &[u64]) -> u64 {
     let mut r = Slots([0; 64]);
     r.0[0] = u64::MAX;
     let mut ctx = Context { args: a.0.as_mut_ptr(), result: r.0.as_mut_ptr(), count: args.len() as i32, reserved: [0; 59] };
-    let f: unsafe extern "system" fn(*mut Context) = unsafe { std::mem::transmute(rva::base() + n.0) };
+    let f: unsafe extern "win64" fn(*mut Context) = unsafe { std::mem::transmute(rva::base() + n.0) };
     unsafe { f(&mut ctx) };
     r.0[0]
 }
@@ -136,7 +136,7 @@ fn verify() -> bool {
 
 /// The entity ref the natives take (BBCVIHook's mode 0, as `ambient/guard.rs`).
 unsafe fn ref_of(ped: usize) -> Option<EntityRef16> {
-    let convert: unsafe extern "system" fn(usize, *mut EntityRef16, u32) =
+    let convert: unsafe extern "win64" fn(usize, *mut EntityRef16, u32) =
         unsafe { std::mem::transmute(rva::base() + rva::RVA_ENTITY_TO_REF16) };
     let mut id = EntityRef16::default();
     unsafe { convert(ped, &mut id, 0) };

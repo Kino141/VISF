@@ -609,7 +609,7 @@ pub fn update_triggers(base: usize, state: IntimacyTriggerState) {
     };
 
     let _guard = SyntheticApplyGuard::enter();
-    let f: unsafe extern "system" fn(usize, *const IoEffectList) -> u8 =
+    let f: unsafe extern "win64" fn(usize, *const IoEffectList) -> u8 =
         unsafe { std::mem::transmute(prev_slot) };
     let _ = unsafe { f(pad, &list) };
 }

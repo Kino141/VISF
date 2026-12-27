@@ -1,7 +1,7 @@
 //! The host already owns the 1.0.2.1 skeletal animation pass. Its single
 //! typed listener can delegate to the unchanged evaluator.
 use std::sync::OnceLock;
-pub type Evaluate = extern "system" fn(usize, usize, usize);
+pub type Evaluate = extern "win64" fn(usize, usize, usize);
 pub type Listener = extern "C" fn(Evaluate, usize, usize, usize);
 static LISTENER: OnceLock<Listener> = OnceLock::new();
 
@@ -18,7 +18,7 @@ pub fn register(listener:Option<Listener>) -> Option<Evaluate> {
 // The continuation remains callable after a client unregisters. Only the
 // pre-existing host animation service resolves the game evaluation function.
 #[cfg(not(test))]
-extern "system" fn original(skeleton:usize,frame:usize,map:usize) {
+extern "win64" fn original(skeleton:usize,frame:usize,map:usize) {
     let address = crate::skeleton::ORIG_POSE_UPDATE.load(std::sync::atomic::Ordering::Acquire);
     if address != 0 {
         let f:Evaluate = unsafe {std::mem::transmute(address)};
@@ -42,7 +42,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static CALLS:AtomicUsize = AtomicUsize::new(0);
-    extern "system" fn evaluator(s:usize,f:usize,m:usize) {
+    extern "win64" fn evaluator(s:usize,f:usize,m:usize) {
         CALLS.fetch_add(s*100+f*10+m,Ordering::SeqCst);
     }
     extern "C" fn visitor(next:Evaluate,s:usize,f:usize,m:usize) {
