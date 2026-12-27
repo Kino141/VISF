@@ -7,9 +7,12 @@ use std::sync::{
     OnceLock,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::{
     Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess,
 };
+#[cfg(not(windows))] // KINOS: PengVIn look-alikes (`win_compat.rs`).
+use crate::win_compat::{GetCurrentProcess, ReadProcessMemory};
 
 static HELD: AtomicBool = AtomicBool::new(false);
 static AIM_KEYS: OnceLock<Vec<i32>> = OnceLock::new();

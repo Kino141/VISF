@@ -3,7 +3,10 @@ use crate::{
     gamepad::*,
     keybinds::{Bindings, PadAction, PadBind},
 };
+#[cfg(windows)]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DOWN, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP};
+#[cfg(not(windows))] // KINOS: PengVIn look-alikes (`win_compat.rs`).
+use crate::win_compat::{VK_BACK, VK_DOWN, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP};
 
 const HOLD_MS: u64 = 400;
 

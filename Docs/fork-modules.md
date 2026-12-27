@@ -146,10 +146,23 @@ The fork merges two upstreams by fxceless:
   clip (no legacy fallback), returns to the loop with `restore_stage_after_climax` at its last
   frame, and the recovery counts from there. No upstream code changed for it.
 
-## Known upstream issue
+## Linux (PengVIn) build
 
-Upstream's `ambient/guard.rs` uses `windows_sys` directly, so the intimacy crate does not build
-for `x86_64-unknown-linux-gnu` (PengVIn) until it is ported to `bbc_mods::platform`.
+Upstream files that call Win32 directly build on Linux through fork look-alikes, with only a
+`#[cfg(windows)]` / `#[cfg(not(windows))]` pair on their `use` line:
+
+| Fork file | Stands in for | Used by (upstream) |
+|---|---|---|
+| `mods/intimacy/src/win_compat.rs` | `ReadProcessMemory`, `GetCurrentProcess`, `VK_*` key codes | `ambient/guard.rs`, `live_mesh.rs`, `focus.rs`, `prompt.rs`, `outfit.rs` |
+| `mods/intimacy/src/vip_hud_off.rs` | `vip_hud.rs` (GDI screen reads): never samples | `encore.rs`, `vip_cash.rs` |
+| `mods/intimacy/src/ocum_d3d12_off.rs` | `ocum_d3d12.rs` + `present_queue.rs` (D3D12 / DXGI): OCum off | `climax.rs`, `lib.rs` |
+| `src/pause_entries.rs` (`is_committed_exec`, Linux twin) | `VirtualQuery` | the same file |
+
+After each upstream merge, check that Linux still builds (a new direct Win32 call breaks it):
+
+```
+wsl.exe -d Ubuntu -- bash -lc 'cd /mnt/d/CodeStuff/GTAVI-dev-mods/VISF && cargo check --manifest-path pengvin/Cargo.toml --target-dir /tmp/visf-linux-check'
+```
 
 ## intimacy kino (butt smack, oral sounds)
 

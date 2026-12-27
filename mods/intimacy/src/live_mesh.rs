@@ -10,9 +10,12 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::{
     Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess,
 };
+#[cfg(not(windows))] // KINOS: PengVIn look-alikes (`win_compat.rs`).
+use crate::win_compat::{GetCurrentProcess, ReadProcessMemory};
 const CATS: [u32; 3] = [0x378ad10c, 0x3817131d, 0x44925bfd];
 static SOURCES: Mutex<Vec<Arc<Source>>> = Mutex::new(Vec::new());
 static SEQ: AtomicU64 = AtomicU64::new(1);

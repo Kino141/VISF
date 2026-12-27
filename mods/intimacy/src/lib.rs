@@ -60,6 +60,11 @@ mod math;
 mod mouse;
 mod npc_sex;
 mod native_ui;
+#[cfg(windows)]
+mod ocum_d3d12;
+// KINOS: PengVIn (Linux) has no D3D12 / DXGI hooks: the OCum effect is off there.
+#[cfg(not(windows))]
+#[path = "ocum_d3d12_off.rs"]
 mod ocum_d3d12;
 mod ocumstick;
 mod outfit;
@@ -169,7 +174,15 @@ mod name_entry;
 mod kino;
 
 mod vip_cash;
+#[cfg(windows)]
 mod vip_hud;
+// KINOS: PengVIn (Linux) has no GDI screen reads: the VIP HUD is never sampled there.
+#[cfg(not(windows))]
+#[path = "vip_hud_off.rs"]
+mod vip_hud;
+// KINOS: Win32 look-alikes for upstream files on PengVIn (Linux). See `win_compat.rs`.
+#[cfg(not(windows))]
+mod win_compat;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};

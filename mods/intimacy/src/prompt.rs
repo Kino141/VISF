@@ -374,7 +374,10 @@ pub(super) fn read<const N: usize>(addr: usize) -> Option<[u8; N]> {
 }
 
 fn copy_bytes(addr: usize, dst: &mut [u8]) -> bool {
+    #[cfg(windows)]
     use windows_sys::Win32::System::{Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess};
+    #[cfg(not(windows))] // KINOS: PengVIn look-alikes (`win_compat.rs`).
+    use crate::win_compat::{GetCurrentProcess, ReadProcessMemory};
     if !is_valid_ptr(addr) { return false }
     let mut n = 0;
     let ok = unsafe {

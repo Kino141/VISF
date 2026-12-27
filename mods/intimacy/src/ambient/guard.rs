@@ -3,9 +3,12 @@
 //! Keep this local to automatic offers. Manual interactions have their own rules.
 use crate::rva::{self, EntityRef16};
 use std::sync::OnceLock;
+#[cfg(windows)]
 use windows_sys::Win32::System::{
     Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess,
 };
+#[cfg(not(windows))] // KINOS: PengVIn look-alikes (`win_compat.rs`).
+use crate::win_compat::{GetCurrentProcess, ReadProcessMemory};
 
 const STAMP: u32 = 0x6af783d4;
 const IMAGE_SIZE: u32 = 0xb06d000;

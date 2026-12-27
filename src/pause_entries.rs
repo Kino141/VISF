@@ -1139,6 +1139,7 @@ unsafe extern "win64" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2:
     unsafe { orig(node, a1, a2, a3) }
 }
 
+#[cfg(windows)]
 fn is_committed_exec(addr: usize, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
@@ -1166,6 +1167,12 @@ fn is_committed_exec(addr: usize, len: usize) -> bool {
     let mbi = unsafe { mbi.assume_init() };
     let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
     mbi.State == MEM_COMMIT && (mbi.Protect & EXEC_MASK) != 0 && region_end >= end
+}
+
+// KINOS: PengVIn (Linux): the same check through `platform::query`.
+#[cfg(not(windows))]
+fn is_committed_exec(addr: usize, len: usize) -> bool {
+    addr >= 0x10000 && crate::platform::query(addr, len).is_some_and(|a| a.exec)
 }
 
 /// Returns `true` if `target` already begins with a verified external detour placed by a host
