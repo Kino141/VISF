@@ -434,6 +434,8 @@ pub fn limp_times(limp: bool) -> (u64, u64) {
 pub fn queue_after_scene_anims(now_ms: u64, male: usize, female: usize, limp: bool) {
     let t = crate::extra_switches::get();
     let (her_limp, his_limp) = limp_times(limp);
+    //I added this. yay!! 
+    let her_limp = if crate::rva::is_lucia_ped(female){ 0 } else {her_limp};
     crate::limp::queue(now_ms, female, "female", her_limp);
     crate::limp::queue(now_ms, male, "male", his_limp);
     let list = [

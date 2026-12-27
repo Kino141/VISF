@@ -763,8 +763,8 @@ fn clear_behaviours() {
     store_behaviours(&SETTINGS_BEHS, &[]);
 }
 
-/// One injection attempt on the live landing view. Returns true when done (inserted, already
-/// present, or given up for good), false to try again next frame.
+/* One injection attempt on the live landing view. Returns true when done (inserted, already
+present, or given up for good), false to try again next frame.*/
 include!("pause_ui.rs");
 unsafe fn inject_entries(base: usize) -> bool {
     let view = unsafe { lookup_live_pause_view(base) };
