@@ -1,6 +1,8 @@
 //! After the finisher she goes limp, and he does too when his time is above 0 (Mod Settings >
-//! After Finisher): the game's own `TASK_KNOCKED_OUT` for the set time, after which the game
-//! stands them up itself. Replaces the old get-up clip.
+//! After Finisher): the game's own `TASK_KNOCKED_OUT` for the set time. The game does not end a
+//! scripted knock-out by itself, so when the time is up VISF removes the knocked-out state
+//! (`_REMOVE_KNOCKED_OUT_STATE`) and the game stands them up; anyone still ragdolling
+//! [`STAND_UP_MS`] later has their tasks reset. Replaces the old get-up clip.
 //!
 //! The natives are called directly, the way `ambient/guard.rs` calls its two (and `ragdoll.dll`
 //! calls these): each wrapper's address comes from BBCVIHook's `index.inc` for build 1.0.2.1, and
@@ -17,17 +19,33 @@ type Native = (usize, usize, u64);
 const TASK_KNOCKED_OUT: Native = (0x044C_7010, 81, 0xF5B6_A5D7_06FB_D80F); // (ped, int, bool)
 const KNOCKED_OUT_SET_DURATION: Native = (0x044C_6FB0, 73, 0x1E90_8484_004A_DF5C); // (ped, int ms)
 const SET_PED_CAN_RAGDOLL: Native = (0x04BD_83B0, 103, 0xA95A_B1D5_4ED7_C88F); // (ped, bool)
-const ALL: [(&str, Native); 3] = [
+const REMOVE_KNOCKED_OUT_STATE: Native = (0x04BD_3F60, 70, 0x604D_19A4_CFF2_2B27); // (ped)
+const IS_PED_RAGDOLL: Native = (0x04BD_1410, 80, 0xA7E3_A4AA_B81B_1688); // (ped) -> bool
+const ALL: [(&str, Native); 5] = [
     ("TASK_KNOCKED_OUT", TASK_KNOCKED_OUT),
     ("_TASK_KNOCKED_OUT_SET_DURATION", KNOCKED_OUT_SET_DURATION),
     ("SET_PED_CAN_RAGDOLL", SET_PED_CAN_RAGDOLL),
+    ("_REMOVE_KNOCKED_OUT_STATE", REMOVE_KNOCKED_OUT_STATE),
+    ("IS_PED_RAGDOLL", IS_PED_RAGDOLL),
 ];
 
 /// She (or he) goes limp this long after the scene ends: after the actors are unlocked (their
 /// tasks are cleared ~220 ms after the clothing restore), so nothing cancels it.
 pub(crate) const START_DELAY_MS: u64 = 450;
-/// Time the game takes to stand someone up after a knock-out ends.
+/// Time the game takes to stand someone up after a knock-out ends; still down after it, their
+/// tasks are reset.
 pub(crate) const STAND_UP_MS: u64 = 2_500;
+
+/// Where a limp is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// Goes limp at `at_ms`.
+    Start,
+    /// Limp; the knock-out is removed at `at_ms`.
+    End,
+    /// Getting up; reset at `at_ms` if still ragdolling.
+    Check,
+}
 
 /// One queued limp.
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +55,7 @@ struct Req {
     who: &'static str,
     length_ms: u64,
     at_ms: u64,
+    step: Step,
 }
 
 static QUEUE: Mutex<Vec<Req>> = Mutex::new(Vec::new());
@@ -58,7 +77,7 @@ pub(crate) fn queue(now_ms: u64, ped: usize, who: &'static str, length_ms: u64) 
     }
     let Ok(mut q) = QUEUE.lock() else { return };
     q.retain(|r| r.ped != ped);
-    q.push(Req { ped, who, length_ms, at_ms: now_ms + START_DELAY_MS });
+    q.push(Req { ped, who, length_ms, at_ms: now_ms + START_DELAY_MS, step: Step::Start });
     PENDING.store(true, Ordering::Release);
     tracing::info!("intimacy[limp]: {who} {ped:#x} goes limp for {length_ms} ms");
 }
@@ -80,17 +99,25 @@ struct Context {
     reserved: [u32; 59],
 }
 
-/// Calls the wrapper of `n` with `args` (64-bit slots).
+/// Calls the wrapper of `n` with `args` (64-bit slots); returns result word 0 (`u64::MAX` = unwritten).
 ///
 /// # Safety
 /// Script thread, natives lock held, and `n` checked by [`verify`].
-unsafe fn call(n: Native, args: &[u64]) {
+unsafe fn call(n: Native, args: &[u64]) -> u64 {
     let mut a = Slots([0; 64]);
     a.0[..args.len()].copy_from_slice(args);
     let mut r = Slots([0; 64]);
+    r.0[0] = u64::MAX;
     let mut ctx = Context { args: a.0.as_mut_ptr(), result: r.0.as_mut_ptr(), count: args.len() as i32, reserved: [0; 59] };
     let f: unsafe extern "system" fn(*mut Context) = unsafe { std::mem::transmute(rva::base() + n.0) };
     unsafe { f(&mut ctx) };
+    r.0[0]
+}
+
+/// `IS_PED_RAGDOLL` (`None` = no answer).
+unsafe fn is_ragdoll(id: EntityRef16) -> Option<bool> {
+    let w = unsafe { call(IS_PED_RAGDOLL, &[id.0[0], id.0[1]]) };
+    (w != u64::MAX).then_some(w & 0xFF != 0)
 }
 
 /// Every wrapper holds its native's ID where `index.inc` says.
@@ -116,7 +143,7 @@ unsafe fn ref_of(ped: usize) -> Option<EntityRef16> {
     (id.0[0] != 0 || id.0[1] != 0).then_some(id)
 }
 
-/// Knocks out the queued peds whose time has come.
+/// Runs the queued limps whose time has come: knock out, end the knock-out, check they got up.
 ///
 /// # Safety
 /// Script thread, under `RVA_NATIVES_LOCK` (`undress::hook_unlock`).
@@ -129,7 +156,7 @@ pub(crate) unsafe fn pump_locked(now_ms: u64) {
         CHECKED.store(if verify() { 1 } else { 2 }, Ordering::Release);
     }
     let ok = CHECKED.load(Ordering::Acquire) == 1;
-    q.retain(|r| {
+    q.retain_mut(|r| {
         if !ok {
             return false;
         }
@@ -137,7 +164,9 @@ pub(crate) unsafe fn pump_locked(now_ms: u64) {
             return true;
         }
         let ped = r.ped;
-        if !rva::is_ped_live(ped) || rva::is_ped_dead_or_dying(ped) || rva::ped_current_vehicle(ped).is_some() {
+        if !rva::is_ped_live(ped) || rva::is_ped_dead_or_dying(ped)
+            || (r.step == Step::Start && rva::ped_current_vehicle(ped).is_some())
+        {
             tracing::info!("intimacy[limp]: {} {ped:#x} skipped (gone, dead or in a vehicle)", r.who);
             return false;
         }
@@ -145,13 +174,40 @@ pub(crate) unsafe fn pump_locked(now_ms: u64) {
             tracing::warn!("intimacy[limp]: no entity ref for {} {ped:#x}", r.who);
             return false;
         };
-        unsafe {
-            call(SET_PED_CAN_RAGDOLL, &[id.0[0], id.0[1], 1]);
-            call(TASK_KNOCKED_OUT, &[id.0[0], id.0[1], 0, 0]);
-            call(KNOCKED_OUT_SET_DURATION, &[id.0[0], id.0[1], r.length_ms]);
+        match r.step {
+            Step::Start => {
+                unsafe {
+                    call(SET_PED_CAN_RAGDOLL, &[id.0[0], id.0[1], 1]);
+                    call(TASK_KNOCKED_OUT, &[id.0[0], id.0[1], 0, 0]);
+                    call(KNOCKED_OUT_SET_DURATION, &[id.0[0], id.0[1], r.length_ms]);
+                }
+                tracing::info!("intimacy[limp]: {} {ped:#x} limp ({} ms)", r.who, r.length_ms);
+                r.step = Step::End;
+                r.at_ms = now_ms + r.length_ms;
+                true
+            }
+            Step::End => {
+                unsafe { call(REMOVE_KNOCKED_OUT_STATE, &[id.0[0], id.0[1]]) };
+                tracing::info!(
+                    "intimacy[limp]: {} {ped:#x} knock-out removed (ragdoll={:?})",
+                    r.who,
+                    unsafe { is_ragdoll(id) }
+                );
+                r.step = Step::Check;
+                r.at_ms = now_ms + STAND_UP_MS;
+                true
+            }
+            Step::Check => {
+                let down = unsafe { is_ragdoll(id) };
+                if down == Some(true) {
+                    let reset = unsafe { rva::clear_ped_tasks_immediately_real_locked(ped, true) };
+                    tracing::info!("intimacy[limp]: {} {ped:#x} still down after {STAND_UP_MS} ms -> tasks reset ({reset})", r.who);
+                } else {
+                    tracing::info!("intimacy[limp]: {} {ped:#x} up (ragdoll={down:?})", r.who);
+                }
+                false
+            }
         }
-        tracing::info!("intimacy[limp]: {} {ped:#x} limp ({} ms)", r.who, r.length_ms);
-        false
     });
     if q.is_empty() {
         PENDING.store(false, Ordering::Release);

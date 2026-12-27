@@ -16,6 +16,8 @@ pub(super) struct SceneEnd {
     quick_start: bool,
     npc_asked: bool,
     player_is_jason: bool,
+    /// A trio with your partner as the second guest (`partner_trio.rs`).
+    partner_trio: bool,
 }
 
 impl SceneEnd {
@@ -38,6 +40,7 @@ impl SceneEnd {
             quick_start: false,
             npc_asked: false,
             player_is_jason: false,
+            partner_trio: s.guests.is_some_and(|g| partner_trio::is_partner_guest(g.second.ped)),
         }
     }
 
@@ -105,6 +108,7 @@ impl SceneEnd {
                     arranged: self.arranged,
                     quick_start: self.quick_start,
                     npc_asked: self.npc_asked,
+                    partner_trio: self.partner_trio,
                 },
                 now,
             );

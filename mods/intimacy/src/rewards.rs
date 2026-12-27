@@ -242,6 +242,8 @@ pub struct Completion {
     pub quick_start: bool,
     /// Playing Lucia: a man walked up and asked her, and she accepted (`npc_sex.rs`).
     pub npc_asked: bool,
+    /// A trio with your partner as the second guest (`partner_trio.rs`): the guest pays the player.
+    pub partner_trio: bool,
 }
 
 /// A scene the player set up between the other protagonist and a third ped (Arrange hotkey).
@@ -317,6 +319,14 @@ pub fn scene_money(t: &Tuning, cut_tier: PayTier, c: &Completion, jitter: u64) -
         0 => Money::None,
         usd => Money::Earn(usd, title),
     };
+    // Partner threesome: the guest pays the player (`[threesome]`), instead of any other flow.
+    if c.partner_trio {
+        return if c.player_is_jason {
+            earn(t.threesome_jason_pay, "SHE PAID YOU BOTH")
+        } else {
+            earn(t.threesome_lucia_pay, "HE PAID YOU BOTH")
+        };
+    }
     if let Some(kind) = c.arranged {
         return match kind {
             ArrangeKind::JasonGivesLucia => earn(t.arrange_lucia_pay, "LUCIA'S CLIENT PAID"),
@@ -500,7 +510,23 @@ mod tests {
             arranged: None,
             quick_start: false,
             npc_asked: false,
+            partner_trio: false,
         }
+    }
+
+    #[test]
+    fn the_guest_pays_the_player_after_a_partner_threesome() {
+        use crate::bootycall::CompanionSource as Src;
+        let t = D;
+        // A flirt pickup: without the trio Jason pays her; with it she pays him.
+        let flirt = |jason| Completion { companion: Some(Src::Flirt), partner_trio: true, ..completion(jason) };
+        let Money::Earn(usd, "SHE PAID YOU BOTH") = scene_money(&t, PayTier::Off, &flirt(true), 9) else { panic!() };
+        assert!(usd >= t.threesome_jason_pay.0.saturating_sub(5) && usd <= t.threesome_jason_pay.1 + 30);
+        assert!(matches!(scene_money(&t, PayTier::Off, &flirt(false), 9), Money::Earn(_, "HE PAID YOU BOTH")));
+        let off = Tuning { threesome_jason_pay: (0, 0), ..t };
+        assert_eq!(scene_money(&off, PayTier::Off, &flirt(true), 9), Money::None, "0 turns it off");
+        let pair = Completion { partner_trio: false, ..flirt(true) };
+        assert!(matches!(scene_money(&t, PayTier::Off, &pair, 9), Money::Pay(_)), "a pair scene keeps its flow");
     }
 
     #[test]

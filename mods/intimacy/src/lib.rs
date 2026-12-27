@@ -164,6 +164,8 @@ pub mod addon_api;
 mod look_target;
 // KINOS: the context prompt row's buttons from intimacy-keys.ini. See `prompt_row.rs`.
 mod prompt_row;
+// KINOS: your partner as the second trio guest. See `partner_trio.rs`.
+mod partner_trio;
 // Fork: butt smack and oral sounds (see kino/mod.rs).
 mod kino;
 

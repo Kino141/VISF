@@ -42,6 +42,7 @@ pub(super) fn on_ambient_scene_ended(a0: usize, a1: usize, finished: bool, now: 
             arranged: Some(kind),
             quick_start: false,
             npc_asked: false,
+            partner_trio: false,
         },
         now,
     );

@@ -65,6 +65,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 |---|---|---|---|
 | `lib.rs` | `ambient_scene.rs` | Ambient NPC scenes (`npc_sex.rs`): start, tick, stop, speed ramp | `tick_frame` (`ambient_scene::frame`), `stop_scene` |
 | `lib.rs` | `getup.rs` | Finisher frame step; End Scene with finishers; ends the scene into the limp | `tick_frame` (`getup::scene_frame`, `getup::on_end_scene_pressed`) |
+| `bootycall.rs`, `scene_end.rs` | `partner_trio.rs` | Partner threesome: your partner nearby is the second trio guest when there is no second follower; Mod Settings > Threesome (`extra_switches.rs`); the guest pays after (`rewards.rs`, `Completion::partner_trio`) | `SceneGuests::from_followers` (`or_else`), `group_nearby`, `GuestId` fields `pub(crate)` |
 | `lib.rs` | `prompt_row.rs` | Context prompt row buttons (`pad_row_*` in `intimacy-keys.ini`): rewrites `prompt.rs` slots 6-8's native controls when rebound; VIP accept follows the secondary | `prompt.rs` `set_escort_prompts` / `set_vip_prompt` (sync loop); `lib.rs` VIP input |
 | `lib.rs` | `limp.rs` | After the finisher she (and he, when *His Limp Time* > 0) goes limp: `TASK_KNOCKED_OUT` called directly, IDs checked; queued by `finisher::queue_after_scene_anims`, run in `finisher::pump_script_thread_locked` | `mod limp;` |
 | `lib.rs` | `scene_end.rs` | Scene-end rewards (`rewards.rs`), panic after a random partner, Quick Start nudity | `stop_scene` (`SceneEnd::take / stop_ambient / prepare / keep_nude / finish`) |

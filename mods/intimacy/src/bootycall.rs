@@ -1333,8 +1333,9 @@ pub fn request_adopt_live_companion(ped: usize, display_name: &'static str, is_c
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GuestId {
     pub ped: usize,
-    handle: u32,
-    key: u64,
+    // KINOS: pub(crate) so `partner_trio.rs` can name the partner as a guest.
+    pub(crate) handle: u32,
+    pub(crate) key: u64,
     pub male: bool,
     pub name: &'static str,
 }
@@ -1457,6 +1458,13 @@ impl SceneGuests {
             let second = GuestId::ready(guest, pos)?;
             let anchor = trio_anchor(female, first.male, second.male)?;
             if first.ped == second.ped || first.handle == second.handle { return None; }
+            Some(Self { first, second, anchor, player, handle: entity_handle(player)? })
+        })
+        // KINOS: no second follower: your partner nearby is the second guest (`partner_trio.rs`).
+        .or_else(|| {
+            let second = crate::partner_trio::guest(player, pos, CRIB_PROMPT_DIST_M)?;
+            let anchor = trio_anchor(female, first.male, second.male)?;
+            (first.ped != second.ped).then_some(())?;
             Some(Self { first, second, anchor, player, handle: entity_handle(player)? })
         })
     }
@@ -3639,7 +3647,8 @@ unsafe fn pump_guest_locked(
                 return;
             }
             let actions_allowed = allow_partner_actions(partner_prompts_enabled(), Some(spec.model_key));
-            let group_nearby = actions_allowed && !other_guests.is_empty()
+            // KINOS: or your partner nearby (`partner_trio.rs`).
+            let group_nearby = actions_allowed && (!other_guests.is_empty() || crate::partner_trio::enabled())
                 && !phone_open && !modal_open && !scene_active && jason_veh.is_none()
                 && SceneGuests::from_followers(
                     player, ppos, st.owner_protagonist == ActiveProtagonist::Lucia, st, other_guests,

@@ -192,6 +192,12 @@ pub struct Tuning {
     pub npc_sex_prompt_secs: u64,
     /// What he pays Lucia when she accepts (scaled by scene time like every other payout).
     pub npc_sex_lucia_pay: (u32, u32),
+    // [threesome] (`partner_trio.rs`)
+    /// Your partner can join a flirted follower's scene (Spend Time > Trio).
+    pub threesome_enabled: bool,
+    /// What the guest pays the player after a finished threesome, playing Jason / Lucia.
+    pub threesome_jason_pay: (u32, u32),
+    pub threesome_lucia_pay: (u32, u32),
     // [sex_crowd]
     /// People within this many metres who can see a scene come over and cheer.
     pub crowd_radius_m: f32,
@@ -318,6 +324,9 @@ impl Tuning {
         npc_sex_knockdown_player: false,
         npc_sex_prompt_secs: 8,
         npc_sex_lucia_pay: (50, 150),
+        threesome_enabled: true,
+        threesome_jason_pay: (200, 500),
+        threesome_lucia_pay: (200, 500),
         crowd_radius_m: 25.0,
         crowd_watch_m: 3.5,
         crowd_max: 6,
@@ -389,6 +398,8 @@ impl Tuning {
         self.quick_lucia_pay = pay(self.quick_lucia_pay);
         self.quick_jason_pay = pay(self.quick_jason_pay);
         self.npc_sex_lucia_pay = pay(self.npc_sex_lucia_pay);
+        self.threesome_jason_pay = pay(self.threesome_jason_pay);
+        self.threesome_lucia_pay = pay(self.threesome_lucia_pay);
 
         self.slap_volume = self.slap_volume.clamp(0.0, 4.0);
         self.slap_min_gap_ms = self.slap_min_gap_ms.clamp(60, 2_000);
@@ -629,6 +640,12 @@ rows! {
     switch NS_DEEPTHROAT, "npc_sex", "deepthroat", "NPC Animation: Deepthroat", "", D.npc_sex_deepthroat;
     switch NS_PRONE, "npc_sex", "prone_bone", "NPC Animation: Prone Bone", "", D.npc_sex_prone_bone;
 
+    switch TRIO_ON, "threesome", "enabled", "Partner Threesome", "With your partner nearby, a flirted follower's Spend Time offers Trio: Jason gets two women, Lucia two men.", D.threesome_enabled;
+    slider TRIO_JASON_MIN, "threesome", "jason_pay_min", "Guest Pays Jason (min)", "What the guest pays you after a finished threesome as Jason.", 0, 10000, 10, USD, 1.0, D.threesome_jason_pay.0 as i32;
+    slider TRIO_JASON_MAX, "threesome", "jason_pay_max", "Guest Pays Jason (max)", "", 0, 10000, 10, USD, 1.0, D.threesome_jason_pay.1 as i32;
+    slider TRIO_LUCIA_MIN, "threesome", "lucia_pay_min", "Guest Pays Lucia (min)", "What the guest pays you after a finished threesome as Lucia.", 0, 10000, 10, USD, 1.0, D.threesome_lucia_pay.0 as i32;
+    slider TRIO_LUCIA_MAX, "threesome", "lucia_pay_max", "Guest Pays Lucia (max)", "", 0, 10000, 10, USD, 1.0, D.threesome_lucia_pay.1 as i32;
+
     slider CROWD_RADIUS, "sex_crowd", "radius_meters", "Crowd Radius", "People this close who can see a scene come over and cheer.", 5, 60, 1, M, 1.0, r(D.crowd_radius_m);
     slider CROWD_WATCH, "sex_crowd", "watch_meters", "Crowd Stands At", "How far from the pair they stand.", 200, 1000, 50, " cm", 100.0, pc(D.crowd_watch_m);
     slider CROWD_MAX, "sex_crowd", "max_people", "Crowd Size", "Most people in the crowd (0 = off).", 0, 16, 1, "", 1.0, D.crowd_max as i32;
@@ -657,6 +674,7 @@ fn tab(section: &str) -> &'static str {
         "witness" => "Witness",
         "npc_sex" => "NPC Sex",
         "sex_crowd" => "Sex Crowd",
+        "threesome" => "Threesome",
         _ => "Scene",
     }
 }
@@ -744,6 +762,11 @@ fn ms(s: &AtomicI32) -> u64 {
 fn usd(lo: &AtomicI32, hi: &AtomicI32) -> (u32, u32) {
     (v(lo).max(0) as u32, v(hi).max(0) as u32)
 }
+/// Mod Settings > Threesome > Partner Threesome (`partner_trio.rs`), without a full [`get`].
+pub fn threesome_enabled() -> bool {
+    on(&TRIO_ON)
+}
+
 fn on(s: &AtomicI32) -> bool {
     v(s) != 0
 }
@@ -855,6 +878,9 @@ pub fn get() -> Tuning {
         npc_sex_knockdown_player: on(&NS_KNOCKDOWN_PLAYER),
         npc_sex_prompt_secs: ms(&NS_PROMPT),
         npc_sex_lucia_pay: usd(&NS_PAY_MIN, &NS_PAY_MAX),
+        threesome_enabled: on(&TRIO_ON),
+        threesome_jason_pay: usd(&TRIO_JASON_MIN, &TRIO_JASON_MAX),
+        threesome_lucia_pay: usd(&TRIO_LUCIA_MIN, &TRIO_LUCIA_MAX),
         crowd_radius_m: f(&CROWD_RADIUS),
         crowd_watch_m: frac(&CROWD_WATCH),
         crowd_max: v(&CROWD_MAX).max(0) as u32,
