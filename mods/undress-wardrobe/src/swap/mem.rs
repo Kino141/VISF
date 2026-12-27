@@ -3,11 +3,14 @@
 //! own character-swap menu (12-07). Reviewed line by line before the port: no network, no processes, no registry.
 //! Reads of the game's memory that fail instead of faulting (as in the Vicky mod's playermodel.rs).
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn ReadProcessMemory(process: isize, address: *const u8, buffer: *mut u8, size: usize, read: *mut usize) -> i32;
     fn GetCurrentProcess() -> isize;
 }
+#[cfg(not(windows))] // KINOS: PengVIn (Linux) look-alikes, `win_compat.rs`.
+use crate::win_compat::{GetCurrentProcess, ReadProcessMemory};
 
 pub fn bytes(address: usize, out: &mut [u8]) -> bool {
     if address < 0x1_0000 {

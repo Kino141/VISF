@@ -31,3 +31,5 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"
+# KINOS: Win32 look-alikes for upstream files on PengVIn (`src/win_compat.rs`).
+visf-pengvin-addon = { path = "../../pengvin/addon" }

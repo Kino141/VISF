@@ -4,7 +4,8 @@
 //!
 //! - Modules: `GetModuleHandleA/W(null)` is the title, `("bbc_mods.dll")` the BBC Mods core
 //!   (`bbc-mods/libbbc_mods.so`); `GetProcAddress` looks symbols up in the core.
-//! - Memory: `ReadProcessMemory` is PengVIn's guarded read; `VirtualProtect` is `mprotect`
+//! - Memory: `ReadProcessMemory` is `process_vm_readv` on this process; `VirtualQuery` reads
+//!   `/proc/self/maps`; `VirtualProtect` is `mprotect`
 //!   (the old protection read from `/proc/self/maps`); `VirtualAlloc` is `mmap`;
 //!   `FlushInstructionCache` does nothing (x86-64 keeps code coherent).
 //! - Input: `GetAsyncKeyState` is PengVIn's key state (Win32 virtual-key codes); the window is
@@ -124,7 +125,8 @@ pub unsafe fn GetTickCount() -> u32 {
 // ---------------------------------------------------------------------------------------------
 // Memory
 
-/// Reads our own memory through PengVIn's guarded read (falls back to a page check + copy).
+/// Reads our own memory with `process_vm_readv` on this process: one syscall, and an unmapped
+/// or unreadable address fails (`EFAULT`) instead of faulting, as the Win32 call does.
 pub unsafe fn ReadProcessMemory(
     _process: HANDLE,
     src: *const c_void,
@@ -132,22 +134,23 @@ pub unsafe fn ReadProcessMemory(
     len: usize,
     read: *mut usize,
 ) -> BOOL {
-    let ok = len > 0
-        && (src as usize) >= 0x10000
-        && {
-            let out = unsafe { std::slice::from_raw_parts_mut(dst.cast::<u8>(), len) };
-            match crate::host() {
-                Some(h) => h.memory().read(src as usize, out),
-                None => protection(src as usize, len).is_some_and(|p| p & 1 != 0) && {
-                    unsafe { std::ptr::copy_nonoverlapping(src.cast::<u8>(), out.as_mut_ptr(), len) };
-                    true
-                },
-            }
-        };
+    let ok = len > 0 && (src as usize) >= 0x10000 && unsafe { read_own(src as usize, dst.cast(), len) };
     if !read.is_null() {
         unsafe { *read = if ok { len } else { 0 } };
     }
     ok as BOOL
+}
+
+/// `len` bytes at `src` into `dst`, all or nothing.
+///
+/// # Safety
+/// `dst` is writable for `len` bytes.
+pub unsafe fn read_own(src: usize, dst: *mut u8, len: usize) -> bool {
+    let local = libc::iovec { iov_base: dst.cast(), iov_len: len };
+    let remote = libc::iovec { iov_base: src as *mut c_void, iov_len: len };
+    // SAFETY: our own process; the kernel checks `remote` and writes only `local`.
+    let n = unsafe { libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0) };
+    n == len as isize
 }
 
 pub unsafe fn WriteProcessMemory(
@@ -216,6 +219,71 @@ fn to_prot(flags: PAGE_PROTECTION_FLAGS) -> i32 {
         PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY => libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
         _ => libc::PROT_NONE,
     }
+}
+
+/// `MEMORY_BASIC_INFORMATION` (x64 layout).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MEMORY_BASIC_INFORMATION {
+    pub BaseAddress: *mut c_void,
+    pub AllocationBase: *mut c_void,
+    pub AllocationProtect: u32,
+    pub PartitionId: u16,
+    pub RegionSize: usize,
+    pub State: u32,
+    pub Protect: u32,
+    pub Type: u32,
+}
+
+pub const MEM_FREE: u32 = 0x1_0000;
+pub const MEM_PRIVATE: u32 = 0x2_0000;
+
+/// The region holding `addr`, from `/proc/self/maps`: a mapping (`MEM_COMMIT`, its protection) or
+/// the gap between two (`MEM_FREE`). `info` may be the caller's own struct of the Win32 layout.
+/// Returns the bytes written (0 = failed), as the Win32 call does.
+pub unsafe fn VirtualQuery<T>(addr: *const c_void, info: *mut T, size: usize) -> usize {
+    const MBI: usize = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    if info.is_null() || size < MBI || std::mem::size_of::<T>() < MBI {
+        return 0;
+    }
+    let a = addr as usize;
+    let Ok(maps) = std::fs::read_to_string("/proc/self/maps") else { return 0 };
+    let mut gap_lo = 0usize;
+    let mut out = None;
+    for line in maps.lines() {
+        let mut it = line.split_whitespace();
+        let (Some(range), Some(perms)) = (it.next(), it.next()) else { continue };
+        let Some((lo, hi)) = range.split_once('-') else { continue };
+        let (Ok(lo), Ok(hi)) = (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16)) else { continue };
+        if a < lo {
+            out = Some((gap_lo, lo - gap_lo, MEM_FREE, PAGE_NOACCESS));
+            break;
+        }
+        if a < hi {
+            let p = perms.as_bytes();
+            let bits = (p.first() == Some(&b'r')) as i32
+                | ((p.get(1) == Some(&b'w')) as i32) << 1
+                | ((p.get(2) == Some(&b'x')) as i32) << 2;
+            out = Some((lo, hi - lo, MEM_COMMIT, to_page_flags(bits)));
+            break;
+        }
+        gap_lo = hi;
+    }
+    // Past the last mapping: free up to the top of user space.
+    let (base, len, state, protect) = out.unwrap_or((gap_lo, 0x7FFF_FFFF_F000usize.saturating_sub(gap_lo), MEM_FREE, PAGE_NOACCESS));
+    let mbi = MEMORY_BASIC_INFORMATION {
+        BaseAddress: base as *mut c_void,
+        AllocationBase: if state == MEM_FREE { std::ptr::null_mut() } else { base as *mut c_void },
+        AllocationProtect: protect,
+        PartitionId: 0,
+        RegionSize: len,
+        State: state,
+        Protect: protect,
+        Type: if state == MEM_FREE { 0 } else { MEM_PRIVATE },
+    };
+    // SAFETY: `info` holds at least a `MEMORY_BASIC_INFORMATION` (checked above).
+    unsafe { info.cast::<MEMORY_BASIC_INFORMATION>().write_unaligned(mbi) };
+    MBI
 }
 
 /// `mprotect` on the pages of `addr..addr+size`; `*old` gets their previous protection.
@@ -315,7 +383,15 @@ mod tests {
         let mut n = 0;
         let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), src.as_ptr().cast(), dst.as_mut_ptr().cast(), 8, &mut n) };
         assert!(ok == TRUE && n == 8 && dst == src);
+        let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+        assert!(unsafe { VirtualQuery(p, mbi.as_mut_ptr(), std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } > 0);
+        let mbi = unsafe { mbi.assume_init() };
+        assert_eq!(mbi.State, MEM_COMMIT);
+        assert!(mbi.BaseAddress as usize <= p as usize && p as usize - (mbi.BaseAddress as usize) < mbi.RegionSize);
         assert_eq!(unsafe { VirtualFree(p, 0, MEM_RELEASE) }, TRUE);
+        let mut low = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+        assert!(unsafe { VirtualQuery(0x1000 as *const c_void, low.as_mut_ptr(), std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } > 0);
+        assert_eq!(unsafe { low.assume_init() }.State, MEM_FREE);
     }
 
     #[test]

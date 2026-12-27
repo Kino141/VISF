@@ -171,6 +171,29 @@ fn detour_bridge(
     Ok(())
 }
 
+/// `bbc_mods::host::CallSiteFn` on PengVIn: the `E8 rel32` at `target` (whose bytes must be
+/// `old`) is pointed at a near relay `jmp [rip] -> hook`, as the Windows loader does.
+fn call_site_bridge(target: usize, old: &[u8; 5], hook: usize) -> Result<(), String> {
+    let h = host().ok_or("PengVIn host not initialized")?;
+    if old[0] != 0xE8 {
+        return Err(format!("call_site expected E8 opcode at {target:#x}"));
+    }
+    let mut cur = [0u8; 5];
+    if !h.memory().read(target, &mut cur) || &cur != old {
+        return Err(format!("call_site bytes differ at {target:#x}"));
+    }
+    // SAFETY: a 14-byte absolute jump to `hook`.
+    let relay = unsafe { h.hooks().alloc_near_stub(&abs_jump(hook)) }
+        .ok_or_else(|| format!("no near stub memory for the call site at {target:#x}"))?;
+    let rel = i32::try_from(relay as i64 - (target as i64 + 5))
+        .map_err(|_| format!("call_site relay {relay:#x} out of rel32 reach of {target:#x}"))?;
+    let mut call = [0xE8, 0, 0, 0, 0];
+    call[1..].copy_from_slice(&rel.to_le_bytes());
+    // SAFETY: the verified call instruction, before the title runs.
+    unsafe { platform::write_protected(target, &call) }
+        .map_err(|e| format!("call_site write at {target:#x} failed: {e}"))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Platform callbacks
 
@@ -383,10 +406,12 @@ impl NativeMod for Visf {
         );
 
         bbc_mods::host::set_detour(detour_bridge);
+        bbc_mods::host::set_call_site(call_site_bridge);
         match title_tls_index(&h) {
             Some(i) => bbc_mods::host::set_title_tls_index(i),
             None => tracing::warn!("VISF: title TLS index not found in the PE TLS directory"),
         }
+        undress_wardrobe::install(base); // as the Windows payload: before intimacy
         intimacy::install(base);
         bbc_mods::pause_entries::install(base);
         tracing::info!("VISF: initialized");

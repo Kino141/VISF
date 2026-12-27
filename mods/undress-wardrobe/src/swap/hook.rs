@@ -30,6 +30,7 @@ const PAGE_READWRITE: u32 = 0x04;
 const PAGE_EXECUTE_READ: u32 = 0x20;
 const PAGE_EXECUTE_READWRITE: u32 = 0x40;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn VirtualQuery(address: *const c_void, info: *mut MEMORY_BASIC_INFORMATION, size: usize) -> usize;
@@ -38,6 +39,8 @@ unsafe extern "system" {
     fn FlushInstructionCache(process: isize, address: *const c_void, size: usize) -> i32;
     fn GetCurrentProcess() -> isize;
 }
+#[cfg(not(windows))] // KINOS: PengVIn (Linux) look-alikes, `win_compat.rs`.
+use crate::win_compat::{FlushInstructionCache, GetCurrentProcess, VirtualAlloc, VirtualProtect, VirtualQuery};
 
 /// The general registers as the thunk saved them, lowest address first; `ret` is the return
 /// address on the stack.
@@ -56,7 +59,9 @@ pub struct Regs {
 }
 
 /// Called before the hooked code, with the saved registers.
-pub type Before = unsafe extern "C" fn(*mut Regs);
+// KINOS: `win64`, the convention the thunk calls with (`rcx` = the registers); the same as "C"
+// on Windows x64, and what PengVIn (Linux) needs.
+pub type Before = unsafe extern "win64" fn(*mut Regs);
 
 /// Whether `code` (5 bytes at address `site`) is `call target`.
 pub fn is_call_to(code: &[u8], site: usize, target: usize) -> bool {

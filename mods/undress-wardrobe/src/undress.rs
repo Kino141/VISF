@@ -403,10 +403,13 @@ fn nude_for(i: usize) -> &'static [(u32, u32)] {
     }
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
 }
+#[cfg(not(windows))] // KINOS: PengVIn (Linux) look-alikes, `win_compat.rs`.
+use crate::win_compat::GetCurrentThreadId;
 
 fn base() -> usize {
     BASE.load(Ordering::Relaxed)

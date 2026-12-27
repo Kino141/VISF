@@ -8,3 +8,7 @@ description = "Undress CLOTHES wheel tab, Character Swap (Lucia / Mandy / Vicki)
 [dependencies]
 bbc-mods = { path = "../.." }
 tracing = "0.1"
+
+# KINOS: Linux (PengVIn): Win32 look-alikes for the kernel32 calls (`src/win_compat.rs`).
+[target.'cfg(not(windows))'.dependencies]
+visf-pengvin-addon = { path = "../../pengvin/addon" }

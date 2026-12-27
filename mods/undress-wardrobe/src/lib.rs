@@ -5,6 +5,9 @@ pub mod swap;
 pub mod undress;
 pub mod undress_log;
 pub mod wardrobe;
+// KINOS: Win32 look-alikes on PengVIn (Linux).
+#[cfg(not(windows))]
+mod win_compat;
 
 /// Installs Undress, Character Swap, and the Mandy & Vicki Safehouse Wardrobe hooks.
 /// Must be called after `bbc_mods::host::set_detour` and `bbc_mods::host::set_title_tls_index`,

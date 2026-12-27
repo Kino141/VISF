@@ -95,12 +95,15 @@ static WRITTEN: AtomicU64 = AtomicU64::new(0);
 const MAX_LINES: u64 = 400_000;
 static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> isize;
     fn GetCurrentThreadId() -> u32;
     fn ReadProcessMemory(process: isize, address: *const u8, buffer: *mut u8, size: usize, read: *mut usize) -> i32;
 }
+#[cfg(not(windows))] // KINOS: PengVIn (Linux) look-alikes, `win_compat.rs`.
+use crate::win_compat::{GetCurrentProcess, GetCurrentThreadId, ReadProcessMemory};
 
 unsafe extern "C" {
     fn undress_stubs();
@@ -131,6 +134,10 @@ macro_rules! stubs {
         );
     };
 }
+// KINOS: Linux (PengVIn): in a shared library the stubs' `jmp [rip + UNDRESS_ORIGS]` needs the
+// table (and the stubs) local to it, not exported; Windows DLLs need nothing.
+#[cfg(not(windows))]
+std::arch::global_asm!(".hidden UNDRESS_ORIGS", ".hidden undress_stubs");
 stubs!(
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
     34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51
@@ -173,7 +180,8 @@ fn arg(v: u64) -> String {
     }
 }
 
-extern "C" fn probe_entry(id: u32, frame: *const u8) {
+// KINOS: `win64`: the stubs call it with `ecx` / `rdx` (the same as "C" on Windows x64).
+extern "win64" fn probe_entry(id: u32, frame: *const u8) {
     let id = id as usize;
     // Run 3 (helper-H): arm the script-command capture only on refreshes of the wheel's data root, and dump the
     // root/tile memory the script hands the UI, so the WeaponWheelRoot member layout and ItemSlots show up.

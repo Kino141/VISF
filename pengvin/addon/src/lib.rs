@@ -1,4 +1,5 @@
-//! Linux (PengVIn) glue for the separate BBC mods (Kino141 fork).
+//! Linux (PengVIn) glue for the separate BBC mods (Kino141 fork). Its [`win32`] look-alikes also
+//! serve the core's own crates (intimacy, undress-wardrobe) on Linux; they need no host.
 //!
 //! On Windows each mod is a `mods\*.dll` that `bbc_mods.dll` starts with `bbc_mod_init(base,
 //! tls_index)`, and it finds the core with `GetModuleHandleA("bbc_mods.dll")` +

@@ -23,6 +23,8 @@ doctest = false  # lib name equals the `bbc_mods` dependency
 [dependencies]
 bbc-mods = { path = ".." }
 intimacy = { path = "../mods/intimacy" }
+# The Undress tab, Character Swap and Mandy & Vicki wardrobe, as in the Windows `bbc_mods.dll`.
+undress-wardrobe = { path = "../mods/undress-wardrobe" }
 pengvin-mod = { git = "https://git.gtahub.st/Panzanella/PengVIn", rev = "bd66bedcb0c35edd55cee7e90a3a0a9e207dce47" }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

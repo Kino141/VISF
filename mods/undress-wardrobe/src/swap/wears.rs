@@ -236,13 +236,14 @@ fn local_player() -> u64 {
     mem::u64(at(LOCAL_PLAYER)).unwrap_or(0)
 }
 
-type DefaultLook = unsafe extern "C" fn(*mut u8, u32, u32);
-type LoadLook = unsafe extern "C" fn(*mut u8, u32, *const u8, u8);
+// KINOS: the game's routines are `win64` (the same as "C" on Windows x64; needed on PengVIn).
+type DefaultLook = unsafe extern "win64" fn(*mut u8, u32, u32);
+type LoadLook = unsafe extern "win64" fn(*mut u8, u32, *const u8, u8);
 type RequestLookAsync =
     unsafe extern "win64" fn(*mut u8, *const u32, *const u8, *const u32, u8, u8, u8, *const [u8; 16]);
 type OutfitDepHasSlot = unsafe extern "win64" fn(usize, u32) -> u8;
-type OutfitRecordOf = unsafe extern "C" fn(*const u8) -> u64;
-type Dress = unsafe extern "C" fn(u64, *const u8, u8, u64, *const u8, *const u8) -> u8;
+type OutfitRecordOf = unsafe extern "win64" fn(*const u8) -> u64;
+type Dress = unsafe extern "win64" fn(u64, *const u8, u8, u64, *const u8, *const u8) -> u8;
 
 #[repr(C, align(16))]
 struct AlignedZero16([u8; 16]);
@@ -927,11 +928,11 @@ fn look_pieces(asked: u64) -> Option<Pieces> {
             return pieces.clone();
         }
     }
-    type Alloc = unsafe extern "C" fn(*mut u32, *mut u8, u8);
-    type OnState = unsafe extern "C" fn(u32);
-    type AddLook = unsafe extern "C" fn(u32, *const u8, u8, u32) -> u8;
-    type Get = unsafe extern "C" fn(u32) -> u64;
-    type Lock = unsafe extern "C" fn(usize);
+    type Alloc = unsafe extern "win64" fn(*mut u32, *mut u8, u8);
+    type OnState = unsafe extern "win64" fn(u32);
+    type AddLook = unsafe extern "win64" fn(u32, *const u8, u8, u32) -> u8;
+    type Get = unsafe extern "win64" fn(u32) -> u64;
+    type Lock = unsafe extern "win64" fn(usize);
     // SAFETY: the game's routines (see playermodel.rs), with the arguments read for them.
     let (alloc, release, clear, add_look, get, lock, unlock): (Alloc, OnState, OnState, AddLook, Get, Lock, Lock) = unsafe {
         (
@@ -1023,7 +1024,7 @@ fn ready_early() {
 }
 
 /// Entry of the routine that dresses a ped that exists: `rcx` the ped, `rdx` the appearance.
-unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
+unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
     let regs = unsafe { &mut *regs };
     if regs.rcx < 0x1_0000 {
         return;
@@ -1060,7 +1061,7 @@ unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
 
 /// Before the dress call in the game's wrapper: a repeat of the last replaced request for the
 /// same ped within a second is answered "done" (`rax` = 1) and left out.
-unsafe extern "C" fn dress_called(regs: *mut Regs) {
+unsafe extern "win64" fn dress_called(regs: *mut Regs) {
     let regs = unsafe { &mut *regs };
     regs.rax = 0;
     if regs.rcx < 0x1_0000 {
@@ -1101,7 +1102,7 @@ unsafe extern "C" fn dress_called(regs: *mut Regs) {
 }
 
 /// Entry of the routine that builds a ped dressed: `ecx` the model number, `rdx` the appearance.
-unsafe extern "C" fn build_entered(regs: *mut Regs) {
+unsafe extern "win64" fn build_entered(regs: *mut Regs) {
     let regs = unsafe { &mut *regs };
     ready_early();
     let number = (regs.rcx as u32 & NO_MODEL) as usize;
@@ -1121,7 +1122,7 @@ unsafe extern "C" fn build_entered(regs: *mut Regs) {
 }
 
 /// Entry of the make-the-player routine (a session starts): the looks' files are asked for anew.
-unsafe extern "C" fn create_entered(_regs: *mut Regs) {
+unsafe extern "win64" fn create_entered(_regs: *mut Regs) {
     if IN_TICK.load(Relaxed) {
         return;
     }
@@ -1177,7 +1178,7 @@ static OUTFIT_DEP_SKIP_SAID: AtomicU64 = AtomicU64::new(0);
 /// freed in `[this+0xa0]` (checked via the module's own read-locked `IsSlotAllocated` `+0x23cd160`),
 /// skip the call (`regs.rax = 1`) instead of letting `+0x23cce3d` read the freed slot's `free_head`
 /// high-32 bits as a count and dereference `NULL` at `[slot+0x08]`.
-unsafe extern "C" fn remove_outfit_dep_entered(regs: *mut Regs) {
+unsafe extern "win64" fn remove_outfit_dep_entered(regs: *mut Regs) {
     let regs = unsafe { &mut *regs };
     regs.rax = 0;
     let module = regs.rcx as usize;
@@ -1274,7 +1275,7 @@ fn load_pack_for_lucia(pack: usize) -> bool {
 
 /// Before the game's every-frame removal of peds, on its own thread: acts on a change of a
 /// lead's character or look, or of the mod on/off.
-unsafe extern "C" fn tick(_regs: *mut Regs) {
+unsafe extern "win64" fn tick(_regs: *mut Regs) {
     if TICKS.fetch_add(1, Relaxed) == 0 {
         say(format_args!("the every-frame hook runs"));
     }
