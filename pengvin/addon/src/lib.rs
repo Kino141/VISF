@@ -22,6 +22,9 @@ use pengvin_mod::Host;
 
 pub mod win32;
 
+#[cfg(feature = "glibc-wrap")]
+pub mod glibc_compat;
+
 static HOST: OnceLock<Host> = OnceLock::new();
 
 /// This mod's PengVIn host (set by [`addon_mod!`] before the mod's init runs).

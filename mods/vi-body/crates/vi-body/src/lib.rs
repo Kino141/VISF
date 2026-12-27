@@ -563,10 +563,10 @@ fn init_logging() {
 /// - Drives smooth Left/Right slider scrubbing inside our native Wardrobe `"Body Studio"` tab.
 /// - Scans live Mandy/Vicky/Lucia/Jason peds every 150 ms (or immediately on slider/preset change)
 ///   and applies native morphs + refreshes the lock-free bone-sculpt table for worker threads.
-unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
+unsafe extern "win64" fn hook_scr_update_all(ins_count: u32) {
     let orig = ORIG_SCR_UPDATE_ALL.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(u32) = unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(orig) };
         unsafe { f(ins_count) };
     }
 
@@ -1462,6 +1462,10 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         kino::refresh(&live_peds.iter().filter_map(|r| r.story_slot.map(|s| (s, r.ped))).collect::<Vec<_>>()); // fork
     }
 }
+
+// KINOS: Linux (PengVIn): `<title.mods>/vi-body/libvi_body.so`, started after the core.
+#[cfg(not(windows))]
+pengvin_addon::addon_mod!("vi-body", bbc_mod_init);
 
 /// Entry point invoked automatically by `xinput1_4.dll` right before the game's `mainCRTStartup`.
 #[unsafe(no_mangle)]

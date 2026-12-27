@@ -15,4 +15,8 @@ name = "pengvin_addon"
 pengvin-mod = { git = "https://git.gtahub.st/Panzanella/PengVIn", rev = "bd66bedcb0c35edd55cee7e90a3a0a9e207dce47" }
 libc = "0.2"
 
+[features]
+# `__wrap_acosf` / `asinf` / `atan2f` for a mod whose build.rs wraps those (see src/glibc_compat.rs).
+glibc-wrap = []
+
 [workspace]

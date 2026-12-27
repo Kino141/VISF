@@ -108,6 +108,15 @@ static SAVE_LOAD_STATE: Mutex<SaveLoadAccessoryState> = Mutex::new(SaveLoadAcces
     pieces: Vec::new(),
 });
 
+// KINOS: Linux (PengVIn): the stubs' `jmp [rip + VI_ACC_GUARD_ORIG_*]` needs those statics (and
+// the stubs) local to the shared library, not exported; Windows DLLs need nothing.
+#[cfg(not(windows))]
+std::arch::global_asm!(
+    ".hidden VI_ACC_GUARD_ORIG_REQ_ATTACH", ".hidden VI_ACC_GUARD_ORIG_REQ_APPLY",
+    ".hidden vi_acc_guard_req_attach_stub", ".hidden vi_acc_guard_req_apply_stub",
+    ".hidden vi_acc_guard_req_remove_shim",
+);
+
 unsafe extern "C" {
     fn vi_acc_guard_req_attach_stub();
     fn vi_acc_guard_req_apply_stub();

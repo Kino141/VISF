@@ -1,0 +1,8 @@
+name = "VI-Body"
+version = "1.5.5"
+author = "BBC Mods (Linux build: Kino141)"
+description = "Body sliders, OBody-style presets, skin details, face sliders and the Wardrobe Studio. Needs BBC Mods (VISF). Presets: mods/body_studio next to the game."
+library = "libvi_body.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"

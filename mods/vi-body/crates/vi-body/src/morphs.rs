@@ -256,7 +256,7 @@ pub fn apply_morphs_to_ped_by_gender(ped: usize, is_male: bool, preset: &BodyPre
     let Some(ped_handle) = (unsafe { rd::<u32>(ped + rva::ENT_HANDLE_OFF) }) else {
         return (false, false);
     };
-    let get_ent_tbl: unsafe extern "system" fn(u32) -> usize =
+    let get_ent_tbl: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + RVA_GET_ENT_TBL) };
     let ent_tbl = unsafe { get_ent_tbl(ped_handle) };
     if !is_valid_ptr(ent_tbl) {
@@ -269,7 +269,7 @@ pub fn apply_morphs_to_ped_by_gender(ped: usize, is_male: bool, preset: &BodyPre
     // 1. Expression store (`expr_comp + 0xA8`, `0x144F82240(store, (0x833288fb << 32) | hash, f32, 2)`).
     if let Some(idx) = unsafe { rd::<u8>(b + RVA_EXPR_COMP_IDX) } {
         if let Some(expr_comp) = lookup_ent_component(ent_tbl, idx) {
-            let set_expr: unsafe extern "system" fn(usize, u64, f32, u32) =
+            let set_expr: unsafe extern "win64" fn(usize, u64, f32, u32) =
                 unsafe { std::mem::transmute(b + RVA_SET_EXPR_FLOAT) };
             let store = expr_comp + 0xA8;
             for ch in NATIVE_MORPH_CHANNELS {
@@ -292,7 +292,7 @@ pub fn apply_morphs_to_ped_by_gender(ped: usize, is_male: bool, preset: &BodyPre
 
     // 2. Female / Male Body_Shapes rig inputs (`0x144F95310(rig_comp, rig_hash, f32)`).
     if let Some(rig_comp) = rig_component(ent_tbl) {
-        let set_rig: unsafe extern "system" fn(usize, u32, f32) =
+        let set_rig: unsafe extern "win64" fn(usize, u32, f32) =
             unsafe { std::mem::transmute(b + RVA_SET_RIG_FLOAT) };
         for ch in NATIVE_MORPH_CHANNELS {
             if (is_male && !ch.male) || (!is_male && !ch.female) {
@@ -338,7 +338,7 @@ pub fn restore_vanilla_bodyshape(ped: usize, handle: u32) -> bool {
     }
     // 0x141183650 returns early without an expression component and dereferences
     // the rig holder via 0x144DB7870. Neither is guaranteed during an outfit swap.
-    let get_table: unsafe extern "system" fn(u32) -> usize =
+    let get_table: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + RVA_GET_ENT_TBL) };
     let table = unsafe { get_table(handle) };
     if !is_valid_ptr(table)
@@ -348,7 +348,7 @@ pub fn restore_vanilla_bodyshape(ped: usize, handle: u32) -> bool {
     {
         return false;
     }
-    let write_stock_floats: unsafe extern "system" fn(usize) =
+    let write_stock_floats: unsafe extern "win64" fn(usize) =
         unsafe { std::mem::transmute(b + RVA_APPLY_BODYSHAPE_FLOATS) };
     unsafe { write_stock_floats(cloth) };
     true
@@ -367,8 +367,8 @@ pub fn is_shop_preview(
 
 /// Post-hook on `0x141182D30(ped_cloth_comp, apply_shapes)`: lets the Xbox title apply the character's
 /// stock baseline shape first, then overlays any active Body Studio or OBody preset (story or ambient NPC).
-unsafe extern "system" fn hook_apply_bodyshape(ped_cloth_comp: usize, apply_shapes: u32) {
-    type Orig = unsafe extern "system" fn(usize, u32);
+unsafe extern "win64" fn hook_apply_bodyshape(ped_cloth_comp: usize, apply_shapes: u32) {
+    type Orig = unsafe extern "win64" fn(usize, u32);
     let orig: Orig = unsafe { std::mem::transmute(ORIG_APPLY_BODYSHAPE.load(Ordering::Acquire)) };
     unsafe { orig(ped_cloth_comp, apply_shapes) };
 
@@ -429,13 +429,13 @@ unsafe extern "system" fn hook_apply_bodyshape(ped_cloth_comp: usize, apply_shap
 }
 
 /// Hook on `0x143E495E0(variant, piece_id, bodytype_tag, store)` for native normal/cavity map definition.
-unsafe extern "system" fn hook_lookup_flex31266(
+unsafe extern "win64" fn hook_lookup_flex31266(
     variant: u32,
     piece_id: u32,
     bodytype_tag: u32,
     store: u32,
 ) -> usize {
-    type Orig = unsafe extern "system" fn(u32, u32, u32, u32) -> usize;
+    type Orig = unsafe extern "win64" fn(u32, u32, u32, u32) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_LOOKUP_FLEX31266.load(Ordering::Acquire)) };
 
     if !state::is_enabled() {

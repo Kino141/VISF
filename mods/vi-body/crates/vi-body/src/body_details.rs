@@ -903,9 +903,9 @@ pub(crate) fn read_live_skin_chromo(tone_hash: u32) -> Option<[f32; 3]> {
     if b == 0 || tone_hash == 0 {
         return None;
     }
-    let lookup_tone: unsafe extern "system" fn(u32) -> usize =
+    let lookup_tone: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + rva::RVA_LOOKUP_SKIN_TONE_RECORD) };
-    let lookup_base: unsafe extern "system" fn(u32) -> usize =
+    let lookup_base: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + rva::RVA_LOOKUP_SKIN_BASE_RECORD) };
     let tone_ptr = unsafe { lookup_tone(tone_hash) };
     if !is_valid_ptr(tone_ptr) {
@@ -1379,7 +1379,7 @@ fn append_swapped_face_carrier_overlays(
 }
 
 // --- Hook 1: StreamSkinOverlayBatch (`0x0278_AA20`) ---
-unsafe extern "system" fn hook_stream_skin_ov_batch(
+unsafe extern "win64" fn hook_stream_skin_ov_batch(
     a1: usize,
     item_hash: u32,
     presets: *const SliceU32,
@@ -1392,7 +1392,7 @@ unsafe extern "system" fn hook_stream_skin_ov_batch(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(
+    let orig: unsafe extern "win64" fn(
         usize,
         u32,
         *const SliceU32,
@@ -1466,12 +1466,12 @@ unsafe extern "system" fn hook_stream_skin_ov_batch(
 }
 
 // --- Hook 2: CollectSkinOverlays (`0x027B_EDF0`) ---
-unsafe extern "system" fn hook_collect_skin_overlays(out_ped_data: usize, rdx: usize, ped_var: usize) {
+unsafe extern "win64" fn hook_collect_skin_overlays(out_ped_data: usize, rdx: usize, ped_var: usize) {
     let orig_addr = ORIG_COLLECT_SKIN_OVERLAYS.load(Ordering::Acquire);
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize, usize, usize) =
+    let orig: unsafe extern "win64" fn(usize, usize, usize) =
         unsafe { std::mem::transmute(orig_addr) };
 
     let identified = identify_slot_from_ped_var(ped_var);
@@ -1497,12 +1497,12 @@ unsafe extern "system" fn hook_collect_skin_overlays(out_ped_data: usize, rdx: u
 // `0x0D6D_E047` `CSkinTone` hash into `[out_obj + 0x2D4]`, which `UpdatePedRenderState` (`0x1435B5866`)
 // resolves via `LookupSkinToneIndex` (`0x1427BE610`, hash map `0x14A9D61E0`) into `[ped_render_ext + 0x184]`
 // to select the GPU `skinalbedolut` base chromophore for Mode 4/5 overlays.
-unsafe extern "system" fn hook_collect_skin_overlays_alt(out_obj: usize, ped_var: usize) {
+unsafe extern "win64" fn hook_collect_skin_overlays_alt(out_obj: usize, ped_var: usize) {
     let orig_addr = ORIG_COLLECT_SKIN_OVERLAYS_ALT.load(Ordering::Acquire);
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize, usize) = unsafe { std::mem::transmute(orig_addr) };
+    let orig: unsafe extern "win64" fn(usize, usize) = unsafe { std::mem::transmute(orig_addr) };
 
     let identified = identify_slot_from_ped_var(ped_var);
     let next_slot = identified.map(|s| slot_idx(s) as u8).unwrap_or(u8::MAX);
@@ -1689,7 +1689,7 @@ unsafe fn merge_overlay_arrays(
 }
 
 // --- Hook 3: BuildSkinOverlays (`0x027B_F6C0`) ---
-unsafe extern "system" fn hook_build_skin_overlays(
+unsafe extern "win64" fn hook_build_skin_overlays(
     groups: *const AtArrU32,
     group_ops: *const AtArrI32,
     presets: *const AtArrU32,
@@ -1702,7 +1702,7 @@ unsafe extern "system" fn hook_build_skin_overlays(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(
+    let orig: unsafe extern "win64" fn(
         *const AtArrU32,
         *const AtArrI32,
         *const AtArrU32,
@@ -1768,7 +1768,7 @@ unsafe extern "system" fn hook_build_skin_overlays(
 }
 
 // --- Hook 5: BuildSkinOverlaysAlt (`0x00FA_1B30`) ---
-unsafe extern "system" fn hook_build_skin_overlays_alt(
+unsafe extern "win64" fn hook_build_skin_overlays_alt(
     groups: *const AtArrU32,
     group_ops: *const AtArrI32,
     presets: *const AtArrU32,
@@ -1779,7 +1779,7 @@ unsafe extern "system" fn hook_build_skin_overlays_alt(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(
+    let orig: unsafe extern "win64" fn(
         *const AtArrU32,
         *const AtArrI32,
         *const AtArrU32,
@@ -1847,12 +1847,12 @@ unsafe extern "system" fn hook_build_skin_overlays_alt(
 // Reserves 1 extra 32-byte Mode 4 record in the GPU overlay constant buffer header for zones
 // affected by an active swapped-face Mode 4 skin-tone tint (`zone == 0`, and `zone == 1 | 2`
 // when `apply_to_body` is true), shifting all subsequent mode offsets (`hdr[4..=9]`) by +32.
-unsafe extern "system" fn hook_calc_overlay_layout(builder: usize, hdr_out: *mut [u32; 10]) -> u32 {
+unsafe extern "win64" fn hook_calc_overlay_layout(builder: usize, hdr_out: *mut [u32; 10]) -> u32 {
     let orig_addr = ORIG_CALC_OVERLAY_BUF_LAYOUT.load(Ordering::Acquire);
     if orig_addr == 0 {
         return 0;
     }
-    let orig: unsafe extern "system" fn(usize, *mut [u32; 10]) -> u32 =
+    let orig: unsafe extern "win64" fn(usize, *mut [u32; 10]) -> u32 =
         unsafe { std::mem::transmute(orig_addr) };
 
     let total = unsafe { orig(builder, hdr_out) };
@@ -1887,7 +1887,7 @@ unsafe extern "system" fn hook_calc_overlay_layout(builder: usize, hdr_out: *mut
 //    (`swapped_face_mode4_tint`), appends the 1 synthetic full-skin (`mask_handle = 0`) 32-byte
 //    Mode 4 record reserved by `hook_calc_overlay_layout` so Head (+ matched Upper/Lower) recolors
 //    cleanly through native GPU `skinalbedolut` without touching normals, pores, or beard stubble.
-unsafe extern "system" fn hook_pack_mode4_overlays(
+unsafe extern "win64" fn hook_pack_mode4_overlays(
     builder: usize,
     out_buf: *mut u8,
     offset_u16: u32,
@@ -1897,7 +1897,7 @@ unsafe extern "system" fn hook_pack_mode4_overlays(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize, *mut u8, u32, usize) =
+    let orig: unsafe extern "win64" fn(usize, *mut u8, u32, usize) =
         unsafe { std::mem::transmute(orig_addr) };
 
     unsafe { orig(builder, out_buf, offset_u16, tex_table) };
@@ -2033,7 +2033,7 @@ unsafe extern "system" fn hook_pack_mode4_overlays(
 // `game-mandy-areola`, etc.) 100% intact (exact mask, tile, UV offset, size, and shape) and ONLY
 // clamps negative `delta_melanin_blend` when a custom skin shade/tone with `melanin_blend > 0.05`
 // is active so areolae never blow out to neon orange.
-unsafe extern "system" fn hook_pack_mode5_overlays(
+unsafe extern "win64" fn hook_pack_mode5_overlays(
     builder: usize,
     out_buf: *mut u8,
     offset_u16: u32,
@@ -2043,7 +2043,7 @@ unsafe extern "system" fn hook_pack_mode5_overlays(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize, *mut u8, u32, usize) =
+    let orig: unsafe extern "win64" fn(usize, *mut u8, u32, usize) =
         unsafe { std::mem::transmute(orig_addr) };
 
     unsafe { orig(builder, out_buf, offset_u16, tex_table) };
@@ -2139,7 +2139,7 @@ unsafe extern "system" fn hook_pack_mode5_overlays(
 //   +0x28 f32 tile_scale   (`1.0`)
 //   +0x2C f32 mask_scale   (`1.0`)
 // Affects ONLY `ped_standard_skin` / `ped_standard_head` (never clothes, hair, or skin albedo).
-unsafe extern "system" fn hook_pack_mode7_overlays(
+unsafe extern "win64" fn hook_pack_mode7_overlays(
     builder: usize,
     out_buf: *mut u8,
     offset_packed: u32,
@@ -2149,7 +2149,7 @@ unsafe extern "system" fn hook_pack_mode7_overlays(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize, *mut u8, u32, usize) =
+    let orig: unsafe extern "win64" fn(usize, *mut u8, u32, usize) =
         unsafe { std::mem::transmute(orig_addr) };
 
     unsafe { orig(builder, out_buf, offset_packed, tex_table) };
@@ -2346,7 +2346,7 @@ fn lookup_texture_by_hash(hash: u64) -> (usize, u32) {
     if b == 0 || hash == 0 {
         return (0, 0);
     }
-    let f: unsafe extern "system" fn(u64) -> usize =
+    let f: unsafe extern "win64" fn(u64) -> usize =
         unsafe { std::mem::transmute(b + rva::RVA_LOOKUP_TEXTURE_BY_HASH) };
     let ptr = unsafe { f(hash) };
     if is_valid_ptr(ptr) {
@@ -2506,7 +2506,7 @@ pub fn lookup_retail_deco_zone(deco_hash: u32) -> Option<DecoTattooZone> {
         return None;
     }
     let orig_find = ORIG_FIND_PED_DECORATION.load(Ordering::Acquire);
-    let find_fn: unsafe extern "system" fn(u32, usize, u32) -> usize = if orig_find != 0 {
+    let find_fn: unsafe extern "win64" fn(u32, usize, u32) -> usize = if orig_find != 0 {
         unsafe { std::mem::transmute(orig_find) }
     } else {
         unsafe { std::mem::transmute(b + rva::RVA_FIND_PED_DECORATION) }
@@ -2524,7 +2524,7 @@ pub fn lookup_retail_deco_zone(deco_hash: u32) -> Option<DecoTattooZone> {
     let set_count = unsafe { rd::<u32>(store + 0x1C) }.unwrap_or(0);
     let set_arr = unsafe { rd::<usize>(store + 0x20) }.unwrap_or(0);
     if set_count > 0 && is_valid_ptr(set_arr) && count > 0 && is_valid_ptr(arr) {
-        let find_set: unsafe extern "system" fn(u32, usize, u32) -> usize =
+        let find_set: unsafe extern "win64" fn(u32, usize, u32) -> usize =
             unsafe { std::mem::transmute(b + 0x025D_C970) };
         let set_ptr = unsafe { find_set(set_count, set_arr, deco_hash) };
         if is_valid_ptr(set_ptr) {
@@ -2568,7 +2568,7 @@ pub fn lookup_retail_deco_category(deco_hash: u32) -> Option<u32> {
         return None;
     }
     let orig_find = ORIG_FIND_PED_DECORATION.load(Ordering::Acquire);
-    let find_fn: unsafe extern "system" fn(u32, usize, u32) -> usize = if orig_find != 0 {
+    let find_fn: unsafe extern "win64" fn(u32, usize, u32) -> usize = if orig_find != 0 {
         unsafe { std::mem::transmute(orig_find) }
     } else {
         unsafe { std::mem::transmute(b + rva::RVA_FIND_PED_DECORATION) }
@@ -2586,7 +2586,7 @@ pub fn lookup_retail_deco_category(deco_hash: u32) -> Option<u32> {
     let set_count = unsafe { rd::<u32>(store + 0x1C) }.unwrap_or(0);
     let set_arr = unsafe { rd::<usize>(store + 0x20) }.unwrap_or(0);
     if set_count > 0 && is_valid_ptr(set_arr) && count > 0 && is_valid_ptr(arr) {
-        let find_set: unsafe extern "system" fn(u32, usize, u32) -> usize =
+        let find_set: unsafe extern "win64" fn(u32, usize, u32) -> usize =
             unsafe { std::mem::transmute(b + 0x025D_C970) };
         let set_ptr = unsafe { find_set(set_count, set_arr, deco_hash) };
         if is_valid_ptr(set_ptr) {
@@ -2881,7 +2881,7 @@ fn prepare_facepaint_dec(si: usize, store_count: u32, store_arr: usize) -> usize
 }
 
 // --- Hook 10: CollectPedDecorations (`0x0278_EF10`) ---
-unsafe extern "system" fn hook_collect_ped_decorations(
+unsafe extern "win64" fn hook_collect_ped_decorations(
     dec_hashes: *mut AtArrMutU32,
     dec_opacities: *mut AtArrMutF32,
     flag: u32,
@@ -2892,7 +2892,7 @@ unsafe extern "system" fn hook_collect_ped_decorations(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(*mut AtArrMutU32, *mut AtArrMutF32, u32, u32, u32) =
+    let orig: unsafe extern "win64" fn(*mut AtArrMutU32, *mut AtArrMutF32, u32, u32, u32) =
         unsafe { std::mem::transmute(orig_addr) };
 
     unsafe { orig(dec_hashes, dec_opacities, flag, item_hash, variant) };
@@ -2948,7 +2948,7 @@ unsafe extern "system" fn hook_collect_ped_decorations(
 }
 
 // --- Hook 11: FindPedDecoration (`0x025D_C910`) ---
-unsafe extern "system" fn hook_find_ped_decoration(
+unsafe extern "win64" fn hook_find_ped_decoration(
     count: u32,
     arr: usize,
     hash: u32,
@@ -2966,7 +2966,7 @@ unsafe extern "system" fn hook_find_ped_decoration(
     if orig_addr == 0 {
         return 0;
     }
-    let orig: unsafe extern "system" fn(u32, usize, u32) -> usize =
+    let orig: unsafe extern "win64" fn(u32, usize, u32) -> usize =
         unsafe { std::mem::transmute(orig_addr) };
     let res = unsafe { orig(count, arr, hash) };
     if res != 0 {
@@ -2976,7 +2976,7 @@ unsafe extern "system" fn hook_find_ped_decoration(
 }
 
 // --- Hook 12: CanSkipDecoBake (`0x00C8_E6B0`) ---
-unsafe extern "system" fn hook_can_skip_deco_bake(dec: usize) -> u8 {
+unsafe extern "win64" fn hook_can_skip_deco_bake(dec: usize) -> u8 {
     if is_our_facepaint_dec(dec) {
         return 0;
     }
@@ -2984,7 +2984,7 @@ unsafe extern "system" fn hook_can_skip_deco_bake(dec: usize) -> u8 {
     if orig_addr == 0 {
         return 0;
     }
-    let orig: unsafe extern "system" fn(usize) -> u8 = unsafe { std::mem::transmute(orig_addr) };
+    let orig: unsafe extern "win64" fn(usize) -> u8 = unsafe { std::mem::transmute(orig_addr) };
     unsafe { orig(dec) }
 }
 
@@ -2992,7 +2992,7 @@ unsafe extern "system" fn hook_can_skip_deco_bake(dec: usize) -> u8 {
 // Rotates our Facepaint `CPedDecoration` to the FIRST slot of the `heads` (`0x378AD10C`) group
 // in `ped_comp + 0x120` while forcing its external opacity weight to `1.0f32` (since opacity is
 // baked into `layer +0xD4`) and preserving exact relative order of all native makeup layers.
-unsafe extern "system" fn hook_ped_deco_compose(
+unsafe extern "win64" fn hook_ped_deco_compose(
     mgr: usize,
     out_list: usize,
     decs: *const SlicePtr,
@@ -3003,7 +3003,7 @@ unsafe extern "system" fn hook_ped_deco_compose(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize, usize, *const SlicePtr, *const SliceF32, u32) =
+    let orig: unsafe extern "win64" fn(usize, usize, *const SlicePtr, *const SliceF32, u32) =
         unsafe { std::mem::transmute(orig_addr) };
 
     if !decs.is_null() && !ops.is_null() {
@@ -3107,7 +3107,7 @@ unsafe extern "system" fn hook_ped_deco_compose(
 // via `GetItemTagHashes`, resolves `CPedDecoration*` via `0x1437437D0` -> `FindPedDecoration`,
 // allocates `ped_deco_rt_comp` even with 0 retail makeup, and calls `SubmitPedDecorations` ->
 // `EnqueueDecoBake` -> `UpdateDecoJobs` -> `RenderDecorationBlend`).
-unsafe extern "system" fn hook_apply_ped_decorations(
+unsafe extern "win64" fn hook_apply_ped_decorations(
     comp_ctx: usize,
     ped_var: usize,
     flag: u32,
@@ -3116,7 +3116,7 @@ unsafe extern "system" fn hook_apply_ped_decorations(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize, usize, u32) =
+    let orig: unsafe extern "win64" fn(usize, usize, u32) =
         unsafe { std::mem::transmute(orig_addr) };
 
     let prev_slot = CURRENT_DECO_APPLY_SLOT.with(|c| c.get());
@@ -3155,7 +3155,7 @@ unsafe extern "system" fn hook_apply_ped_decorations(
 // Called inside `ApplyPedDecorations` (`0x1437453F2`) for each worn piece with `tag_hash == 0xD9F1087B`.
 // Injects `FACEPAINT_DEC_HASH[si]` once per ped onto that character's body piece so the Xbox title natively
 // submits our facepaint through `0x1437437D0` -> `SubmitPedDecorations` -> `EnqueueDecoBake` -> GPU!
-unsafe extern "system" fn hook_get_item_tag_hashes(
+unsafe extern "win64" fn hook_get_item_tag_hashes(
     tbl_idx: u32,
     item_hash: u32,
     tag_hash: u32,
@@ -3165,7 +3165,7 @@ unsafe extern "system" fn hook_get_item_tag_hashes(
     if orig_addr == 0 {
         return 0;
     }
-    let orig: unsafe extern "system" fn(u32, u32, u32, *mut AtArrMutU32) -> u8 =
+    let orig: unsafe extern "win64" fn(u32, u32, u32, *mut AtArrMutU32) -> u8 =
         unsafe { std::mem::transmute(orig_addr) };
 
     let ret = unsafe { orig(tbl_idx, item_hash, tag_hash, out_hashes) };
@@ -3236,7 +3236,7 @@ fn reorder_bake_entries_layer0(entries: &mut [DecoEntry16]) -> Option<usize> {
 // Guarantees our Facepaint `CPedDecoration` is Layer 0 (`index 0`) in BOTH `decs_span` (`r8`,
 // copied into `[req + 0x118]` for multi-deco merge `0x140EFAD30`) AND `streamed_list` (`a10`,
 // copied into `[req + 0x10]`), with external opacity forced to `1.0f32`.
-unsafe extern "system" fn hook_enqueue_deco_bake(
+unsafe extern "win64" fn hook_enqueue_deco_bake(
     mgr: usize,
     uid_ptr: usize,
     decs_span: *const DecoEntrySpan,
@@ -3252,7 +3252,7 @@ unsafe extern "system" fn hook_enqueue_deco_bake(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(
+    let orig: unsafe extern "win64" fn(
         usize,
         usize,
         *const DecoEntrySpan,
@@ -3399,12 +3399,12 @@ fn deco_mgr_bucket_counts(mgr: usize) -> [u32; 5] {
 // pending `0x158`-byte bake request contains our Facepaint `CPedDecoration*`, proving immediately
 // whether texture streaming (`0x1425DBF90`), RT validation (`0x14023159A`), and GPU job emission
 // succeeded or stalled!
-unsafe extern "system" fn hook_update_deco_jobs(mgr: usize) {
+unsafe extern "win64" fn hook_update_deco_jobs(mgr: usize) {
     let orig_addr = ORIG_UPDATE_DECO_JOBS.load(Ordering::Acquire);
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
+    let orig: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
 
     let before = find_fp_in_mgr_requests(mgr);
     let b_before = if before.is_some() {
@@ -3434,12 +3434,12 @@ unsafe extern "system" fn hook_update_deco_jobs(mgr: usize) {
 // Patches exact linear RGB into `colours[1]` (`+0x70/+0x74/+0x78`) of our Facepaint GPU layers
 // (bypassing `0x140231120`'s HSVA-to-RGB + `0.1f` low-colour scaling) and zeroes the temporary
 // `const_extra[2..3]` (`+0x34/+0x44`) payload fields before GPU dispatch.
-unsafe extern "system" fn hook_render_decoration_blend(mgr: usize) {
+unsafe extern "win64" fn hook_render_decoration_blend(mgr: usize) {
     let orig_addr = ORIG_RENDER_DECORATION_BLEND.load(Ordering::Acquire);
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
+    let orig: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
 
     if is_valid_ptr(mgr) {
         const BUCKET_OFFS: [usize; 5] = [0x30, 0x40, 0x50, 0x60, 0x70];
@@ -3538,12 +3538,12 @@ unsafe extern "system" fn hook_render_decoration_blend(mgr: usize) {
 //   per zone by `0x144E2FE72`: Head `0x12344CC7`, Upper `0xB1120E8A`, Lower `0xF2A28DAC`),
 //   pore-smoothing (`1 - min(0.8, v34)`), and `mrt2.w` glistening sweat clearcoat sheen.
 // At `body_sweat == 0%` we touch nothing, so natural gameplay sweat & drying resume immediately.
-unsafe extern "system" fn hook_update_ped_shader_instance(owner: usize, ped: usize) -> usize {
+unsafe extern "win64" fn hook_update_ped_shader_instance(owner: usize, ped: usize) -> usize {
     let orig_addr = ORIG_UPDATE_PED_SHADER_INSTANCE.load(Ordering::Acquire);
     if orig_addr == 0 {
         return 0;
     }
-    let orig: unsafe extern "system" fn(usize, usize) -> usize =
+    let orig: unsafe extern "win64" fn(usize, usize) -> usize =
         unsafe { std::mem::transmute(orig_addr) };
 
     let ret = unsafe { orig(owner, ped) };
@@ -3572,7 +3572,7 @@ unsafe extern "system" fn hook_update_ped_shader_instance(owner: usize, ped: usi
         unsafe { ((owner + 0x8C) as *mut f32).write_unaligned(want) };
         let b = base();
         if b != 0 {
-            let mark_dirty: unsafe extern "system" fn(usize) =
+            let mark_dirty: unsafe extern "win64" fn(usize) =
                 unsafe { std::mem::transmute(b + rva::RVA_MARK_INSTANCE_BUF_DIRTY) };
             unsafe { mark_dirty(owner) };
         }
@@ -3592,7 +3592,7 @@ unsafe extern "system" fn hook_update_ped_shader_instance(owner: usize, ped: usi
 }
 
 // --- Hook 7: ResolveStrandHair (`0x053F_FD00`) ---
-unsafe extern "system" fn hook_resolve_strand_hair(
+unsafe extern "win64" fn hook_resolve_strand_hair(
     strand_list: usize,
     idx: i32,
     ped: usize,
@@ -3603,7 +3603,7 @@ unsafe extern "system" fn hook_resolve_strand_hair(
     if orig_addr == 0 {
         return;
     }
-    let orig: unsafe extern "system" fn(usize, i32, usize, usize, *mut HairResolveOut) =
+    let orig: unsafe extern "win64" fn(usize, i32, usize, usize, *mut HairResolveOut) =
         unsafe { std::mem::transmute(orig_addr) };
 
     // Always let the Xbox title resolve matmap, category, parent index, and defaults first.
@@ -3672,9 +3672,9 @@ unsafe extern "system" fn hook_resolve_strand_hair(
 
     let b = base();
     if b != 0 {
-        let validate_color: unsafe extern "system" fn(u32) -> usize =
+        let validate_color: unsafe extern "win64" fn(u32) -> usize =
             unsafe { std::mem::transmute(b + rva::RVA_VALIDATE_HAIR_COLOR) };
-        let validate_matmap: unsafe extern "system" fn(u32) -> usize =
+        let validate_matmap: unsafe extern "win64" fn(u32) -> usize =
             unsafe { std::mem::transmute(b + rva::RVA_VALIDATE_HAIR_MATMAP) };
 
         // 1. Color set: apply explicit user choice, OR for `Match Head Hair` (`want_color == 0`)

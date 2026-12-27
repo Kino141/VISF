@@ -9,7 +9,8 @@
 //!   (the old protection read from `/proc/self/maps`); `VirtualAlloc` is `mmap`;
 //!   `FlushInstructionCache` does nothing (x86-64 keeps code coherent).
 //! - Input: `GetAsyncKeyState` is PengVIn's key state (Win32 virtual-key codes); the window is
-//!   "foreground" while the game window has focus.
+//!   "foreground" while the game window has focus; `XInputGetState` (through
+//!   `GetModuleHandleA("xinput1_4.dll")`) is PengVIn's pad state.
 #![allow(non_snake_case, non_camel_case_types, clippy::missing_safety_doc)]
 
 use std::ffi::c_void;
@@ -53,6 +54,32 @@ pub const VK_LEFT: u16 = 0x25;
 pub const VK_UP: u16 = 0x26;
 pub const VK_RIGHT: u16 = 0x27;
 pub const VK_DOWN: u16 = 0x28;
+pub const VK_TAB: u16 = 0x09;
+pub const VK_SPACE: u16 = 0x20;
+pub const VK_PRIOR: u16 = 0x21;
+pub const VK_NEXT: u16 = 0x22;
+pub const VK_END: u16 = 0x23;
+pub const VK_HOME: u16 = 0x24;
+pub const VK_INSERT: u16 = 0x2D;
+pub const VK_DELETE: u16 = 0x2E;
+pub const VK_LSHIFT: u16 = 0xA0;
+pub const VK_RSHIFT: u16 = 0xA1;
+pub const VK_LCONTROL: u16 = 0xA2;
+pub const VK_RCONTROL: u16 = 0xA3;
+pub const VK_OEM_PLUS: u16 = 0xBB;
+pub const VK_OEM_MINUS: u16 = 0xBD;
+pub const VK_F1: u16 = 0x70;
+pub const VK_F2: u16 = 0x71;
+pub const VK_F3: u16 = 0x72;
+pub const VK_F4: u16 = 0x73;
+pub const VK_F5: u16 = 0x74;
+pub const VK_F6: u16 = 0x75;
+pub const VK_F7: u16 = 0x76;
+pub const VK_F8: u16 = 0x77;
+pub const VK_F9: u16 = 0x78;
+pub const VK_F10: u16 = 0x79;
+pub const VK_F11: u16 = 0x7A;
+pub const VK_F12: u16 = 0x7B;
 
 // ---------------------------------------------------------------------------------------------
 // Modules
@@ -65,11 +92,21 @@ unsafe fn c_bytes<'a>(p: PCSTR) -> &'a [u8] {
     unsafe { std::ffi::CStr::from_ptr(p.cast()) }.to_bytes()
 }
 
+fn module_for(name: &[u8]) -> HMODULE {
+    if is_core_name(name) {
+        crate::core_handle()
+    } else if is_xinput_name(name) {
+        XINPUT_MODULE as HMODULE
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
 pub unsafe fn GetModuleHandleA(name: PCSTR) -> HMODULE {
     if name.is_null() {
         return crate::title_base() as HMODULE;
     }
-    if is_core_name(unsafe { c_bytes(name) }) { crate::core_handle() } else { std::ptr::null_mut() }
+    module_for(unsafe { c_bytes(name) })
 }
 
 pub unsafe fn GetModuleHandleW(name: PCWSTR) -> HMODULE {
@@ -82,13 +119,19 @@ pub unsafe fn GetModuleHandleW(name: PCWSTR) -> HMODULE {
     }
     let wide = unsafe { std::slice::from_raw_parts(name, n) };
     let narrow: Vec<u8> = wide.iter().map(|&c| if c < 0x80 { c as u8 } else { b'?' }).collect();
-    if is_core_name(&narrow) { crate::core_handle() } else { std::ptr::null_mut() }
+    module_for(&narrow)
 }
 
 /// Symbols of the core (or another `dlopen` handle). The title's own exports are not served.
 pub unsafe fn GetProcAddress(module: HMODULE, name: PCSTR) -> FARPROC {
     if module.is_null() || name.is_null() || module as usize == crate::title_base() {
         return None;
+    }
+    if module as usize == XINPUT_MODULE {
+        let f: unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32 = XInputGetState;
+        // SAFETY: the caller transmutes it back to `XInputGetState`'s type.
+        return (unsafe { c_bytes(name) } == b"XInputGetState")
+            .then(|| unsafe { std::mem::transmute::<_, unsafe extern "system" fn() -> isize>(f) });
     }
     let p = unsafe { libc::dlsym(module, name.cast()) };
     // SAFETY: a symbol address, used by the caller only after transmuting to its real type.
@@ -365,6 +408,95 @@ pub unsafe fn GetWindowThreadProcessId(hwnd: HWND, pid: *mut u32) -> u32 {
     unsafe { GetCurrentThreadId() }
 }
 
+// ---------------------------------------------------------------------------------------------
+// XInput: `GetModuleHandleA("xinput1_4.dll")` + `GetProcAddress("XInputGetState")` give this
+// stand-in, which reads PengVIn's pad state into the XInput layout.
+
+const XINPUT_MODULE: usize = 0x5850_0000; // a stand-in handle, never dereferenced
+
+fn is_xinput_name(name: &[u8]) -> bool {
+    [&b"xinput1_4.dll"[..], b"xinput1_3.dll", b"xinput9_1_0.dll", b"xinput1_4", b"xinput1_3"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct XINPUT_GAMEPAD {
+    pub wButtons: u16,
+    pub bLeftTrigger: u8,
+    pub bRightTrigger: u8,
+    pub sThumbLX: i16,
+    pub sThumbLY: i16,
+    pub sThumbRX: i16,
+    pub sThumbRY: i16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct XINPUT_STATE {
+    pub dwPacketNumber: u32,
+    pub Gamepad: XINPUT_GAMEPAD,
+}
+
+pub const ERROR_SUCCESS: u32 = 0;
+pub const ERROR_DEVICE_NOT_CONNECTED: u32 = 1167;
+
+/// PengVIn pad bit -> XInput button mask.
+const PAD_MAP: [(u32, u16); 14] = {
+    use pengvin_mod::input::*;
+    [
+        (PAD_DPAD_UP, 0x0001),
+        (PAD_DPAD_DOWN, 0x0002),
+        (PAD_DPAD_LEFT, 0x0004),
+        (PAD_DPAD_RIGHT, 0x0008),
+        (PAD_MENU, 0x0010),
+        (PAD_VIEW, 0x0020),
+        (PAD_LEFT_THUMB, 0x0040),
+        (PAD_RIGHT_THUMB, 0x0080),
+        (PAD_LEFT_SHOULDER, 0x0100),
+        (PAD_RIGHT_SHOULDER, 0x0200),
+        (PAD_A, 0x1000),
+        (PAD_B, 0x2000),
+        (PAD_X, 0x4000),
+        (PAD_Y, 0x8000),
+    ]
+};
+
+fn axis(v: f32) -> i16 {
+    (v.clamp(-1.0, 1.0) * 32767.0).round() as i16
+}
+
+fn trigger(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// The XInput layout of a PengVIn pad (both use `+Y` = up).
+pub fn xinput_gamepad(p: &pengvin_mod::input::Pad) -> XINPUT_GAMEPAD {
+    XINPUT_GAMEPAD {
+        wButtons: PAD_MAP.iter().filter(|(pv, _)| p.buttons & pv != 0).fold(0, |m, (_, x)| m | x),
+        bLeftTrigger: trigger(p.left_trigger),
+        bRightTrigger: trigger(p.right_trigger),
+        sThumbLX: axis(p.left_x),
+        sThumbLY: axis(p.left_y),
+        sThumbRX: axis(p.right_x),
+        sThumbRY: axis(p.right_y),
+    }
+}
+
+static PACKET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub unsafe extern "system" fn XInputGetState(slot: u32, state: *mut XINPUT_STATE) -> u32 {
+    let Some(pad) = crate::host().and_then(|h| h.input().pad_state(slot)) else {
+        return ERROR_DEVICE_NOT_CONNECTED;
+    };
+    if !state.is_null() {
+        let packet = PACKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        unsafe { state.write(XINPUT_STATE { dwPacketNumber: packet, Gamepad: xinput_gamepad(&pad) }) };
+    }
+    ERROR_SUCCESS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,6 +530,12 @@ mod tests {
     fn modules_without_a_host() {
         assert!(unsafe { GetModuleHandleA(c"kernel32.dll".as_ptr().cast()) }.is_null());
         assert_eq!(unsafe { GetAsyncKeyState(0x41) }, 0);
+        let x = unsafe { GetModuleHandleA(c"xinput1_4.dll".as_ptr().cast()) };
+        assert!(!x.is_null());
+        assert!(unsafe { GetProcAddress(x, c"XInputGetState".as_ptr().cast()) }.is_some());
+        assert!(unsafe { GetProcAddress(x, c"XInputSetState".as_ptr().cast()) }.is_none());
+        let mut st = XINPUT_STATE::default();
+        assert_eq!(unsafe { XInputGetState(0, &mut st) }, ERROR_DEVICE_NOT_CONNECTED);
         assert!(unsafe { GetTickCount64() } > 0);
     }
 }

@@ -222,6 +222,9 @@ fn prepare(base: usize, req: usize, request: &Request) -> Option<bool> {
 // The shim supplies the unmodified entry RSP as an extra argument. Both
 // builders save 8 registers and reserve 0xa8. From this RSP, their return
 // PC is at +0xf0 and their sixth argument at +0x120. No stack writes.
+// KINOS: Linux (PengVIn): keep the shim local to the shared library.
+#[cfg(not(windows))]
+std::arch::global_asm!(".hidden vi_preview_combined_shim");
 unsafe extern "C" {
     fn vi_preview_combined_shim();
 }

@@ -561,7 +561,7 @@ static PENDING_EVENTS: Mutex<VecDeque<GdlAction>> = Mutex::new(VecDeque::new());
 // Hold Targeted NPC Still (`aiTaskTree::UpdateTask` `0x14044BE70`)
 // =================================================================================================
 
-unsafe extern "system" fn hook_ai_task_update(tree: usize, task: usize, dt: f32) -> i32 {
+unsafe extern "win64" fn hook_ai_task_update(tree: usize, task: usize, dt: f32) -> i32 {
     let held = HELD_NPC_PED.load(Ordering::Acquire);
     if held != 0 && is_valid_ptr(task) {
         if unsafe { rd::<usize>(task + 0x10) } == Some(held) {
@@ -570,7 +570,7 @@ unsafe extern "system" fn hook_ai_task_update(tree: usize, task: usize, dt: f32)
     }
     let orig = ORIG_AI_TASK_UPDATE.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(usize, usize, f32) -> i32 =
+        let f: unsafe extern "win64" fn(usize, usize, f32) -> i32 =
             unsafe { std::mem::transmute(orig) };
         return unsafe { f(tree, task, dt) };
     }

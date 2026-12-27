@@ -73,7 +73,7 @@ pub struct TargetedPed {
     pub display_name: String,
 }
 
-unsafe extern "system" fn hook_propagate_frame(frame: usize) {
+unsafe extern "win64" fn hook_propagate_frame(frame: usize) {
     if is_valid_ptr(frame) {
         if let (Some(f), Some(raw_pos)) = (
             unsafe { rd::<[f32; 3]>(frame + F_FORWARD) },
@@ -114,7 +114,7 @@ unsafe extern "system" fn hook_propagate_frame(frame: usize) {
 
     let orig = ORIG_PROPAGATE_FRAME.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(usize) = unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(frame) };
     }
 

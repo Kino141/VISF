@@ -13,6 +13,8 @@ body-core = { path = "../body-core" }
 serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = "0.3"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_Debug",
@@ -22,3 +24,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# KINOS: Linux (PengVIn): its own `<title.mods>/vi-body/` mod (`requires = ["bbc-mods"]`). The
+# `windows_sys` paths come from a stand-in crate over `pengvin/addon`, so the code is unchanged.
+[target.'cfg(not(windows))'.dependencies]
+visf-pengvin-addon = { path = "../../../../pengvin/addon", features = ["glibc-wrap"] }
+windows_sys = { package = "visf-windows-sys-shim", path = "../../../../pengvin/windows-sys-shim" }

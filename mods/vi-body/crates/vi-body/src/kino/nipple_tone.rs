@@ -23,10 +23,10 @@ static ORIG: AtomicUsize = AtomicUsize::new(0);
 const MAX_LOGS: usize = 24;
 static SEEN: Mutex<Vec<(CharacterSlot, u64)>> = Mutex::new(Vec::new());
 
-unsafe extern "system" fn hook_pack_mode5(builder: usize, out_buf: *mut u8, offset_u16: u32, tex_table: usize) {
+unsafe extern "win64" fn hook_pack_mode5(builder: usize, out_buf: *mut u8, offset_u16: u32, tex_table: usize) {
     let orig = ORIG.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(usize, *mut u8, u32, usize) = unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(usize, *mut u8, u32, usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(builder, out_buf, offset_u16, tex_table) };
     }
     guard("nipple log hook", (), || log_layers(builder, out_buf as usize, offset_u16));

@@ -364,19 +364,19 @@ fn run(skel: usize) {
     }
 }
 
-unsafe extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
+unsafe extern "win64" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
     let orig = ORIG_POSE_UPDATE.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel, frame_data, map) };
     }
     guard("face pose hook", (), || run(skel));
 }
 
-unsafe extern "system" fn hook_skel_update(skel: usize) {
+unsafe extern "win64" fn hook_skel_update(skel: usize) {
     let orig = ORIG_SKEL_UPDATE.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(usize) = unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel) };
     }
     guard("face update hook", (), || run(skel));

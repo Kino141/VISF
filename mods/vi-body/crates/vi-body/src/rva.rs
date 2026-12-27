@@ -556,7 +556,7 @@ pub fn entity_skeleton(ent: usize) -> Option<usize> {
     if b == 0 || !is_valid_ptr(ent) {
         return None;
     }
-    let f: unsafe extern "system" fn(usize) -> usize =
+    let f: unsafe extern "win64" fn(usize) -> usize =
         unsafe { std::mem::transmute(b + RVA_GET_ENTITY_SKELETON) };
     let skel = unsafe { f(ent) };
     is_valid_ptr(skel).then_some(skel)
@@ -568,7 +568,7 @@ pub fn bone_index_from_tag(skel: usize, tag: u32) -> Option<i32> {
     if b == 0 || !is_valid_ptr(skel) {
         return None;
     }
-    let f: unsafe extern "system" fn(usize, u32, *mut i32) -> u8 =
+    let f: unsafe extern "win64" fn(usize, u32, *mut i32) -> u8 =
         unsafe { std::mem::transmute(b + RVA_GET_BONE_IDX_FROM_TAG) };
     let mut idx = -1i32;
     let ok = unsafe { f(skel, tag, &mut idx) };
@@ -584,7 +584,7 @@ pub fn entity_bone_world_pos(ent: usize, tag: u32) -> Option<Vec3> {
     #[repr(align(16))]
     struct Aligned4([f32; 4]);
     let mut out = Aligned4([0.0; 4]);
-    let f: unsafe extern "system" fn(usize, u32, *mut [f32; 4]) -> u8 =
+    let f: unsafe extern "win64" fn(usize, u32, *mut [f32; 4]) -> u8 =
         unsafe { std::mem::transmute(b + RVA_GET_ENTITY_BONE_POS) };
     let ok = unsafe { f(ent, tag, &mut out.0) };
     (ok != 0 && out.0[0].is_finite() && out.0[1].is_finite() && out.0[2].is_finite())
@@ -633,7 +633,7 @@ pub fn is_ped_dead_or_dying(ped: usize) -> bool {
     let Some(handle) = (unsafe { rd::<u32>(ped + ENT_HANDLE_OFF) }) else {
         return true;
     };
-    let f: unsafe extern "system" fn(u32) -> u8 =
+    let f: unsafe extern "win64" fn(u32) -> u8 =
         unsafe { std::mem::transmute(b + RVA_IS_PED_DEAD_OR_DYING) };
     unsafe { f(handle) != 0 }
 }
@@ -645,7 +645,7 @@ pub fn get_ped_cloth_comp(ped: usize) -> Option<usize> {
         return None;
     }
     let handle = unsafe { rd::<u32>(ped + ENT_HANDLE_OFF)? };
-    let f: unsafe extern "system" fn(u32) -> usize =
+    let f: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + RVA_GET_PED_COMP) };
     let comp = unsafe { f(handle) };
     is_valid_ptr(comp).then_some(comp)
@@ -712,14 +712,14 @@ pub fn has_line_of_sight(start: Vec3, end: Vec3) -> bool {
     let s4 = AlignedVec4([start.x, start.y, start.z, 0.0]);
     let e4 = AlignedVec4([end.x, end.y, end.z, 0.0]);
 
-    let ctor: unsafe extern "system" fn(*mut u8) = unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_CTOR) };
-    let get_probe: unsafe extern "system" fn(*mut u8) -> *mut u8 =
+    let ctor: unsafe extern "win64" fn(*mut u8) = unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_CTOR) };
+    let get_probe: unsafe extern "win64" fn(*mut u8) -> *mut u8 =
         unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_GET) };
-    let set_se: unsafe extern "system" fn(*mut u8, *const AlignedVec4, *const AlignedVec4) =
+    let set_se: unsafe extern "win64" fn(*mut u8, *const AlignedVec4, *const AlignedVec4) =
         unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_SET_SE) };
-    let set_res: unsafe extern "system" fn(*mut u8, *mut u8, u32, u32) =
+    let set_res: unsafe extern "win64" fn(*mut u8, *mut u8, u32, u32) =
         unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_SET_RES) };
-    let submit: unsafe extern "system" fn(*mut u8, u64, u64, u64) -> i32 =
+    let submit: unsafe extern "win64" fn(*mut u8, u64, u64, u64) -> i32 =
         unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_SUBMIT) };
 
     unsafe {
@@ -748,7 +748,7 @@ pub fn is_uiapp_active(app_hash: u32) -> bool {
     if !is_valid_ptr(entries) || count == 0 {
         return false;
     }
-    let f: unsafe extern "system" fn(usize, u16, u32) -> u8 =
+    let f: unsafe extern "win64" fn(usize, u16, u32) -> u8 =
         unsafe { std::mem::transmute(b + RVA_UIAPP_IS_ACTIVE) };
     unsafe { f(entries, count, app_hash) != 0 }
 }
@@ -784,7 +784,7 @@ pub fn launch_uiapp(app_hash: u32, entry_hash: u32) -> u32 {
     if b == 0 {
         return 3;
     }
-    let f: unsafe extern "system" fn(u32, u32) -> u32 =
+    let f: unsafe extern "win64" fn(u32, u32) -> u32 =
         unsafe { std::mem::transmute(b + RVA_LAUNCH_UIAPP_BY_HASH_WITH_ENTRY) };
     unsafe { f(app_hash, entry_hash) }
 }
@@ -795,7 +795,7 @@ pub fn request_uiapp_transition(app_hash: u32, trans_hash: u32) -> bool {
     if b == 0 {
         return false;
     }
-    let f: unsafe extern "system" fn(u32, u32) -> u8 =
+    let f: unsafe extern "win64" fn(u32, u32) -> u8 =
         unsafe { std::mem::transmute(b + RVA_REQUEST_UIAPP_TRANSITION) };
     unsafe { f(app_hash, trans_hash) != 0 }
 }
@@ -812,7 +812,7 @@ pub fn play_sound_frontend(sound_hash: u32, soundset: &'static std::ffi::CStr) {
     if b == 0 {
         return;
     }
-    let f: unsafe extern "system" fn(u32, *const i8, u32) =
+    let f: unsafe extern "win64" fn(u32, *const i8, u32) =
         unsafe { std::mem::transmute(b + RVA_PLAY_SOUND_FRONTEND) };
     unsafe { f(sound_hash, soundset.as_ptr(), 0) };
 }
@@ -1231,7 +1231,7 @@ pub unsafe fn post_feed_toast(title: &str, body: &str, duration_secs: f32) -> bo
         std::ptr::write_unaligned(p.add(0x60) as *mut *const i8, c_title.as_ptr());
         std::ptr::write_unaligned(p.add(0x68) as *mut *const i8, c_body.as_ptr());
 
-        let post: unsafe extern "system" fn(usize, *const FeedMsgType1) =
+        let post: unsafe extern "win64" fn(usize, *const FeedMsgType1) =
             std::mem::transmute(b + RVA_FEED_POST_TYPE1);
         post(feed_obj, &msg);
     }

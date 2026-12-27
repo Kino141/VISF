@@ -1,0 +1,30 @@
+# Kino141 fork: a Linux (PengVIn) stand-in for the `windows-sys` crate. It mirrors the module paths
+# the BBC mods use (`windows_sys::Win32::System::Memory::VirtualProtect`, ...) and re-exports the
+# look-alikes of `pengvin/addon`, so a mod's Windows code builds on Linux with no source edits:
+# the mod's Cargo.toml adds, for `cfg(not(windows))`,
+#   windows_sys = { package = "visf-windows-sys-shim", path = ".../pengvin/windows-sys-shim" }
+[package]
+name = "visf-windows-sys-shim"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "windows_sys"
+
+[dependencies]
+visf-pengvin-addon = { path = "../addon" }
+
+# The windows-sys feature names the mods ask for; they turn nothing on (everything is always there).
+[features]
+Win32_Foundation = []
+Win32_System_Diagnostics_Debug = []
+Win32_System_LibraryLoader = []
+Win32_System_Memory = []
+Win32_System_SystemInformation = []
+Win32_System_Threading = []
+Win32_UI_Input_KeyboardAndMouse = []
+Win32_UI_WindowsAndMessaging = []
+
+[workspace]

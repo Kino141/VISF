@@ -962,7 +962,7 @@ pub(crate) fn lookup_game_text(hash: u32) -> Option<String> {
     // Pass a fresh stack-local invalid `TextTableHandle` so `0x1437580D0` safely loads the live
     // global default table handle from `[base + 0x0AB4_44D8]` (never caching a caller stack ptr!).
     let mut handle: [u32; 2] = [0, u32::MAX];
-    let f: unsafe extern "system" fn(*mut c_void, u32, u32) -> *const c_char =
+    let f: unsafe extern "win64" fn(*mut c_void, u32, u32) -> *const c_char =
         unsafe { std::mem::transmute(orig) };
     let ptr = unsafe { f(handle.as_mut_ptr() as *mut c_void, hash, 0) };
     if !is_valid_ptr(ptr as usize) {
@@ -972,7 +972,7 @@ pub(crate) fn lookup_game_text(hash: u32) -> Option<String> {
     if s.is_empty() || s == "NULL" { None } else { Some(s) }
 }
 
-unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u32) -> *const c_char {
+unsafe extern "win64" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u32) -> *const c_char {
     if (hash & LOCAL_TEXT_MASK) == TXT_TAB_BODY {
         if (hash == TXT_ROW_BASE_A || hash == TXT_ROW_BASE_B)
             && !LOGGED_TEXT_ROW0.swap(true, Ordering::AcqRel)
@@ -999,7 +999,7 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
     }
     let orig = ORIG_TEXT_LOOKUP.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(*mut c_void, u32, u32) -> *const c_char =
+        let f: unsafe extern "win64" fn(*mut c_void, u32, u32) -> *const c_char =
             unsafe { std::mem::transmute(orig) };
         return unsafe { f(ctx, hash, flag) };
     }
@@ -1158,6 +1158,16 @@ static VI_BODY_ORIG_LIST_CHANGED: AtomicUsize = AtomicUsize::new(0);
 static VI_BODY_ORIG_LIST_ADD: AtomicUsize = AtomicUsize::new(0);
 #[unsafe(no_mangle)]
 static VI_BODY_ORIG_LIST_REFRESH: AtomicUsize = AtomicUsize::new(0);
+
+// KINOS: Linux (PengVIn): the stubs' `jmp [rip + VI_BODY_ORIG_*]` needs those statics (and the
+// stubs) local to the shared library, not exported; Windows DLLs need nothing.
+#[cfg(not(windows))]
+std::arch::global_asm!(
+    ".hidden VI_BODY_ORIG_UI_EVENT", ".hidden VI_BODY_ORIG_UI_REPLY", ".hidden VI_BODY_ORIG_LIST_CHANGED",
+    ".hidden VI_BODY_ORIG_LIST_ADD", ".hidden VI_BODY_ORIG_LIST_REFRESH", ".hidden vi_body_ui_event_stub",
+    ".hidden vi_body_ui_reply_stub", ".hidden vi_body_list_changed_stub", ".hidden vi_body_list_add_stub",
+    ".hidden vi_body_list_refresh_stub",
+);
 
 unsafe extern "C" {
     fn vi_body_ui_event_stub();
@@ -1990,7 +2000,8 @@ fn live_slider_category(ctx: usize, slot: CharacterSlot) -> Option<StudioCategor
 }
 
 /// Captures `SHOP_ROOT` list updates from `0x044D_1230` (op=5), `0x044D_13A0` (op=1), and `0x044D_14C0` (op=2).
-extern "C" fn on_ui_list_cb(root_hash: u32, list_obj: usize, index: u32, op: u32) {
+// KINOS: `win64`: the stub calls it with rcx/rdx/r8/r9 (the same as "C" on Windows x64).
+extern "win64" fn on_ui_list_cb(root_hash: u32, list_obj: usize, index: u32, op: u32) {
     if IN_OUR_REFRESH.with(|f| f.get()) || !IN_WARDROBE.load(Ordering::Relaxed) {
         return;
     }
@@ -2366,7 +2377,8 @@ fn cat_list_contains_hash(cat_list: usize, target_hash: u32) -> bool {
 
 /// Captures live Wardrobe row fields & `CategoryList`/`ItemSource` pointers from `RVA_UI_EVENT`
 /// (`0x056B_6B10`, field refresh).
-extern "C" fn on_ui_event_cb(rdx: usize, r8: usize) {
+// KINOS: `win64`: the stub calls it with rcx/rdx/r8/r9 (the same as "C" on Windows x64).
+extern "win64" fn on_ui_event_cb(rdx: usize, r8: usize) {
     if IN_OUR_REFRESH.with(|f| f.get()) {
         return;
     }
@@ -2597,7 +2609,8 @@ extern "C" fn on_ui_event_cb(rdx: usize, r8: usize) {
 }
 
 /// Captures live `shop_item` GC objects from `RVA_UI_REPLY` (`0x0230_C540`, whole-object refresh).
-extern "C" fn on_ui_reply_cb(rdx: usize, r8: usize) {
+// KINOS: `win64`: the stub calls it with rcx/rdx/r8/r9 (the same as "C" on Windows x64).
+extern "win64" fn on_ui_reply_cb(rdx: usize, r8: usize) {
     if IN_OUR_REFRESH.with(|f| f.get()) || !IN_WARDROBE.load(Ordering::Relaxed) {
         return;
     }

@@ -1334,10 +1334,10 @@ unsafe fn apply_armpit_preview_to_skel(skel: usize, raw_w: f32) {
     }
 }
 
-unsafe extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
+unsafe extern "win64" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
     let orig = ORIG_POSE_UPDATE.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel, frame_data, map) };
     }
     let arm_w = armpit_weight_for_skel(skel);
@@ -1349,10 +1349,10 @@ unsafe extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: 
     }
 }
 
-unsafe extern "system" fn hook_skel_update(skel: usize) {
+unsafe extern "win64" fn hook_skel_update(skel: usize) {
     let orig = ORIG_SKEL_UPDATE.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "system" fn(usize) = unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel) };
     }
     let arm_w = armpit_weight_for_skel(skel);

@@ -613,7 +613,7 @@ unsafe fn inject_face_dofs(
     }
 }
 
-unsafe extern "system" fn hook_expr_process_all(
+unsafe extern "win64" fn hook_expr_process_all(
     exprs: usize,
     frame_proxy: usize,
     ctx: usize,
@@ -644,7 +644,7 @@ unsafe extern "system" fn hook_expr_process_all(
 
     let orig_addr = ORIG_EXPR_PROCESS_ALL.load(Ordering::Acquire);
     if orig_addr != 0 {
-        let orig: unsafe extern "system" fn(usize, usize, usize, usize, u32, usize) -> usize =
+        let orig: unsafe extern "win64" fn(usize, usize, usize, usize, u32, usize) -> usize =
             unsafe { std::mem::transmute(orig_addr) };
         unsafe { orig(exprs, frame_proxy, ctx, scratch, mode_tag, extra) }
     } else {
