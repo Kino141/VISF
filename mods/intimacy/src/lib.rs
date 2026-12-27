@@ -140,9 +140,6 @@ use ambient_scene::{AMBIENT_ACTIVE, AMBIENT_PEDS, stop_ambient_scene};
 // Drop-in packs: reload the pack list when files in the pack folders change. See `pack_refresh.rs`.
 mod pack_refresh;
 use pack_refresh::{PACKS_FINGERPRINT, refresh_packs_if_changed};
-// LT+Y test strip: strips (or dresses again) the nearest woman. See `test_strip.rs`.
-mod test_strip;
-use test_strip::TEST_STRIP_ENABLED;
 // Finisher frame step and End Scene with finishers. See `getup.rs`.
 mod getup;
 // After the finisher she (and optionally he) goes limp. See `limp.rs`.
@@ -2364,9 +2361,6 @@ fn tick_frame() {
                 }
             }
         }
-        if test_strip::frame(&pad, game_paused, freeroam_mods) {
-            return;
-        }
         // Quick Start (KB default F8, Controller default LB+DpadUp): Instant start / replay near Mandy or partner
         if kb_act_ex(keybinds::Action::Arrange, &freeroam_kb_mods)
             || pad_act_ex(keybinds::PadAction::Arrange, freeroam_mods)
@@ -3450,6 +3444,7 @@ fn register_switches() {
         set: |i| keybinds::choice_set(keybinds::Action::QuickStart, i),
     });
     fork_settings::register_kb_arrange_cash();
+    fork_settings::register_ini_pickers(); // KINOS
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.key_end_scene",

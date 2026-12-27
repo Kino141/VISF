@@ -266,6 +266,8 @@ pub fn register_c_choice(
 }
 
 fn register_choice_entry(entry: ChoiceEntry) {
+    // KINOS: the fork's tab placement (`fork_tabs.rs`).
+    let entry = ChoiceEntry { group: crate::fork_tabs::group_for(entry.group, entry.key), ..entry };
     note_group(entry.group);
     let mut list = CHOICES.lock().unwrap_or_else(|e| e.into_inner());
     if !list.iter().any(|c| c.key == entry.key) {

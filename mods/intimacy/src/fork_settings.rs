@@ -24,14 +24,6 @@ pub(super) fn register_npc_world() {
         get: cheer::enabled,
         set: cheer::set_enabled,
     });
-    register(Switch {
-        group: "Intimacy",
-        key: "intimacy.test_strip",
-        label: "Test Strip Button (LT+Y)",
-        help: "LT+Y strips the nearest woman within 10 m; press it on her again to dress her. For testing nude NPCs.",
-        get: || TEST_STRIP_ENABLED.load(Ordering::Relaxed),
-        set: |on| TEST_STRIP_ENABLED.store(on, Ordering::Relaxed),
-    });
 }
 
 /// NPC Sex master toggle (placed next to `intimacy.ambient_propositions`).
@@ -124,5 +116,108 @@ pub(super) fn register_kb_arrange_cash() {
         values: || keybinds::choice_values(keybinds::Action::CashMenu),
         get: || keybinds::choice_get(keybinds::Action::CashMenu),
         set: |i| keybinds::choice_set(keybinds::Action::CashMenu, i),
+    });
+}
+
+/// KINOS: pickers for the `intimacy-keys.ini` entries that had none (Mod Settings > Controls).
+pub(super) fn register_ini_pickers() {
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.key_look",
+        label: "KB+M: Look (Hold)",
+        help: "Hold to look at a stage pole, the other lead or a person. Game Aim Key = the game's own aim (right mouse by default). Saved in intimacy-keys.ini.",
+        values: || keybinds::choice_values(keybinds::Action::Look),
+        get: || keybinds::choice_get(keybinds::Action::Look),
+        set: |i| keybinds::choice_set(keybinds::Action::Look, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_look",
+        label: "Pad: Look (Hold)",
+        help: "Hold to look at a stage pole, the other lead or a person (stage show, Jason & Lucia prompts, Knock Down). Saved in intimacy-keys.ini.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::Look),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::Look),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::Look, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_row_primary",
+        label: "Pad: Prompt Row Primary",
+        help: "The context prompt row's first button (dance, escort, stage show, Knock Down). The prompt shows the button set here.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::RowPrimary),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::RowPrimary),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::RowPrimary, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_row_secondary",
+        label: "Pad: Prompt Row Secondary",
+        help: "The context prompt row's second button (escort, strip-club VIP accept).",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::RowSecondary),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::RowSecondary),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::RowSecondary, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_row_cancel",
+        label: "Pad: Prompt Row Cancel",
+        help: "The context prompt row's cancel button.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::RowCancel),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::RowCancel),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::RowCancel, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_name_next",
+        label: "Pad: Name Box Next Letter",
+        help: "Name typing box (Mod Settings > Names): next letter (hold to repeat).",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::NameNext),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::NameNext),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::NameNext, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_name_prev",
+        label: "Pad: Name Box Previous Letter",
+        help: "Name typing box: previous letter (hold to repeat).",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::NamePrev),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::NamePrev),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::NamePrev, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_name_add",
+        label: "Pad: Name Box Add Letter",
+        help: "Name typing box: add the shown letter.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::NameAdd),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::NameAdd),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::NameAdd, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_name_delete",
+        label: "Pad: Name Box Delete",
+        help: "Name typing box: delete the last letter.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::NameDelete),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::NameDelete),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::NameDelete, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_name_save",
+        label: "Pad: Name Box Save",
+        help: "Name typing box: save the name.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::NameSave),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::NameSave),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::NameSave, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_name_cancel",
+        label: "Pad: Name Box Cancel",
+        help: "Name typing box: close without saving.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::NameCancel),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::NameCancel),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::NameCancel, i),
     });
 }

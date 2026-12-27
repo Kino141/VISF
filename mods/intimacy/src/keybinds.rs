@@ -1645,11 +1645,21 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::single(0x7B),                    // F12
         KeyPair::NONE,
     ];
+    // KINOS: hold to look (`look_target.rs`); None = the game's aim key.
+    const LOOK: &[KeyPair] = &[
+        KeyPair::NONE,
+        KeyPair::single(VK_MENU),     // Alt
+        KeyPair::single(b'C' as i32), // C
+        KeyPair::single(b'V' as i32), // V
+        KeyPair::single(b'Q' as i32), // Q
+        KeyPair::single(0x14),        // CapsLock
+    ];
     const NONE_ONLY: &[KeyPair] = &[KeyPair::NONE];
 
     match action {
         Action::Arrange => ARRANGE,
         Action::CashMenu => CASH_MENU,
+        Action::Look => LOOK,
         Action::SpendTime => SPEND_TIME,
         Action::SendHome => SEND_HOME,
         Action::QuickStart => QUICK_START,
@@ -1679,6 +1689,9 @@ pub fn choice_values(action: Action) -> Vec<String> {
     let fmt = |kp: KeyPair| {
         if is_prompt_action && kp == KeyPair::NONE {
             "Game Prompt (Default)".to_owned()
+        } else if action == Action::Look && kp == KeyPair::NONE {
+            // KINOS: `look = None` is the game's own aim key (`look_target.rs`).
+            "Game Aim Key (Default)".to_owned()
         } else {
             kp.format_ini()
         }
@@ -1850,10 +1863,50 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadBind::combo(BTN_RTHUMB, BTN_DPAD_RIGHT),
         PadBind::NONE,
     ];
+    // KINOS: hold to look, the context prompt row and the name typing box (defaults first).
+    const LOOK: &[PadBind] = &[
+        PadBind::single(BTN_LT),
+        PadBind::single(BTN_LB),
+        PadBind::single(BTN_RB),
+        PadBind::single(BTN_LTHUMB),
+    ];
+    const ROW_PRIMARY: &[PadBind] = &[
+        PadBind::single(BTN_Y),
+        PadBind::combo(BTN_LB, BTN_Y),
+        PadBind::combo(BTN_RB, BTN_Y),
+        PadBind::single(BTN_X),
+    ];
+    const ROW_SECONDARY: &[PadBind] = &[
+        PadBind::single(BTN_X),
+        PadBind::combo(BTN_LB, BTN_X),
+        PadBind::combo(BTN_RB, BTN_X),
+        PadBind::single(BTN_Y),
+    ];
+    const ROW_CANCEL: &[PadBind] = &[
+        PadBind::single(BTN_B),
+        PadBind::combo(BTN_LB, BTN_B),
+        PadBind::combo(BTN_RB, BTN_B),
+    ];
+    const NAME_NEXT: &[PadBind] = &[PadBind::single(BTN_DPAD_UP), PadBind::single(BTN_RB), PadBind::single(BTN_Y)];
+    const NAME_PREV: &[PadBind] = &[PadBind::single(BTN_DPAD_DOWN), PadBind::single(BTN_LB), PadBind::single(BTN_X)];
+    const NAME_ADD: &[PadBind] = &[PadBind::single(BTN_DPAD_RIGHT), PadBind::single(BTN_RT), PadBind::single(BTN_RTHUMB)];
+    const NAME_DELETE: &[PadBind] = &[PadBind::single(BTN_DPAD_LEFT), PadBind::single(BTN_LT), PadBind::single(BTN_LTHUMB)];
+    const NAME_SAVE: &[PadBind] = &[PadBind::single(BTN_A), PadBind::single(BTN_Y)];
+    const NAME_CANCEL: &[PadBind] = &[PadBind::single(BTN_B), PadBind::single(BTN_BACK)];
     const NONE_ONLY: &[PadBind] = &[PadBind::NONE];
 
     match action {
         PadAction::Arrange => ARRANGE,
+        PadAction::Look => LOOK,
+        PadAction::RowPrimary => ROW_PRIMARY,
+        PadAction::RowSecondary => ROW_SECONDARY,
+        PadAction::RowCancel => ROW_CANCEL,
+        PadAction::NameNext => NAME_NEXT,
+        PadAction::NamePrev => NAME_PREV,
+        PadAction::NameAdd => NAME_ADD,
+        PadAction::NameDelete => NAME_DELETE,
+        PadAction::NameSave => NAME_SAVE,
+        PadAction::NameCancel => NAME_CANCEL,
         PadAction::CashMenu => CASH_MENU,
         PadAction::SpendTime => SPEND_TIME,
         PadAction::SendHome => SEND_HOME,

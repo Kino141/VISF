@@ -162,7 +162,6 @@ static BLOCKED_DESTROY_VEHICLE: AtomicU64 = AtomicU64::new(0);
 static OUTFIT_LOCKED_PEDS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 // Test-button nudity (LT+Y): see `undress/test_nude.rs`.
 mod test_nude;
-pub use test_nude::toggle_test_nude;
 use test_nude::mark_test_nude;
 static BLOCKED_OUTFIT_APPLIES: AtomicU64 = AtomicU64::new(0);
 static OUR_CLOTH_REQS: Mutex<Vec<(usize, u32, u64)>> = Mutex::new(Vec::new());

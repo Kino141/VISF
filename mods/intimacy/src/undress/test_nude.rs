@@ -1,6 +1,6 @@
-//! Test-button nudity (Kino141): LT+Y strips a woman fully, or dresses her again if the button
-//! stripped her. Scene ends leave women on this list as they are. Hooked from `undress.rs`
-//! (`mark_test_nude` / `is_test_nude` in the scene-end restore) and `lib.rs` (the button).
+//! Women kept nude (Kino141): a Quick Start woman Jason finished with stays nude (`restore_keep.rs`),
+//! and scene ends leave women on this list as they are. Hooked from `undress.rs` (`mark_test_nude` /
+//! `is_test_nude` in the scene-end restore). The LT+Y test button that also used it is gone.
 
 use std::sync::Mutex;
 
@@ -11,36 +11,7 @@ use super::*;
 static TEST_NUDE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 const TEST_NUDE_MAX: usize = 8;
 
-/// Test button: strips `ped` (a woman) fully, or dresses her again if the button stripped her.
-/// Returns `true` when she is being stripped. Frame or script thread (only queues the change).
-pub fn toggle_test_nude(ped: usize) -> bool {
-    let was = {
-        let mut list = TEST_NUDE.lock().unwrap_or_else(|e| e.into_inner());
-        list.retain(|&p| is_ped_live(p));
-        match list.iter().position(|&p| p == ped) {
-            Some(i) => {
-                list.remove(i);
-                true
-            }
-            None => {
-                if list.len() >= TEST_NUDE_MAX {
-                    list.remove(0);
-                }
-                list.push(ped);
-                false
-            }
-        }
-    };
-    if was {
-        request_restore_ped(ped);
-    } else {
-        request_strip(ped, StripLevel::Full, true);
-    }
-    !was
-}
-
-/// Puts `ped` (already nude) on the test button's list, so the button dresses her again and scene
-/// ends leave her as she is. Returns `false` when she already was on it.
+/// Puts `ped` (already nude) on the list, so scene ends leave her as she is. Returns `false` when she already was on it.
 pub(super) fn mark_test_nude(ped: usize) -> bool {
     let mut list = TEST_NUDE.lock().unwrap_or_else(|e| e.into_inner());
     list.retain(|&p| is_ped_live(p));

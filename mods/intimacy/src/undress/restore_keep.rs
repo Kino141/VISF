@@ -31,7 +31,7 @@ pub fn request_restore_all_keep_nude(keep_nude: usize) {
     request_restore_all();
     if keep_nude != 0 {
         add_outfit_locked_ped(keep_nude);
-        tracing::info!("intimacy: ped={keep_nude:#x} stays nude after the scene (LT+Y near her dresses her)");
+        tracing::info!("intimacy: ped={keep_nude:#x} stays nude after the scene");
     }
 }
 
