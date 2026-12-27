@@ -3,17 +3,35 @@
 # Builds inside WSL, then assembles dist\linux\VISF-<Version>-<Label>\bbc-mods\ and its .zip.
 #
 # Usage (from anywhere, Windows PowerShell 5.1 or 7):
-#   .\VISF-packager-linux.ps1 -Label bug-fixes
-#   .\VISF-packager-linux.ps1 -Label bug-fixes -Version v0.1.32-wip -SkipTests
+#   .\VISF-packager-linux.ps1 --label <label> --version <version> [--skip-tests]
+#   (or -Label x -Version y -SkipTests; nothing binds by position)
 #
 # Install on the Linux machine: unzip into PengVIn's title.mods folder, so it holds bbc-mods\mod.toml.
 # Then delete an old title.mods/visf/ folder (two copies of VISF would both hook the game).
+[CmdletBinding(PositionalBinding = $false)]
 param(
-    [string]$Label = 'bug-fixes',
-    [string]$Version = 'v0.1.31-wip',
+    [string]$Label,
+    [string]$Version,
     [string]$Distro = 'Ubuntu',
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$ExtraArgs
 )
+
+for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
+    switch ($ExtraArgs[$i]) {
+        '--label' { if ($i + 1 -lt $ExtraArgs.Count) { $Label = $ExtraArgs[++$i] } }
+        '--version' { if ($i + 1 -lt $ExtraArgs.Count) { $Version = $ExtraArgs[++$i] } }
+        '--distro' { if ($i + 1 -lt $ExtraArgs.Count) { $Distro = $ExtraArgs[++$i] } }
+        '--skip-tests' { $SkipTests = $true }
+        default { Write-Error "unknown argument: $($ExtraArgs[$i])"; exit 1 }
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($Label) -or [string]::IsNullOrWhiteSpace($Version)) {
+    Write-Error "Usage: .\VISF-packager-linux.ps1 --label <label> --version <version> [--skip-tests]"
+    exit 1
+}
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -51,12 +69,11 @@ if ($wslExit -ne 0 -or -not $wslRoot) { Fail "wslpath could not map $root" }
 
 # ---------------------------------------------------------------- tests (shared gameplay code, Windows side)
 if (-not $SkipTests) {
-    Step 'Tests (mods/intimacy, Windows host)'
-    Push-Location $root
-    try {
-        cargo test --lib --manifest-path mods/intimacy/Cargo.toml
-        if ($LASTEXITCODE -ne 0) { Fail 'cargo test failed.' }
-    } finally { Pop-Location }
+    Step 'Tests (mods/intimacy, mods/vi-body, mods/ragdoll, Windows host)'
+    foreach ($crate in 'intimacy', 'vi-body', 'ragdoll') {
+        cargo test --lib --manifest-path "$root\mods\$crate\Cargo.toml"
+        if ($LASTEXITCODE -ne 0) { Fail "cargo test failed (mods/$crate)." }
+    }
 }
 
 # ---------------------------------------------------------------- Linux build
@@ -98,6 +115,8 @@ Invoke-Wsl "cp $so '$wslMod/'" | Out-Null
 if ($wslExit -ne 0) { Fail 'Could not copy libbbc_mods.so out of WSL.' }
 Copy-Item "$root\pengvin\mod.toml" $mod
 Copy-Item "$root\packs" "$mod\packs" -Recurse
+# Climax clips + OCum assets, next to packs\ (pack.rs looks for climax\ as a sibling of packs\).
+Copy-Item "$root\mods\intimacy\climax" "$mod\climax" -Recurse
 
 $bytes = [System.IO.File]::ReadAllBytes("$mod\libbbc_mods.so")
 if ($bytes.Length -lt 4 -or $bytes[0] -ne 0x7F -or $bytes[1] -ne 0x45 -or $bytes[2] -ne 0x4C -or $bytes[3] -ne 0x46) {
@@ -118,7 +137,7 @@ try {
 $soKb = [math]::Round($bytes.Length / 1KB)
 $packs = (Get-ChildItem "$mod\packs" -Directory).Count
 Write-Host "`nDone:" -ForegroundColor Green
-Write-Host "  $dist\bbc-mods\  (libbbc_mods.so $soKb KB, mod.toml, $packs pack folders)"
+Write-Host "  $dist\bbc-mods\  (libbbc_mods.so $soKb KB, mod.toml, $packs pack folders, climax)"
 Write-Host "  $dist.zip"
 Write-Host "Install: unzip into PengVIn's title.mods folder (it replaces any bbc-mods\ core there), enable 'BBC Mods (VISF)' in PengVIn's launcher."
 Write-Host "Delete the old title.mods/visf/ folder if you have one: two copies of VISF would both hook the game." -ForegroundColor Yellow
