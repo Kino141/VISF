@@ -13,8 +13,8 @@
 //! | `<launcher root>\mods.ini`, `intimacy-keys.ini`, `mods\intimacy\packs\` | `<data_dir>/mods.ini`, `<data_dir>/intimacy-keys.ini`, `<mod_dir>/packs/` |
 //! | `logs\visf.log` | `<title.mods>/.pengvin/logs/visf.log` (through `host.log`) |
 //!
-//! VISF's own Mod Settings tab (pause menu) is installed as on Windows; every on/off switch and
-//! selector is also mirrored into **Settings → PengVIn → Mods** and kept in step both ways.
+//! VISF's own Mod Settings tab (pause menu) is installed as on Windows; every on/off switch,
+//! selector and number slider is also mirrored into **Settings → PengVIn → Mods** and kept in step both ways.
 //!
 //! **It is also the BBC Mods core:** it builds as `libbbc_mods.so` and is installed as
 //! `<title.mods>/bbc-mods/`, the folder and library the separate BBC mods' PengVIn builds look
@@ -277,6 +277,7 @@ fn title_tls_index(h: &Host) -> Option<u32> {
 enum Bridged {
     Switch { key: &'static str, id: ConfigId },
     Choice { key: &'static str, id: ConfigId },
+    Slider { key: &'static str, id: ConfigId },
 }
 
 static BRIDGE: Mutex<Vec<Bridged>> = Mutex::new(Vec::new());
@@ -294,6 +295,20 @@ unsafe extern "C" fn on_choice(user: usize, _id: ConfigId, index: u32) {
     bbc_mods::switches::set_choice(key, index as usize);
 }
 
+/// The registered slider row with this key.
+fn slider(key: &str) -> Option<bbc_mods::switches::SliderEntry> {
+    bbc_mods::switches::tabs().into_iter().flat_map(|t| t.3).find(|s| s.key == key)
+}
+
+unsafe extern "C" fn on_int(user: usize, _id: ConfigId, value: i64) {
+    // SAFETY: as in `on_bool`.
+    let key = unsafe { *(user as *const &'static str) };
+    if let Some(s) = slider(key) {
+        let v = value.clamp(i64::from(s.min), i64::from(s.max)) as i32;
+        bbc_mods::switches::set_slider_index(key, s.index_of(v));
+    }
+}
+
 fn leak_key(key: &'static str) -> usize {
     Box::leak(Box::new(key)) as *const &'static str as usize
 }
@@ -301,8 +316,7 @@ fn leak_key(key: &'static str) -> usize {
 fn bridge_settings(h: &Host) {
     let cfg = h.config();
     let mut bridged = BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
-    // Sliders (the number rows) stay out of PengVIn's config: it mirrors on/off and pick rows only.
-    for (group, switches, choices, _sliders) in bbc_mods::switches::tabs() {
+    for (group, switches, choices, sliders) in bbc_mods::switches::tabs() {
         for s in switches {
             let label = format!("{group}: {}", s.label);
             let Some(id) = cfg.register_bool(s.key, &label, s.help, s.get(), Some(on_bool), leak_key(s.key)) else {
@@ -335,6 +349,26 @@ fn bridge_settings(h: &Host) {
             }
             bridged.push(Bridged::Choice { key: c.key, id });
         }
+        // Number rows: PengVIn shows the same range and step (the suffix goes in the label).
+        for s in sliders {
+            let (min, max, step) = (i64::from(s.min), i64::from(s.max.max(s.min)), i64::from(s.step.max(1)));
+            let label = if s.suffix.trim().is_empty() {
+                format!("{group}: {}", s.label)
+            } else {
+                format!("{group}: {} ({})", s.label, s.suffix.trim())
+            };
+            let cur = i64::from(s.get());
+            let Some(id) = cfg.register_int(s.key, &label, s.help, cur, min, max, step, Some(on_int), leak_key(s.key))
+            else {
+                continue;
+            };
+            let saved = cfg.get_int(id);
+            if saved != cur {
+                let v = saved.clamp(min, max) as i32;
+                bbc_mods::switches::set_slider_index(s.key, s.index_of(v));
+            }
+            bridged.push(Bridged::Slider { key: s.key, id });
+        }
     }
     tracing::info!("VISF: mirrored {} settings into Settings > PengVIn > Mods", bridged.len());
 }
@@ -362,6 +396,14 @@ fn sync_settings(h: &Host) {
                     let v = c.get() as u32;
                     if cfg.get_choice(id) != v {
                         cfg.set_choice(id, v);
+                    }
+                }
+            }
+            Bridged::Slider { key, id } => {
+                if let Some(s) = tabs.iter().flat_map(|t| t.3.iter()).find(|s| s.key == key) {
+                    let v = i64::from(s.get());
+                    if cfg.get_int(id) != v {
+                        cfg.set_int(id, v);
                     }
                 }
             }
