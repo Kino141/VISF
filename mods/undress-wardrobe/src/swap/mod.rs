@@ -27,7 +27,7 @@ static LOG: Mutex<()> = Mutex::new(());
 
 /// `logs/character-swap.log` in the launcher's root folder (parent of `bin\` for LARP, or exe dir for flat VODKA), capped at 4 MB.
 pub(crate) fn log(line: &str) {
-    let Some(path) = std::env::current_exe().ok().and_then(|e| {
+    let Some(path) = bbc_mods::platform::host_exe().ok().and_then(|e| {
         let dir = e.parent()?;
         let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
             dir.parent().unwrap_or(dir)

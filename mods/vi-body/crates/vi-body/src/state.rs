@@ -56,7 +56,7 @@ fn default_body_root() -> PathBuf {
             return PathBuf::from(p);
         }
     }
-    let base = std::env::current_exe()
+    let base = crate::host_exe()
         .ok()
         .and_then(|exe| {
             let dir = exe.parent()?;

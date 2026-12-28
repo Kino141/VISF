@@ -93,7 +93,8 @@ fn self_dir() -> Option<PathBuf> {
 
 fn larp_root() -> Option<PathBuf> {
     let d = self_dir()?;
-    if d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+    // `bin\` (LARP) or `mods\` (VODKA / Suspect mod loaders): the root is the folder above.
+    if d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("mods")) {
         d.parent().map(PathBuf::from)
     } else {
         Some(d)
@@ -547,6 +548,28 @@ fn is_gui_launcher_host() -> bool {
     })
 }
 
+/// Suspect (and any runner that starts the title as its own program): the main module IS the
+/// title, so no `LoadLibraryExW` maps it. Arm the entry hook on it now if its entry bytes are
+/// still stock; if `bbc_mods.dll` armed it first, the bytes differ and this stands down.
+unsafe fn arm_on_main_module() -> bool {
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let Some(tls_idx) = (unsafe { inspect_title_image(base) }) else {
+        return false;
+    };
+    TITLE_BASE.store(base, Ordering::Release);
+    TITLE_TLS_INDEX.store(tls_idx, Ordering::Release);
+    if !unsafe { arm_one_shot_entry_hook(base) } {
+        log_line(&format!("title is the main module at {base:#x} but VirtualProtect failed"));
+        return false;
+    }
+    ENTRY_INSTALLED.store(true, Ordering::Release);
+    log_line(&format!(
+        "title is the main module at {base:#x} (tls_index={tls_idx}); armed one-shot entry hook at {:#x}",
+        base + TITLE_ENTRY_RVA
+    ));
+    true
+}
+
 const DLL_PROCESS_ATTACH: u32 = 1;
 
 #[unsafe(no_mangle)]
@@ -556,7 +579,7 @@ pub unsafe extern "system" fn DllMain(hinst: HMODULE, reason: u32, _reserved: *m
         unsafe { DisableThreadLibraryCalls(hinst) };
         // Patch ONLY the game runner's (`larp.exe` / `vodka.exe`) IAT slot for `LoadLibraryExW`
         // (no LoadLibraryW inside DllMain; skip GUI wrappers like `vodka-launcher.exe`).
-        if !is_gui_launcher_host() {
+        if !is_gui_launcher_host() && !unsafe { arm_on_main_module() } {
             let _ = unsafe { patch_host_iat_load_library_ex_w() };
         }
     }

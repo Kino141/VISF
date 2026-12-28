@@ -228,7 +228,7 @@ unsafe extern "system" fn hook_load_library_ex_w(
 }
 
 fn launcher_root() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = bbc_mods::platform::host_exe().ok()?;
     let dir = exe.parent()?;
     if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
         dir.parent().map(PathBuf::from).or_else(|| Some(dir.to_path_buf()))
@@ -293,6 +293,7 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
     }
 
     if !BOOTSTRAPPED.swap(true, Ordering::AcqRel) {
+        boot_log(&format!("title entry reached; initializing mods (base={base:#x}, tls_index={tls_idx})"));
         if !unsafe { is_legacy_compiled_in_bbc_active(base) } {
             crate::bbc_mod_init(base, tls_idx);
             init_sibling_plugins(base, tls_idx);
@@ -304,6 +305,40 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
     unsafe { real_entry(param) }
 }
 
+/// Suspect (and any runner that starts the title as its own program): the main module IS the
+/// title, so there is no `LoadLibraryExW` to catch. If its entry bytes are still stock, arm the
+/// entry hook on it now. VODKA / LARP: the main module is the runner, the bytes differ, and the
+/// `LoadLibraryExW` path runs instead. A second bootstrapper sees the armed (changed) bytes and
+/// stands down, so only one of `bbc_mods.dll` / `xinput1_4.dll` ever drives init.
+unsafe fn arm_on_main_module() -> bool {
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let Some(tls_idx) = (unsafe { inspect_title_image(base) }) else {
+        return false;
+    };
+    TITLE_BASE.store(base, Ordering::Release);
+    TITLE_TLS_INDEX.store(tls_idx, Ordering::Release);
+    if !unsafe { arm_one_shot_entry_hook(base) } {
+        boot_log(&format!("title is the main module at {base:#x} but VirtualProtect failed"));
+        return false;
+    }
+    ENTRY_INSTALLED.store(true, Ordering::Release);
+    boot_log(&format!(
+        "title is the main module at {base:#x} (tls_index={tls_idx}); armed entry hook at {:#x}",
+        base + TITLE_ENTRY_RVA
+    ));
+    true
+}
+
+/// `<root>\logs\bbc-bootstrap.log`: start-up only (before tracing exists).
+fn boot_log(msg: &str) {
+    use std::io::Write;
+    let Some(dir) = launcher_root().map(|r| r.join("logs")) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("bbc-bootstrap.log")) {
+        let _ = writeln!(f, "[bbc-bootstrap] {msg}");
+    }
+}
+
 const DLL_PROCESS_ATTACH: u32 = 1;
 
 #[unsafe(no_mangle)]
@@ -311,7 +346,7 @@ pub unsafe extern "system" fn DllMain(hinst: HMODULE, reason: u32, _reserved: *m
     if reason == DLL_PROCESS_ATTACH {
         SELF_MODULE.store(hinst as usize, Ordering::Release);
         unsafe { DisableThreadLibraryCalls(hinst) };
-        if !is_xinput_loader_active() && !is_gui_launcher_host() {
+        if !is_xinput_loader_active() && !is_gui_launcher_host() && !unsafe { arm_on_main_module() } {
             let _ = unsafe { patch_host_iat_load_library_ex_w() };
         }
     }

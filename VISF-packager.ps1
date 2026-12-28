@@ -3,6 +3,9 @@
 #              tests, release build, dist folder + zip, then deploys DLLs and the climax folder.
 #   DLLs only: .\VISF-packager.ps1 --deploy-dll-only   (or -DeployDLLOnly)
 #              release build and copy the five DLLs to the game. No tests, dist, label or version.
+#   Suspect:   add --suspect (or -Suspect) to either form to deploy to %LOCALAPPDATA%\Suspect\mods
+#              instead of VODKA. The first time, VODKA's .ini files are copied to %LOCALAPPDATA%\Suspect
+#              (existing ones are never overwritten).
 # Named only (-Label x) or --label x; nothing binds by position.
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -13,6 +16,7 @@ param(
     [switch]$NoDeploy,
     [switch]$DeployDLLOnly,
     [switch]$distribute,
+    [switch]$Suspect,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ExtraArgs
 )
@@ -35,7 +39,25 @@ for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
         '--version' { if ($i + 1 -lt $ExtraArgs.Count) { $Version = $ExtraArgs[++$i] } }
         '--no-deploy' { $NoDeploy = $true }
         '--deploy-dll-only' { $DeployDLLOnly = $true }
+        '--suspect' { $Suspect = $true }
         default { Write-Error "unknown argument: $($ExtraArgs[$i])"; exit 1 }
+    }
+}
+
+# Suspect's launcher loads mods from %LOCALAPPDATA%\Suspect\mods; the .ini files go one folder up.
+$vodkaRoot = 'D:\Games\GTA.6.Recomp-InsaneRamZes\vodka-win64'
+if ($Suspect) { $GameMods = Join-Path $env:LOCALAPPDATA 'Suspect\mods' }
+
+# Copies VODKA's settings (.ini beside vodka.exe) to Suspect's root, skipping any already there.
+function Seed-SuspectIni {
+    if (-not $Suspect) { return }
+    $root = Split-Path $GameMods -Parent
+    foreach ($ini in Get-ChildItem $vodkaRoot -Filter '*.ini' -File) {
+        $target = Join-Path $root $ini.Name
+        if (-not (Test-Path $target)) {
+            Copy-Item $ini.FullName $target
+            Write-Host "seeded $target"
+        }
     }
 }
 
@@ -83,6 +105,7 @@ function Distribute([string]$SourceDir) {
 if ($DeployDLLOnly) {
     Build-Release
     Deploy-DLLs ''
+    Seed-SuspectIni
     exit 0
 }
 
@@ -113,4 +136,5 @@ Deploy-DLLs $dist
 $gameClimax = Join-Path $GameMods 'mods\intimacy\climax'
 Copy-Folder "$path\mods\intimacy\climax" $gameClimax
 Write-Host "deployed $gameClimax"
+Seed-SuspectIni
 if ($distribute) { Distribute $dist }

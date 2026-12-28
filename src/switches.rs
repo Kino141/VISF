@@ -472,7 +472,7 @@ fn launcher_root() -> Option<PathBuf> {
         if let Some(root) = crate::platform::config_root() {
             return Ok(root);
         }
-        let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+        let exe = crate::platform::host_exe().map_err(|e| format!("current_exe: {e}"))?;
         launcher_root_from_exe(&exe).ok_or_else(|| "launcher_root_from_exe returned None".to_owned())
     }) {
         Ok(Ok(p)) => Some(p),

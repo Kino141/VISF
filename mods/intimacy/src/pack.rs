@@ -507,7 +507,7 @@ pub fn packs_dir_candidates() -> Vec<PathBuf> {
             out.push(PathBuf::from(trimmed));
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = bbc_mods::platform::host_exe() {
         if let Some(exe_dir) = exe.parent() {
             push_pack_candidates_for_dir(&mut out, exe_dir);
         }
@@ -536,7 +536,7 @@ pub fn expected_packs_dir_hint() -> PathBuf {
         return dir;
     }
     let base = self_module_dir()
-        .or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)))
+        .or_else(|| bbc_mods::platform::host_exe().ok().and_then(|p| p.parent().map(PathBuf::from)))
         .map(|d| {
             if d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
                 d.parent().map(PathBuf::from).unwrap_or(d)

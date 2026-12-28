@@ -419,7 +419,7 @@ fn try_install(base: usize) -> Result<(), String> {
             let dir = std::env::var_os("LARP_GAME_DIR").filter(|p| !p.is_empty())?;
             ui_archive(Path::new(&dir))
         })
-        .or_else(|| launcher_ui(std::env::current_exe().ok()?.parent()?))
+        .or_else(|| launcher_ui(bbc_mods::platform::host_exe().ok()?.parent()?))
         .ok_or("phone UI archive unavailable via run, LARP_GAME_DIR or launcher configuration")?;
     tracing::info!(path = %path.display(), "intimacy/strangers: located phone UI archive");
     let table = index(&path).ok_or("unrecognized UI texture layout")?;

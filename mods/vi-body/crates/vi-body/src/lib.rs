@@ -534,8 +534,54 @@ pub(crate) fn now_ms() -> u64 {
     CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
+/// The runner executable as vi_body should see it (in place of `current_exe()`). When this DLL
+/// sits in a `mods` folder (VODKA / Suspect), `<parent of mods>\<exe name>`: on Suspect the exe
+/// runs from `Suspect\native\native\` but `mods\body_studio` and the logs belong in `Suspect\`.
+pub(crate) fn host_exe() -> std::io::Result<PathBuf> {
+    static PINNED: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let exe = std::env::current_exe()?;
+    let pinned = PINNED.get_or_init(|| {
+        let dir = self_module_dir()?;
+        if !dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods")) {
+            return None;
+        }
+        Some(dir.parent()?.join(exe.file_name()?))
+    });
+    Ok(pinned.clone().unwrap_or(exe))
+}
+
+#[cfg(windows)]
+fn self_module_dir() -> Option<PathBuf> {
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleFileNameW, GetModuleHandleExW,
+    };
+    let mut hmod = std::ptr::null_mut();
+    let ok = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            self_module_dir as *const () as *const u16,
+            &mut hmod,
+        )
+    };
+    if ok == 0 || hmod.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetModuleFileNameW(hmod, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    PathBuf::from(String::from_utf16_lossy(&buf[..n])).parent().map(PathBuf::from)
+}
+
+#[cfg(not(windows))]
+fn self_module_dir() -> Option<PathBuf> {
+    None
+}
+
 fn init_logging() {
-    let log_dir = std::env::current_exe()
+    let log_dir = host_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from))
         .map(|d| {

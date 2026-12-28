@@ -34,6 +34,58 @@ pub fn config_root() -> Option<PathBuf> {
     CONFIG_ROOT.get().cloned()
 }
 
+static HOST_EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// The runner executable as the mods should see it. Use this in place of `current_exe()`.
+///
+/// When this DLL sits in a folder named `mods` (VODKA's and Suspect's mod loaders), the result is
+/// `<parent of mods>\<exe name>`, so every `exe.parent()` lookup lands on the folder that holds
+/// `mods\` and the `.ini` files. VODKA: the same as `current_exe()`. Suspect: its exe runs from
+/// `Suspect\native\native\` but loads mods from `Suspect\mods\`, so this gives `Suspect\`.
+/// Anywhere else (LARP's `bin\`, PengVIn) it is `current_exe()`.
+pub fn host_exe() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let pinned = HOST_EXE.get_or_init(|| {
+        let dir = self_module_dir()?;
+        if !dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods")) {
+            return None;
+        }
+        Some(dir.parent()?.join(exe.file_name()?))
+    });
+    Ok(pinned.clone().unwrap_or(exe))
+}
+
+/// Folder of the DLL that holds this code.
+#[cfg(windows)]
+fn self_module_dir() -> Option<PathBuf> {
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleFileNameW, GetModuleHandleExW,
+    };
+    let mut hmod = std::ptr::null_mut();
+    let ok = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            self_module_dir as *const () as *const u16,
+            &mut hmod,
+        )
+    };
+    if ok == 0 || hmod.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetModuleFileNameW(hmod, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    PathBuf::from(String::from_utf16_lossy(&buf[..n])).parent().map(PathBuf::from)
+}
+
+#[cfg(not(windows))]
+fn self_module_dir() -> Option<PathBuf> {
+    None
+}
+
 /// Sets the folder holding the drop-in `.panim` packs (once; later calls are ignored).
 pub fn set_packs_dir(dir: PathBuf) {
     let _ = PACKS_DIR.set(dir);

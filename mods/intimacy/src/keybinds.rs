@@ -1124,7 +1124,7 @@ pub(super) fn extract_json_str_field(json: &str, key: &str) -> Option<String> {
 }
 
 fn find_bindings_ini_path() -> Option<PathBuf> {
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let exe_dir = bbc_mods::platform::host_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(ref dir) = exe_dir {
         let cfg_path = dir.join("launcher-config.json");
@@ -1150,7 +1150,7 @@ fn find_bindings_ini_path() -> Option<PathBuf> {
 }
 
 fn running_in_vodka() -> bool {
-    std::env::current_exe()
+    bbc_mods::platform::host_exe()
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("vodka.exe")))
         .unwrap_or(false)
@@ -1223,7 +1223,7 @@ pub fn ini_path() -> Option<PathBuf> {
     if let Some(root) = bbc_mods::platform::config_root() {
         return Some(root.join("intimacy-keys.ini"));
     }
-    let exe = std::env::current_exe().ok()?;
+    let exe = bbc_mods::platform::host_exe().ok()?;
     let dir = exe.parent()?;
     let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
         dir.parent().unwrap_or(dir)

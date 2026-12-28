@@ -209,7 +209,7 @@ pub fn set_enabled(on: bool) {
 }
 
 pub(super) fn dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(|p| p.join("strangers"))
+    bbc_mods::platform::host_exe().ok()?.parent().map(|p| p.join("strangers"))
 }
 
 /// Recheck the generation under the book lock so a late worker can't overwrite a new contact.

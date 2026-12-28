@@ -321,7 +321,7 @@ pub unsafe extern "C" fn bbc_sdk_log(utf8_ptr: *const u8, utf8_len: usize) {
 }
 
 fn init_logging() {
-    let log_dir = std::env::current_exe()
+    let log_dir = bbc_mods::platform::host_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from))
         .map(|d| {
