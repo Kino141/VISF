@@ -427,6 +427,18 @@ pub fn limp_times(limp: bool) -> (u64, u64) {
     (t.woman_limp_ms, t.man_limp_ms)
 }
 
+/// `0` when `ped` is Jason or Lucia (the player characters never go limp), else `length_ms`.
+fn skip_limp_for_protagonist(ped: usize, who: &str, length_ms: u64) -> u64 {
+    if length_ms == 0 || ped == 0 {
+        return length_ms;
+    }
+    if crate::rva::is_jason_ped(ped) || crate::rva::is_lucia_ped(ped) {
+        tracing::info!("intimacy[limp]: {who} {ped:#x} skipped (player character)");
+        return 0;
+    }
+    length_ms
+}
+
 /// Queues what plays after a scene that just ended (`male` = actor0, `female` = actor1): with
 /// `limp` (the finisher played), she goes limp and so does he when his time is above 0
 /// (`limp.rs`); then the `[hurt_anim]` ones, once each is up again. Complete entries play;
@@ -434,8 +446,9 @@ pub fn limp_times(limp: bool) -> (u64, u64) {
 pub fn queue_after_scene_anims(now_ms: u64, male: usize, female: usize, limp: bool) {
     let t = crate::extra_switches::get();
     let (her_limp, his_limp) = limp_times(limp);
-    //I added this. yay!! 
-    let her_limp = if crate::rva::is_lucia_ped(female){ 0 } else {her_limp};
+    // The player characters (Jason, Lucia) never go limp, in either slot.
+    let her_limp = skip_limp_for_protagonist(female, "female", her_limp);
+    let his_limp = skip_limp_for_protagonist(male, "male", his_limp);
     crate::limp::queue(now_ms, female, "female", her_limp);
     crate::limp::queue(now_ms, male, "male", his_limp);
     let list = [
