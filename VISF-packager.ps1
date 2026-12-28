@@ -2,14 +2,14 @@
 #   Full:      .\VISF-packager.ps1 --label <label> --version <version> [--no-deploy]
 #              tests, release build, dist folder + zip, then deploys DLLs and the climax folder.
 #   DLLs only: .\VISF-packager.ps1 --deploy-dll-only   (or -DeployDLLOnly)
-#              release build and copy the four DLLs to the game. No tests, dist, label or version.
+#              release build and copy the five DLLs to the game. No tests, dist, label or version.
 # Named only (-Label x) or --label x; nothing binds by position.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Label,
     [string]$Version,
     # Game mods folder (holds bbc_mods.dll); VISF data goes in its mods\intimacy subfolder.
-    [string]$GameMods = 'D:\Games\GTA.6.Recomp-InsaneRamZes\vodka-continued-win64\mods',
+    [string]$GameMods = 'D:\Games\GTA.6.Recomp-InsaneRamZes\vodka-win64\mods',
     [switch]$NoDeploy,
     [switch]$DeployDLLOnly,
     [switch]$distribute,
@@ -24,6 +24,7 @@ $dlls = [ordered]@{
     'bbc_mods.dll'  = "$path\payload\target\release\bbc_mods.dll"
     'xinput1_4.dll' = "$path\loader\target\release\xinput1_4.dll"
     'vi_body.dll'   = "$path\mods\vi-body\target\release\vi_body.dll"
+    'car_wardrobe.dll' = "$path\mods\car-wardrobe\target\release\car_wardrobe.dll"
     # Fork add-on (LT+Y Knock Down, testing); delete it from the game's mods\ to remove it.
     'ragdoll.dll'   = "$path\mods\ragdoll\target\release\ragdoll.dll"
 }
@@ -53,6 +54,7 @@ function Build-Release {
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\loader\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\payload\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\vi-body\Cargo.toml")
+    Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\car-wardrobe\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\ragdoll\Cargo.toml")
 }
 
