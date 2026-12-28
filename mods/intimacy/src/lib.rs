@@ -172,6 +172,8 @@ mod partner_trio;
 mod name_entry;
 // Fork: butt smack and oral sounds (see kino/mod.rs).
 mod kino;
+// KINOS: diagnostic log of vehicles that vanish near an NPC scene. See `vehicle_watch.rs`.
+mod vehicle_watch;
 
 mod vip_cash;
 #[cfg(windows)]
@@ -1132,6 +1134,7 @@ fn start_scene(
     }
     LAST_THRUST_RUMBLE_MS.store(0, Ordering::Release);
     SCENE_ACTIVE.store(true, Ordering::Release);
+    vehicle_watch::on_scene_start(anchor, now_ms());
     if let Ok(mut s) = SESSION.lock() {
         // Switching pack/position mid-scene (same pair) keeps the scene clock, so rewards count the
         // whole encounter.
@@ -1611,6 +1614,7 @@ fn restore_stage_after_climax(now: u64) {
 
 fn stop_scene(reason: &str) {
     SCENE_ACTIVE.store(false, Ordering::Release);
+    vehicle_watch::on_scene_end(now_ms());
     // A finisher cut short by anything else (despawn, mod disabled, ...) earns nothing.
     let finisher_was_running = finisher::is_running();
     finisher::cancel();
@@ -1797,6 +1801,7 @@ fn tick_frame() {
     fappages::tick();
     pester::tick();
     npc_sex::tick_frame(now);
+    vehicle_watch::tick(now_ms());
     // Stuck OCum stays on the recipient after the scene (climax/linger.rs).
     climax::linger_tick(now);
     kino::frame(now); // fork: always-on body physics outside scenes (kino/body_physics.rs)

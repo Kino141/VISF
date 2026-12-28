@@ -2992,6 +2992,7 @@ pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
         }
         return 0;
     }
+    crate::vehicle_watch::on_queue_destroy(entity);
     let orig_addr = ORIG_QUEUE_DESTROY_ENTITY.load(Ordering::Acquire);
     if orig_addr != 0 {
         let orig: extern "win64" fn(usize) -> u8 = unsafe { std::mem::transmute(orig_addr) };

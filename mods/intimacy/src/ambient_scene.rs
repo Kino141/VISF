@@ -144,6 +144,7 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
         "intimacy[npc_sex]: scene STARTED {male:#x} + {female:#x}, '{pack_name}' / '{label}', {} ms",
         until_ms.saturating_sub(now)
     );
+    crate::vehicle_watch::on_scene_start(anchor, now);
     true
 }
 
@@ -180,6 +181,7 @@ pub(super) fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
     npc_sex::on_ambient_scene_ended(male, female, reason == "ambient done");
     arrange_scene::on_ambient_scene_ended(male, female, reason == "ambient done", now_ms());
     tracing::info!("intimacy[npc_sex]: scene STOPPED ({reason})");
+    crate::vehicle_watch::on_scene_end(now_ms());
 }
 
 /// NPC pair speed `elapsed_ms` into the scene: `start_speed`, eased (smoothstep) up to

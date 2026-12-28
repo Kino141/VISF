@@ -903,6 +903,7 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
     }
     INVOLVED[0].store(male.ped, Ordering::Release);
     INVOLVED[1].store(female.ped, Ordering::Release);
+    crate::vehicle_watch::on_approach(fpos, crate::now_ms());
     for anim in [t.hurt_male, t.hurt_female] {
         if anim.is_complete() && unsafe { rva::does_anim_dict_exist_locked(anim.dict) } {
             unsafe { rva::request_anim_dict_locked(anim.dict) };
