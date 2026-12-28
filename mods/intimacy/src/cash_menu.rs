@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
-use crate::extra_switches::{self, Protagonist};
+use crate::extra_switches;
 
 /// Which protagonist a purse belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,18 +41,11 @@ impl Who {
         if crate::rva::is_jason_ped(ped) { Self::Jason } else { Self::Lucia }
     }
 
-    fn name(self) -> String {
-        let n = extra_switches::names();
+    /// The story name; `request_toast` (`lang::tr`) shows the chosen one.
+    fn name(self) -> &'static str {
         match self {
-            Self::Jason => n.jason,
-            Self::Lucia => n.lucia,
-        }
-    }
-
-    fn protagonist(self) -> Protagonist {
-        match self {
-            Self::Jason => Protagonist::Jason,
-            Self::Lucia => Protagonist::Lucia,
+            Self::Jason => "Jason",
+            Self::Lucia => "Lucia",
         }
     }
 
@@ -466,9 +459,9 @@ unsafe fn pay_out_own_purse_locked(me: Who) {
     }
 }
 
-fn toast(me: Who, title: &str, body: &str) {
-    let (t, b) = extra_switches::names().personalize(Some(me.protagonist()), title, body);
-    crate::undress::request_toast(&t, &b, 3.0);
+/// `me` is the player, whose name the toast pump puts in front (`undress/toast_names.rs`).
+fn toast(_me: Who, title: &str, body: &str) {
+    crate::undress::request_toast(title, body, 3.0);
 }
 
 /// Dollars to move: `want`, but never more than `available` (0 when either is 0 or less).

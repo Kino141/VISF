@@ -111,7 +111,7 @@ pub unsafe extern "C" fn bbc_sdk_translate_utf8(
     output: *mut u8,
     capacity: usize,
 ) -> usize {
-    if input.is_null() || len == 0 || len > isize::MAX as usize || !bbc_mods::lang::is_zh() {
+    if input.is_null() || len == 0 || len > isize::MAX as usize { // KINOS: no language gate, names are swapped in every language
         return 0;
     }
     let Ok(original) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(input, len) }) else {

@@ -717,10 +717,10 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 crate::prompt::set_flirt_prompt(Some("Accept His Offer"));
                 PROMPT_ACCEPTED.store(false, Ordering::Release);
                 PROMPT_SHOWN.store(true, Ordering::Release);
-                let name = crate::extra_switches::names().lucia;
+                // `request_toast` (`lang::tr`) puts in her chosen name.
                 crate::undress::request_toast(
-                    &name.to_uppercase(),
-                    &format!("A man asks {name} for sex. Y / E: accept. Walk away to say no."),
+                    "LUCIA",
+                    "A man asks Lucia for sex. Y / E: accept. Walk away to say no.",
                     t.npc_sex_prompt_secs as f32,
                 );
                 st.phase = Phase::Prompt { pair, until_ms: now_ms + t.npc_sex_prompt_secs * 1_000 };

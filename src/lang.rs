@@ -331,7 +331,8 @@ fn translate(s: &str) -> Cow<'_, str> {
 }
 
 pub fn tr(s: &str) -> Cow<'_, str> {
-    if is_zh() { translate(s) } else { Cow::Borrowed(s) }
+    // KINOS: the chosen protagonist names, after the translation.
+    crate::display_names::shown(s, |s| if is_zh() { translate(s) } else { Cow::Borrowed(s) })
 }
 
 /// Only dictionary entries can occupy permanent storage. Dynamic labels and
@@ -347,13 +348,15 @@ fn static_map() -> &'static HashMap<&'static str, CString> {
 }
 
 pub fn static_label(s: &'static CStr) -> &'static CStr {
-    if is_zh()
-        && let Ok(key) = s.to_str()
-        && let Some(value) = static_map().get(key)
+    let source = s.to_str().unwrap_or_default();
+    let shown = if is_zh()
+        && let Some(value) = static_map().get(source)
     {
-        return value.as_c_str();
-    }
-    s
+        value.as_c_str()
+    } else {
+        s
+    };
+    crate::display_names::apply_static(source, shown) // KINOS: the chosen protagonist names
 }
 
 pub fn register_choice() {

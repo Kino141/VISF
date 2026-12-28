@@ -9,7 +9,7 @@ param(
     [string]$Label,
     [string]$Version,
     # Game mods folder (holds bbc_mods.dll); VISF data goes in its mods\intimacy subfolder.
-    [string]$GameMods = 'D:\Games\GTA.6.Recomp-InsaneRamZes\vodka-win64\mods',
+    [string]$GameMods = 'D:\Games\GTA.6.Recomp-InsaneRamZes\vodka-continued-win64\mods',
     [switch]$NoDeploy,
     [switch]$DeployDLLOnly,
     [switch]$distribute,

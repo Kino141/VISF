@@ -9,12 +9,16 @@
 //!   picks a letter, Right adds it, Left deletes, A saves (with the picked letter), B cancels.
 //!
 //! While it is open the game's controls are off (`mandy_sink::hook_control_update`) and the other
-//! VISF hotkeys are skipped (`lib.rs`). Saving rewrites only that line under `[names]` in
+//! VISF hotkeys are skipped (`lib.rs`). The new names show on every VISF screen
+//! (`bbc_mods::display_names`); this module's own texts name the story character as written.
+//! Saving rewrites only that line under `[names]` in
 //! `intimacy-extras.ini` (comments kept), which stays the one place names live.
 //! (Kino141 fork addition.)
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+
+use bbc_mods::display_names::AS_WRITTEN;
 
 use crate::gamepad::PadState;
 use crate::keybinds::{Bindings, PadAction};
@@ -156,7 +160,8 @@ pub(crate) fn has_script_work() -> bool {
 // Mod Settings rows
 
 fn row_values(who: Who) -> Vec<String> {
-    vec![who.current(), "Rename on resume".to_owned()]
+    // As written: a chosen name that is the other story name stays itself.
+    vec![format!("{AS_WRITTEN}{}", who.current()), "Rename on resume".to_owned()]
 }
 
 fn row_get(who: Who) -> usize {
@@ -172,14 +177,21 @@ fn row_set(who: Who, i: usize) {
     }
 }
 
+const JASON_LABEL: &str = "Jason's Name";
+const JASON_HELP: &str = "What Jason is called on every VISF screen. Pick Rename on resume, then close the pause menu to type a new name (controller: D-pad Up/Down letter, Right add, Left delete, A save, B cancel).";
+const LUCIA_LABEL: &str = "Lucia's Name";
+const LUCIA_HELP: &str = "What Lucia is called on every VISF screen. Pick Rename on resume, then close the pause menu to type a new name (controller: D-pad Up/Down letter, Right add, Left delete, A save, B cancel).";
+
 /// Registers the Names tab. Call once from `install`.
 pub(crate) fn register() {
     use bbc_mods::switches::{Choice, register_choice};
+    // The rows name the story characters (every other text shows the chosen names).
+    bbc_mods::display_names::keep(&[JASON_LABEL, JASON_HELP, LUCIA_LABEL, LUCIA_HELP]);
     register_choice(Choice {
         group: "Names",
         key: "intimacy.name_jason",
-        label: "Jason's Name",
-        help: "What Jason is called in notifications. Pick Rename on resume, then close the pause menu to type a new name (controller: D-pad Up/Down letter, Right add, Left delete, A save, B cancel).",
+        label: JASON_LABEL,
+        help: JASON_HELP,
         values: || row_values(Who::Jason),
         get: || row_get(Who::Jason),
         set: |i| row_set(Who::Jason, i),
@@ -187,8 +199,8 @@ pub(crate) fn register() {
     register_choice(Choice {
         group: "Names",
         key: "intimacy.name_lucia",
-        label: "Lucia's Name",
-        help: "What Lucia is called in notifications. Pick Rename on resume, then close the pause menu to type a new name (controller: D-pad Up/Down letter, Right add, Left delete, A save, B cancel).",
+        label: LUCIA_LABEL,
+        help: LUCIA_HELP,
         values: || row_values(Who::Lucia),
         get: || row_get(Who::Lucia),
         set: |i| row_set(Who::Lucia, i),
@@ -271,7 +283,7 @@ pub(crate) fn frame(
         }
         Outcome::Save(who, name) => match save(who, &name) {
             Ok(()) => {
-                crate::undress::request_toast("NAMES", &format!("{} is now called {name}.", who.story_name()), 3.0);
+                crate::undress::request_toast("NAMES", &format!("{AS_WRITTEN}{} is now called {name}.", who.story_name()), 3.0);
                 close();
             }
             Err(e) => crate::undress::request_toast("NAMES", &e, 3.0),
@@ -410,7 +422,7 @@ fn panel_text(b: &NameBox, binds: &Bindings) -> String {
     let name = |a: PadAction| binds.get_pad(a).format_ini();
     let typed = if b.picking { format!("{}[{}]", b.buf, b.picked()) } else { format!("{}_", b.buf) };
     format!(
-        "{}'s name: {typed}   |   [{}/{}] Letter  [{}] Add  [{}] Delete  [{}] Save  [{}] Cancel   (keyboard: type, Enter, Esc)",
+        "{AS_WRITTEN}{}'s name: {typed}   |   [{}/{}] Letter  [{}] Add  [{}] Delete  [{}] Save  [{}] Cancel   (keyboard: type, Enter, Esc)",
         b.who.story_name(),
         name(PadAction::NameNext),
         name(PadAction::NamePrev),

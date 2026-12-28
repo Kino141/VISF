@@ -3,6 +3,8 @@
 //! Every module is opt-in: nothing happens unless the host calls its `install`. Gameplay mods are
 //! separate crates in `mods/`. See README.md.
 
+// KINOS: the chosen protagonist names on every VISF screen. See `display_names.rs`.
+pub mod display_names;
 // KINOS: Mod Settings tab placement for rows registered elsewhere. See `fork_tabs.rs`.
 mod fork_tabs;
 pub mod frame;

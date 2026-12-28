@@ -91,12 +91,11 @@ impl Names {
         Ok(())
     }
 
-    /// Rewrites one notification: every "Jason"/"Lucia" (and upper-case "JASON"/"LUCIA") becomes the
-    /// chosen name, and the title gets the player character's name in front unless it already
-    /// names them (e.g. "MIKE'S CUT").
+    /// Puts the player character's name in front of a notification's title unless it already names
+    /// them (e.g. "MIKE'S CUT"). The texts already carry the chosen names: every displayed text gets
+    /// them in `bbc_mods::lang::tr` (`bbc_mods::display_names`, fed by [`reload`]).
     pub fn personalize(&self, player: Option<Protagonist>, title: &str, body: &str) -> (String, String) {
-        let title = self.rename(title);
-        let body = self.rename(body);
+        let (title, body) = (title.to_owned(), body.to_owned());
         let Some(p) = player else { return (title, body) };
         let who = match p {
             Protagonist::Jason => &self.jason,
@@ -110,21 +109,6 @@ impl Names {
             return (title, body);
         }
         (format!("{who} | {title}"), body)
-    }
-
-    fn rename(&self, text: &str) -> String {
-        // Through placeholders, so a new name that contains the other default is not renamed twice.
-        let pairs = [("Jason", &self.jason, '\u{1}', '\u{2}'), ("Lucia", &self.lucia, '\u{3}', '\u{4}')];
-        let mut out = text.to_owned();
-        for (from, to, up, mixed) in pairs {
-            if to != from {
-                out = out.replace(&from.to_uppercase(), &up.to_string()).replace(from, &mixed.to_string());
-            }
-        }
-        for (_, to, up, mixed) in pairs {
-            out = out.replace(up, &to.to_uppercase()).replace(mixed, to);
-        }
-        out
     }
 }
 
@@ -256,7 +240,7 @@ pub fn default_ini_text() -> String {
          ; Older intimacy-tuning.ini files are still read first; a line here wins over the same line there.\n\
          \n\
          [names]\n\
-         ; What the two protagonists are called in notifications (1-20 characters).\n\
+         ; What the two protagonists are called on every VISF screen (1-20 characters).\n\
          ; jason = Jason\n\
          ; lucia = Lucia\n\
          \n\
@@ -368,6 +352,7 @@ fn reload() {
         if s.current.as_ref() != Some(&e) {
             tracing::info!("intimacy[extras]: loaded ({} problem(s))", problems.len());
         }
+        bbc_mods::display_names::set(&e.names.jason, &e.names.lucia);
         s.current = Some(e);
         s.last_mtimes = (mtime(&old_p), mtime(&new_p));
         s.last_check = Some(Instant::now());
@@ -396,9 +381,10 @@ mod tests {
     #[test]
     fn names_personalize_notifications() {
         let n = Names { jason: "Mike".to_owned(), lucia: "Rosa".to_owned() };
-        let (t, b) = n.personalize(Some(Protagonist::Jason), "JASON'S CUT", "+$50");
+        // The texts arrive with the names already put in (`lang::tr`).
+        let (t, b) = n.personalize(Some(Protagonist::Jason), "MIKE'S CUT", "+$50");
         assert_eq!((t.as_str(), b.as_str()), ("MIKE'S CUT", "+$50"));
-        let (t, b) = n.personalize(Some(Protagonist::Lucia), "RELATIONSHIP", "Jason & Lucia +3 (40)");
+        let (t, b) = n.personalize(Some(Protagonist::Lucia), "RELATIONSHIP", "Mike & Rosa +3 (40)");
         assert_eq!((t.as_str(), b.as_str()), ("ROSA | RELATIONSHIP", "Mike & Rosa +3 (40)"));
         let (t, _) = n.personalize(None, "INTIMACY", "");
         assert_eq!(t, "INTIMACY");

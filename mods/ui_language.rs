@@ -50,12 +50,10 @@ pub fn mode() -> u8 {
 
 #[allow(dead_code)]
 pub fn tr(text: &str) -> Cow<'_, str> {
-    let Some((get, translate)) = exports() else {
+    // KINOS: asked in every language, the core also swaps in the chosen protagonist names.
+    let Some((_, translate)) = exports() else {
         return Cow::Borrowed(text);
     };
-    if get() != 1 {
-        return Cow::Borrowed(text);
-    }
     let mut buf = [0u8; 512];
     let n = unsafe { translate(text.as_ptr(), text.len(), buf.as_mut_ptr(), buf.len()) };
     if n == 0 || n > 64 * 1024 {
