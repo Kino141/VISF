@@ -90,7 +90,7 @@ pub(super) fn register_pad_cash_menu() {
         group: "Intimacy",
         key: "intimacy.pad_cash_menu",
         label: "Pad: Relationship Menu (Cash)",
-        help: "Controller button for the Relationship menu: with Jason or Lucia close by, give or take cash (RT give, LT take, A give all, B close). Opens only with no LB/RB/LT/RT held (numbers: Mod Settings > Cash Menu).",
+        help: "Controller button for the Relationship menu: hold it with Jason or Lucia close by, then give or take cash (RT give, LT take, A give all, B or a tap closes). Opens only with no LB/RB/LT/RT held, never with the phone up or in a story scene (hold time and numbers: Mod Settings > Cash Menu).",
         values: || keybinds::pad_choice_values(keybinds::PadAction::CashMenu),
         get: || keybinds::pad_choice_get(keybinds::PadAction::CashMenu),
         set: |i| keybinds::pad_choice_set(keybinds::PadAction::CashMenu, i),

@@ -101,6 +101,8 @@ pub struct Tuning {
     // [cash_menu]
     /// Relationship menu (D-pad Right): Jason and Lucia give each other cash.
     pub cash_menu: bool,
+    /// Hold the open button (D-pad Right) this long to open the menu; a tap does nothing.
+    pub cash_open_hold_ms: u64,
     /// Dollars one RT / LT press moves.
     pub cash_step_usd: u32,
     /// Hold RT / LT this long before it repeats.
@@ -276,6 +278,7 @@ impl Tuning {
         stage_hype_range_m: 4.0,
 
         cash_menu: true,
+        cash_open_hold_ms: 500,
         cash_step_usd: 100,
         cash_hold_delay_ms: 400,
         cash_repeat_ms: 110,
@@ -391,6 +394,7 @@ impl Tuning {
         self.stage_hype_bonus = self.stage_hype_bonus.clamp(0.0, 3.0);
         self.stage_hype_range_m = self.stage_hype_range_m.clamp(1.0, 15.0);
         self.cash_step_usd = self.cash_step_usd.clamp(1, 100_000);
+        self.cash_open_hold_ms = self.cash_open_hold_ms.clamp(200, 2_000);
         self.cash_hold_delay_ms = self.cash_hold_delay_ms.clamp(100, 3_000);
         self.cash_repeat_ms = self.cash_repeat_ms.clamp(30, 2_000);
         self.cash_radius_m = self.cash_radius_m.clamp(1.5, 25.0);
@@ -581,7 +585,8 @@ rows! {
     slider STAGE_HYPE_BONUS, "lucia_stage", "jason_hype_percent", "Jason Hypes Her", "Extra on each tip while Jason is close to the stage; hype also builds faster.", 0, 300, 10, P, 100.0, pc(D.stage_hype_bonus);
     slider STAGE_HYPE_RANGE, "lucia_stage", "hype_range", "Hype Range", "How close to the pole Jason must be to hype her.", 1, 15, 1, M, 1.0, r(D.stage_hype_range_m);
 
-    switch CASH_MENU, "cash_menu", "enabled", "Relationship Cash Menu", "Jason and Lucia give each other cash (D-pad Right / Ctrl+F6 near each other).", D.cash_menu;
+    switch CASH_MENU, "cash_menu", "enabled", "Relationship Cash Menu", "Jason and Lucia give each other cash (hold D-pad Right / Ctrl+F6 near each other).", D.cash_menu;
+    slider CASH_OPEN_HOLD, "cash_menu", "open_hold_ms", "Hold to Open", "Hold D-pad Right this long to open the menu; a tap does nothing (Ctrl+F6 opens on a tap).", 200, 2000, 50, MS, 1.0, n(D.cash_open_hold_ms);
     slider CASH_STEP, "cash_menu", "step_usd", "Cash Step", "RT / PageUp gives this much, LT / PageDown takes it back.", 10, 10000, 10, USD, 1.0, D.cash_step_usd as i32;
     slider CASH_HOLD, "cash_menu", "hold_delay_ms", "Hold Before Repeat", "Hold RT / LT this long before it repeats.", 100, 3000, 50, MS, 1.0, n(D.cash_hold_delay_ms);
     slider CASH_REPEAT, "cash_menu", "repeat_ms", "Repeat Every", "One step this often while held.", 30, 2000, 10, MS, 1.0, n(D.cash_repeat_ms);
@@ -829,6 +834,7 @@ pub fn get() -> Tuning {
         stage_hype_range_m: f(&STAGE_HYPE_RANGE),
 
         cash_menu: on(&CASH_MENU),
+        cash_open_hold_ms: ms(&CASH_OPEN_HOLD),
         cash_step_usd: v(&CASH_STEP).max(1) as u32,
         cash_hold_delay_ms: ms(&CASH_HOLD),
         cash_repeat_ms: ms(&CASH_REPEAT),

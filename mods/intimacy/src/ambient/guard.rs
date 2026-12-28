@@ -89,10 +89,21 @@ fn story_clear(flag: Option<u8>) -> bool {
 }
 
 pub(super) fn free_roam() -> bool {
+    story_clear_checked().unwrap_or(false)
+}
+
+/// A story mission / scripted scene is running: the story flag is set. `false` when the game
+/// layout is unknown, so callers that only want to stay out of the way are not locked out.
+pub(super) fn story_running() -> bool {
+    story_clear_checked() == Some(false)
+}
+
+/// `Some(clear)` when the layout is verified, `None` when it is not.
+fn story_clear_checked() -> Option<bool> {
     static VERIFIED: OnceLock<usize> = OnceLock::new();
     let base = rva::base();
     if base == 0 {
-        return false;
+        return None;
     }
     let verified = VERIFIED.get_or_init(|| {
         if layout_matches(|offset, dst| {
@@ -108,14 +119,14 @@ pub(super) fn free_roam() -> bool {
     });
     let mut flag = [0xff];
     if *verified != base {
-        return false;
+        return None;
     }
     let clear = story_clear(read(base, STORY_FLAG, &mut flag).then_some(flag[0]));
     static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
     if LAST.swap(clear as u8, std::sync::atomic::Ordering::Relaxed) != clear as u8 {
         tracing::info!("intimacy/ambient: free roam={clear} story_flag={}", flag[0]);
     }
-    clear
+    Some(clear)
 }
 
 #[repr(C, align(32))]

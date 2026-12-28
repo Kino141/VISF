@@ -79,7 +79,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 | `bootycall.rs`, `lucia_stage.rs` | `look_target.rs` | Hold the Look button (`pad_look` / `look` in `intimacy-keys.ini`, default LT / the game's aim key; read per frame by `look_target::poll` next to `focus::poll`) and look at a thing: camera ray vs an upright column (stage pole, the other lead). `bootycall.rs` gates its on-foot Jason & Lucia prompts on `lt_on_ped`; `flirt.rs` stands down while `lucia_stage::owns_prompts` | one hook line in each |
 | `lib.rs` | `pack_refresh.rs` | Reload packs when pack folders change | `start_scene`, `packs()` |
 | `lib.rs` | `fork_settings.rs` | Mod Settings rows of fork features | `register_switches` (5 calls, at the rows' old positions so the menu order is unchanged) |
-| `lib.rs` | `cash_menu::frame` | Relationship menu input | `tick_frame` |
+| `lib.rs`, `ambient.rs` + `ambient/guard.rs` (`story_running`: the story flag, `false` on an unknown layout) | `cash_menu::frame` | Relationship menu input: hold the pad button `open_hold_ms` to open (a tap is left to the game), KB tap; blocked and closed by the phone (`rva::is_cellphone_active`) and story missions / scripted scenes (`ambient::story_running`) | `tick_frame`; `ambient::story_running` (one wrapper), `guard::story_running` / `story_clear_checked` (split out of `free_roam`, same result) |
 | `pack.rs` | `pack/folder.rs` | Loose packs: `.panim` files load without `pack.json`, unlisted files added A to Z, folder fingerprint | `load_pack_dir`, `is_pack_dir` |
 | `rva.rs` | `rva/police.rs` | Cop / combat / arresting natives, `is_cop_engaged_locked` | — (re-exported) |
 | `rva.rs` | `rva/mission_entity.rs` | Claim / release mission entities | — |

@@ -1,15 +1,17 @@
 //! Relationship menu: Jason and Lucia give each other cash (additions #18).
 //!
-//! With the other protagonist close by and the player on foot, D-pad Right (KB Ctrl+F6) opens a
-//! bottom-center panel with both wallets and the relationship score:
+//! With the other protagonist close by and the player on foot, holding D-pad Right for
+//! `[cash_menu] open_hold_ms` (KB: a Ctrl+F6 tap) opens a bottom-center panel with both wallets and
+//! the relationship score. A D-pad Right tap is left to the game (phone, menus, interactions):
 //! - RT (KB PageUp): give `[cash_menu] step_usd`; hold to keep giving.
 //! - LT (KB PageDown): take `step_usd` back; hold to keep taking.
 //! - A (KB Home): give the whole wallet.
-//! - B (KB Backspace) or D-pad Right again: close.
+//! - B (KB Backspace) or a D-pad Right tap: close.
 //!
-//! It opens only when D-pad Right is pressed alone (no LB / RB / LT / RT held, so the game's own
+//! It opens only when D-pad Right is held alone (no LB / RB / LT / RT held, so the game's own
 //! lock-on interactions such as giving a weapon or food keep their buttons), out of a scene, with
-//! no modal, pole dance, lap dance or escort prompt up. While it is open the game's aim / attack /
+//! no phone, story mission / scripted scene (`ambient::story_running`), modal, pole dance, lap dance
+//! or escort prompt up; any of those starting closes it. While it is open the game's aim / attack /
 //! sprint / jump / reload inputs on those buttons are switched off for the frame
 //! (`mandy_sink::hook_control_update`).
 //!
@@ -60,7 +62,8 @@ impl Who {
 /// One frame of menu input, read by `lib.rs` from the pad and the keyboard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MenuInput {
-    /// The open / close hotkey went down this frame (`pad_cash_menu` / `cash_menu`).
+    /// Open / close this frame: the pad button held for `open_hold_ms` (open), tapped (close), or
+    /// the keyboard hotkey pressed (`pad_cash_menu` / `cash_menu`).
     pub toggle: bool,
     /// RT / PageUp is held.
     pub give_held: bool,
@@ -139,6 +142,10 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 static DISPLAY_DIRTY: AtomicBool = AtomicBool::new(false);
 /// Script-thread work queued from [`step`].
 static HAS_WORK: AtomicBool = AtomicBool::new(false);
+/// When the pad open button went down while the menu was shut (0 = not held,
+/// [`HOLD_FIRED`] = already opened, waiting for release).
+static OPEN_HOLD_SINCE: AtomicU64 = AtomicU64::new(0);
+const HOLD_FIRED: u64 = u64::MAX;
 /// Next time the script thread checks for a purse waiting for the player character.
 static NEXT_PURSE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
 const PURSE_CHECK_EVERY_MS: u64 = 3_000;
@@ -612,8 +619,8 @@ mod tests {
     }
 }
 
-/// The Relationship menu's input for this frame (`lib.rs::tick_frame`, free roam). D-pad Right /
-/// Ctrl+F6 opens it with Jason or Lucia close by; while it is open, RT / LT / A / B (PageUp /
+/// The Relationship menu's input for this frame (`lib.rs::tick_frame`, free roam). Holding D-pad
+/// Right (or a Ctrl+F6 tap) opens it with Jason or Lucia close by; while it is open, RT / LT / A / B (PageUp /
 /// PageDown / Home / Backspace) reach only the menu. Returns `true` when the menu used the frame.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn frame(
@@ -640,13 +647,35 @@ pub(crate) fn frame(
         && on_foot
         && crate::escort::is_pole_dancing().is_none()
         && !crate::strip_club::is_lap_dancing()
-        && !crate::prompt::has_escort_prompts();
+        && !crate::prompt::has_escort_prompts()
+        && !crate::rva::is_cellphone_active()
+        && !crate::ambient::story_running();
     // Only D-pad Right alone: with LB / RB / LT / RT held it belongs to other combos and to
     // the game's own lock-on interactions (give weapon, give food, ...).
     let open_exclude = freeroam_mods | gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_LT | gamepad::BTN_RT;
     let menu_open = is_open();
     let pb = binds.get_pad(keybinds::PadAction::CashMenu);
-    let pad_toggle = pad.bind_pressed_ex(pb.modifier, pb.button, if menu_open { 0 } else { open_exclude });
+    let pad_toggle = if menu_open {
+        // Closing is a tap; the hold that opened it is still down, so it needs a new press.
+        pad.bind_pressed_ex(pb.modifier, pb.button, 0)
+    } else {
+        let others = open_exclude & !(pb.modifier | pb.button);
+        let held = pad.held(pb.modifier | pb.button) && (pb.modifier != 0 || !pad.any_held(others));
+        let since = OPEN_HOLD_SINCE.load(Ordering::Acquire);
+        let (next, fire) = open_hold(
+            since,
+            now,
+            pad.bind_pressed_ex(pb.modifier, pb.button, open_exclude),
+            held,
+            allowed,
+            extra_switches::get().cash_open_hold_ms,
+        );
+        OPEN_HOLD_SINCE.store(next, Ordering::Release);
+        fire
+    };
+    if menu_open && !pad.held(pb.modifier | pb.button) {
+        OPEN_HOLD_SINCE.store(0, Ordering::Release);
+    }
     let input = MenuInput {
         toggle: pad_toggle || keys.action_pressed_ex(binds, keybinds::Action::CashMenu, freeroam_kb_mods.as_slice()),
         give_held: menu_open && (pad.held(gamepad::BTN_RT) || keys.held(0x21)), // PageUp
@@ -655,4 +684,49 @@ pub(crate) fn frame(
         close: menu_open && (pad.bind_pressed_ex(0, gamepad::BTN_B, 0) || keys.pressed(0x08)), // Backspace
     };
     step(now, input, partner, allowed)
+}
+
+/// Hold-to-open for the pad button while the menu is shut. `since` = [`OPEN_HOLD_SINCE`];
+/// `pressed` = the button went down alone this frame; `held` = it is still down alone. Returns
+/// the new `since` and whether the menu should open this frame. A press made while blocked
+/// (phone, story scene, ...) never counts, and a hold that fired must be let go first.
+fn open_hold(since: u64, now: u64, pressed: bool, held: bool, allowed: bool, hold_ms: u64) -> (u64, bool) {
+    match since {
+        HOLD_FIRED if held => (HOLD_FIRED, false),
+        HOLD_FIRED => (0, false),
+        0 if pressed && allowed => (now.max(1), false),
+        0 => (0, false),
+        _ if !held || !allowed => (0, false),
+        t if now.saturating_sub(t) >= hold_ms => (HOLD_FIRED, true),
+        t => (t, false),
+    }
+}
+
+#[cfg(test)]
+mod open_hold_tests {
+    use super::{HOLD_FIRED, open_hold};
+
+    #[test]
+    fn tap_does_nothing_hold_opens_once() {
+        // Tap: press, release before the hold time.
+        let (s, f) = open_hold(0, 1_000, true, true, true, 500);
+        assert!(!f);
+        assert_eq!(open_hold(s, 1_200, false, false, true, 500), (0, false));
+        // Hold: fires at 500 ms, then waits for release.
+        let (s, _) = open_hold(0, 2_000, true, true, true, 500);
+        assert_eq!(open_hold(s, 2_499, false, true, true, 500), (s, false));
+        let (s, f) = open_hold(s, 2_500, false, true, true, 500);
+        assert!(f && s == HOLD_FIRED);
+        assert_eq!(open_hold(s, 3_500, false, true, true, 500), (HOLD_FIRED, false));
+        assert_eq!(open_hold(s, 3_600, false, false, true, 500), (0, false));
+    }
+
+    #[test]
+    fn blocked_press_or_hold_never_opens() {
+        assert_eq!(open_hold(0, 1_000, true, true, false, 500), (0, false));
+        let (s, _) = open_hold(0, 1_000, true, true, true, 500);
+        assert_eq!(open_hold(s, 1_600, false, true, false, 500), (0, false));
+        // Still holding after the block clears: no new press, no open.
+        assert_eq!(open_hold(0, 2_000, false, true, true, 500), (0, false));
+    }
 }

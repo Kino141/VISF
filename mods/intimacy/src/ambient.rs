@@ -13,6 +13,12 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 // instead of resetting the NPC's entire task tree when the interaction ends.
 pub(super) const COMMAND_MS: i32 = 2_000;
 
+/// A story mission or scripted scene is running (the story flag the automatic offers wait on).
+/// `false` when the game layout is unknown.
+pub(crate) fn story_running() -> bool {
+    guard::story_running()
+}
+
 pub(super) fn allowed() -> bool {
     enabled() && guard::free_roam()
 }
