@@ -15,6 +15,11 @@
 //! normal VISF scene with full controls, and he pays her (`lucia_pay_min` / `lucia_pay_max`) when
 //! it is finished; letting the prompt run out or walking away is a no.
 //!
+//! Playing Jason with a nude Lucia beside him (`ask_jason = 1`), men ask Jason for her: the same
+//! Accept prompt asks him. A yes plays the arranged scene Jason gives Lucia as Just Watch, always
+//! (`arrange_scene::start_watched`, whatever *Just Watch* is set to), paid as Arrange pays; with
+//! no clear spot for them he leaves. Lucia is never knocked down, held or sent running here.
+//!
 //! One encounter at a time (VISF binds one scene at a time); the player's own scenes always win
 //! and end an ambient one. Never during the player's scene, dances, club shifts or a menu.
 //!
@@ -56,6 +61,8 @@ const LEAVE_GRACE_MS: u64 = 5_000;
 const START_GRACE_MS: u64 = 3_000;
 /// Playing Lucia, walking this far from him says no.
 const PROMPT_WALK_OFF_M: f32 = 4.0;
+/// Playing Jason, walking this far from the man says no (he stands at Lucia, Jason a step off).
+const PROMPT_WALK_OFF_JASON_M: f32 = 6.0;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static NEXT_PUMP_MS: AtomicU64 = AtomicU64::new(0);
@@ -83,6 +90,15 @@ struct Pair {
     female: Who,
     /// She is the player (Lucia).
     player: bool,
+    /// She is Lucia beside the player Jason: Jason is asked for her (`ask_jason`).
+    for_jason: bool,
+}
+
+impl Pair {
+    /// A story protagonist this module must not hold, claim, release or send running.
+    fn protagonist_her(self) -> bool {
+        self.player || self.for_jason
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,6 +113,8 @@ enum Phase {
     /// Both walk to `spot` (open ground a few metres from her) before [`Phase::StartAmbient`].
     ToSpot { pair: Pair, pack: usize, stage: usize, spot: Vec3, scene_ms: u64, since_ms: u64 },
     StartPlayer { pair: Pair, since_ms: u64 },
+    /// Jason said yes: the arranged scene, Just Watch (`arrange_scene::start_watched`).
+    StartWatched { pair: Pair, since_ms: u64 },
     InAmbient { pair: Pair },
     InPlayer { pair: Pair },
 }
@@ -144,7 +162,7 @@ impl State {
         let pos = |w: Who| if live(w) { rva::entity_world_pos(w.ped) } else { None };
         let from = pos(pair.female).or_else(|| pos(pair.male)).unwrap_or(Vec3::ZERO);
         self.leaving.push(Leave { who: pair.male, at_ms: now_ms + leave_in_ms, from, run: false });
-        if !pair.player {
+        if !pair.protagonist_her() {
             self.release.push(pair.female);
         }
         let (mut back, keep): (Vec<Who>, Vec<Who>) = self.claimed.iter().partition(|w| **w == pair.male || **w == pair.female);
@@ -184,6 +202,11 @@ pub fn is_involved(ped: usize) -> bool {
     ped != 0 && INVOLVED.iter().any(|s| s.load(Ordering::Acquire) == ped)
 }
 
+/// The Accept prompt is up on the Flirt prompt slot (Jason's Flirt prompt keeps off it).
+pub fn prompt_shown() -> bool {
+    PROMPT_SHOWN.load(Ordering::Acquire)
+}
+
 /// One atomic load or two: called on every natives unlock.
 pub fn has_script_work() -> bool {
     (enabled() || PROMPT_SHOWN.load(Ordering::Relaxed)) && crate::now_ms() >= NEXT_PUMP_MS.load(Ordering::Acquire)
@@ -202,7 +225,7 @@ pub fn on_ambient_scene_ended(male: usize, female: usize, finished: bool) {
             // She runs from him like women run from Jason after a Quick Start (`[aftermath]`).
             let from = if live(pair.male) { rva::entity_world_pos(pair.male.ped) } else { None };
             st.finish(pair, now, &t, wait, if finished { "done" } else { "cut short" });
-            if let (true, false, Some(from)) = (finished && t.npc_sex_run_away_m > 0.0, pair.player, from) {
+            if let (true, false, Some(from)) = (finished && t.npc_sex_run_away_m > 0.0, pair.protagonist_her(), from) {
                 st.leaving.push(Leave { who: pair.female, at_ms: now + run_after_scene_ms(&t, her_limp), from, run: true });
             }
         }
@@ -456,6 +479,19 @@ pub fn tick_frame(now_ms: u64) {
                 st.finish(pair, now_ms, &t, 0, "scene could not start");
             }
         }
+        Phase::StartWatched { pair, .. } => {
+            if live(pair.male)
+                && live(pair.female)
+                && crate::arrange_scene::start_watched(pair.male.ped, pair.female.ped, crate::rewards::ArrangeKind::JasonGivesLucia)
+            {
+                crate::undress::request_toast("ARRANGE", "Lucia is busy - watch and get paid", 3.5);
+                st.phase = Phase::InAmbient { pair };
+            } else {
+                crate::undress::request_toast("ARRANGE", "No clear spot for them here", 3.5);
+                audio::request_ambient_speech(pair.male.ped, &[audio::CTX_SIGH_LOW]);
+                st.finish(pair, now_ms, &t, ASK_MS, "Jason said yes, but no clear spot to watch");
+            }
+        }
         Phase::StartPlayer { pair, .. } => {
             if live(pair.male) && crate::start_npc_asked_scene(pair.male.ped) {
                 st.phase = Phase::InPlayer { pair };
@@ -579,6 +615,9 @@ fn pair_problem(pair: Pair) -> Option<&'static str> {
     if pair.player && rva::local_player_ped() != Some(pair.female.ped) {
         return Some("character switch");
     }
+    if pair.for_jason && !matches!(rva::active_protagonist(), Some(rva::ActiveProtagonist::Jason)) {
+        return Some("character switch");
+    }
     (!crate::undress::is_ped_nude(pair.female.ped)).then_some("she is dressed again")
 }
 
@@ -592,6 +631,9 @@ fn pair_ok(pair: Pair) -> bool {
         return false;
     }
     if pair.player && rva::local_player_ped() != Some(pair.female.ped) {
+        return false;
+    }
+    if pair.for_jason && !matches!(rva::active_protagonist(), Some(rva::ActiveProtagonist::Jason)) {
         return false;
     }
     crate::undress::is_ped_nude(pair.female.ped)
@@ -659,7 +701,7 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 return;
             };
             if mpos.dist(fpos) <= ASK_M {
-                if !pair.player || t.npc_sex_knockdown_player {
+                if !pair.protagonist_her() || (pair.player && t.npc_sex_knockdown_player) {
                     // SAFETY: both live, script thread, lock held.
                     unsafe { start_knockdown_locked(pair, t) };
                     st.phase = Phase::KnockingDown { pair, until_ms: now_ms + KNOCKDOWN_MS };
@@ -711,6 +753,18 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 return;
             }
             if now_ms < until_ms {
+                return;
+            }
+            if pair.for_jason {
+                crate::prompt::set_flirt_prompt(Some("Let Him Have Lucia"));
+                PROMPT_ACCEPTED.store(false, Ordering::Release);
+                PROMPT_SHOWN.store(true, Ordering::Release);
+                crate::undress::request_toast(
+                    "JASON",
+                    "A man wants Lucia. Y / E: let him (you watch). Walk away to say no.",
+                    t.npc_sex_prompt_secs as f32,
+                );
+                st.phase = Phase::Prompt { pair, until_ms: now_ms + t.npc_sex_prompt_secs * 1_000 };
                 return;
             }
             if pair.player {
@@ -777,18 +831,25 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
             if PROMPT_ACCEPTED.swap(false, Ordering::AcqRel) && !off && pair_ok(pair) && !busy() {
                 hide_prompt_flag();
                 crate::prompt::set_flirt_prompt(None);
-                st.phase = Phase::StartPlayer { pair, since_ms: now_ms };
+                if pair.for_jason {
+                    st.phase = Phase::StartWatched { pair, since_ms: now_ms };
+                    tracing::info!("intimacy[npc_sex]: Jason let man {:#x} have Lucia (just watch)", pair.male.ped);
+                } else {
+                    st.phase = Phase::StartPlayer { pair, since_ms: now_ms };
+                    tracing::info!("intimacy[npc_sex]: Lucia accepted man {:#x}", pair.male.ped);
+                }
                 START_PENDING.store(true, Ordering::Release);
-                tracing::info!("intimacy[npc_sex]: Lucia accepted man {:#x}", pair.male.ped);
                 return;
             }
-            let walked_off = match (rva::entity_world_pos(pair.male.ped), rva::entity_world_pos(pair.female.ped)) {
-                (Some(m), Some(f)) => m.dist(f) > PROMPT_WALK_OFF_M,
+            // Playing Jason: he walks off from the man (Lucia follows Jason, so not her distance).
+            let asked = if pair.for_jason { rva::local_player_ped().unwrap_or(0) } else { pair.female.ped };
+            let walked_off = match (rva::entity_world_pos(pair.male.ped), rva::entity_world_pos(asked)) {
+                (Some(m), Some(f)) => m.dist(f) > if pair.for_jason { PROMPT_WALK_OFF_JASON_M } else { PROMPT_WALK_OFF_M },
                 _ => true,
             };
             if off || now_ms >= until_ms || walked_off || !pair_ok(pair) || busy() {
                 audio::request_ambient_speech(pair.male.ped, &[audio::CTX_SIGH_LOW]);
-                st.finish(pair, now_ms, t, 0, "Lucia said no");
+                st.finish(pair, now_ms, t, 0, if pair.for_jason { "Jason said no" } else { "Lucia said no" });
             }
         }
         Phase::ToSpot { pair, pack, stage, spot, scene_ms, since_ms } => {
@@ -805,7 +866,7 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 START_PENDING.store(true, Ordering::Release);
             }
         }
-        Phase::StartAmbient { pair, since_ms, .. } | Phase::StartPlayer { pair, since_ms } => {
+        Phase::StartAmbient { pair, since_ms, .. } | Phase::StartPlayer { pair, since_ms } | Phase::StartWatched { pair, since_ms } => {
             if now_ms > since_ms + START_GRACE_MS {
                 START_PENDING.store(false, Ordering::Release);
                 st.finish(pair, now_ms, t, 0, "scene never started");
@@ -829,8 +890,10 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
     let Some(player) = rva::local_player_ped() else { return };
     let Some(ppos) = rva::entity_world_pos(player) else { return };
     let ask_player = t.npc_sex_ask_player && matches!(rva::active_protagonist(), Some(rva::ActiveProtagonist::Lucia));
+    let ask_jason = t.npc_sex_ask_jason && matches!(rva::active_protagonist(), Some(rva::ActiveProtagonist::Jason));
 
-    let mut women: Vec<(Who, Vec3, bool)> = Vec::new();
+    // (who, where, she is the player, she is Lucia beside the player Jason)
+    let mut women: Vec<(Who, Vec3, bool, bool)> = Vec::new();
     let mut men: Vec<(Who, Vec3)> = Vec::new();
     let mut consider = |ped: usize, pos: Vec3| {
         if pos.dist(ppos) > t.npc_sex_radius_m + t.npc_sex_approach_m || rva::is_ped_dead_or_dying(ped) || rva::ped_current_vehicle(ped).is_some() {
@@ -841,9 +904,10 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
         let is_player = ped == player;
         if rva::is_ped_female_human(ped) {
             // Her clothes may be on VISF's record (she was stripped): that does not make her busy.
-            let free = if is_player { ask_player } else { crate::witness::can_be_tasked_any_outfit(ped) };
+            let jasons_lucia = ask_jason && !is_player && rva::is_lucia_ped(ped);
+            let free = if is_player { ask_player } else { jasons_lucia || crate::witness::can_be_tasked_any_outfit(ped) };
             if free && pos.dist(ppos) <= t.npc_sex_radius_m && !on_cooldown(&st.women, ped, handle) && crate::undress::is_ped_nude(ped) {
-                women.push((who, pos, is_player));
+                women.push((who, pos, is_player, jasons_lucia));
             }
         } else if !is_player
             && rva::is_ped_male_human(ped)
@@ -861,7 +925,7 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
     }
     women.sort_by(|a, b| a.1.dist(ppos).total_cmp(&b.1.dist(ppos)));
     let Some(wi) = pick(women.len(), roll(0xF00D, now_ms)) else { return };
-    let (female, fpos, player_her) = women[wi];
+    let (female, fpos, player_her, for_jason) = women[wi];
     let Some(&(male, _)) = men
         .iter()
         .filter(|(m, mpos)| m.ped != female.ped && mpos.dist(fpos) <= t.npc_sex_approach_m)
@@ -869,14 +933,14 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
     else {
         return;
     };
-    let pair = Pair { male, female, player: player_her };
+    let pair = Pair { male, female, player: player_her, for_jason };
     // He drops whatever he was doing (fleeing, fighting, phoning) and ignores the world until he
     // is sent off again (`send_off_locked`), then jogs over.
     // SAFETY: live ped read in this same locked call.
     let tasked = unsafe {
         rva::clear_ped_tasks_immediately_real_locked(male.ped, false);
         rva::set_ped_blocking_non_temp_events_locked(male.ped, true);
-        if !player_her {
+        if !player_her && !for_jason {
             // She stops where she is and waits for him instead of fleeing or walking off.
             rva::clear_ped_tasks_immediately_real_locked(female.ped, false);
             rva::set_ped_blocking_non_temp_events_locked(female.ped, true);
@@ -897,7 +961,7 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
     // they are kept until `finish` hands them back.
     for w in [male, female] {
         // SAFETY: live ped read in this same locked call; the player is never claimed.
-        if !(player_her && w == female) && unsafe { rva::claim_as_mission_entity_locked(w.ped) } {
+        if !((player_her || for_jason) && w == female) && unsafe { rva::claim_as_mission_entity_locked(w.ped) } {
             st.claimed.push(w);
         }
     }
@@ -913,7 +977,7 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
     tracing::info!(
         "intimacy[npc_sex]: man {:#x} walks over to {} {:#x} ({:.1} m, kept from cleanup: {})",
         male.ped,
-        if player_her { "Lucia (player)" } else { "woman" },
+        if player_her { "Lucia (player)" } else if for_jason { "Lucia (Jason's)" } else { "woman" },
         female.ped,
         rva::entity_world_pos(male.ped).map_or(0.0, |m| m.dist(fpos)),
         st.claimed.len(),
@@ -1067,7 +1131,7 @@ mod tests {
     fn a_finished_encounter_rests_both_and_sends_him_off() {
         let t = Tuning::DEFAULT;
         let mut st = State::new();
-        let pair = Pair { male: Who { ped: 0x10, handle: 1 }, female: Who { ped: 0x20, handle: 2 }, player: false };
+        let pair = Pair { male: Who { ped: 0x10, handle: 1 }, female: Who { ped: 0x20, handle: 2 }, player: false, for_jason: false };
         st.phase = Phase::InAmbient { pair };
         st.finish(pair, 1_000, &t, 1_500, "test");
         assert_eq!(st.phase, Phase::Idle);

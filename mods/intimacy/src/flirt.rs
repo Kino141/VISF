@@ -1082,6 +1082,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64, focused: Option<&focus::Tar
         if changed {
             st.target_club = entity_world_pos(player).and_then(detect_club_context);
         }
+        // `npc_sex.rs` has the Flirt prompt slot ("Let Him Have Lucia"): leave it be.
+        if crate::npc_sex::prompt_shown() {
+            return;
+        }
         let Some(pressed) = crate::prompt::update_flirt_prompt(st.target_club, changed) else {
             return;
         };

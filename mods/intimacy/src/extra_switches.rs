@@ -189,6 +189,9 @@ pub struct Tuning {
     pub npc_sex_police_join: bool,
     /// Men also ask a nude Lucia when you play her, and how long the Accept prompt stays up.
     pub npc_sex_ask_player: bool,
+    /// Playing Jason with a nude Lucia: men ask Jason for her (Accept prompt Y / E); a yes plays
+    /// the arranged scene as Just Watch.
+    pub npc_sex_ask_jason: bool,
     /// Also knock down Lucia when a man approaches her (instead of only NPC women).
     pub npc_sex_knockdown_player: bool,
     pub npc_sex_prompt_secs: u64,
@@ -324,6 +327,7 @@ impl Tuning {
         npc_sex_approach_speed: 2.0,
         npc_sex_police_join: true,
         npc_sex_ask_player: true,
+        npc_sex_ask_jason: true,
         npc_sex_knockdown_player: false,
         npc_sex_prompt_secs: 8,
         npc_sex_lucia_pay: (50, 150),
@@ -635,6 +639,7 @@ rows! {
     choice NS_APPROACH_SPEED, "npc_sex", "approach_speed", "He Comes Over By", "He drops whatever he was doing until he leaves again.", WALK_JOG_SPRINT, r(D.npc_sex_approach_speed) - 1;
     switch NS_POLICE, "npc_sex", "police_join", "Police Join In", "Police come over too, even mid-chase or mid-arrest.", D.npc_sex_police_join;
     switch NS_ASK_PLAYER, "npc_sex", "ask_player", "Men Ask You", "Men also ask you when you play a nude Lucia (Accept prompt Y / E).", D.npc_sex_ask_player;
+    switch NS_ASK_JASON, "npc_sex", "ask_jason", "Men Ask Jason for Lucia", "Playing Jason with a nude Lucia, men ask you for her (Y / E). Yes: you watch them, like a Just Watch arranged scene, and get the Arrange pay.", D.npc_sex_ask_jason;
     switch NS_KNOCKDOWN_PLAYER, "npc_sex", "knockdown_player", "Knock Down Lucia", "Also knock down Lucia when a man approaches her (instead of only NPC women).", D.npc_sex_knockdown_player;
     slider NS_PROMPT, "npc_sex", "prompt_seconds", "Accept Prompt Time", "", 3, 30, 1, S, 1.0, n(D.npc_sex_prompt_secs);
     slider NS_PAY_MIN, "npc_sex", "lucia_pay_min", "He Pays Lucia (min)", "What he pays Lucia when you accept.", 0, 10000, 10, USD, 1.0, D.npc_sex_lucia_pay.0 as i32;
@@ -881,6 +886,7 @@ pub fn get() -> Tuning {
         npc_sex_approach_speed: (v(&NS_APPROACH_SPEED) + 1) as f32,
         npc_sex_police_join: on(&NS_POLICE),
         npc_sex_ask_player: on(&NS_ASK_PLAYER),
+        npc_sex_ask_jason: on(&NS_ASK_JASON),
         npc_sex_knockdown_player: on(&NS_KNOCKDOWN_PLAYER),
         npc_sex_prompt_secs: ms(&NS_PROMPT),
         npc_sex_lucia_pay: usd(&NS_PAY_MIN, &NS_PAY_MAX),

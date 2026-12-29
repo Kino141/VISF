@@ -50,7 +50,7 @@ pub(super) fn on_ambient_scene_ended(a0: usize, a1: usize, finished: bool, now: 
 
 /// Just Watch: starts the arranged pair as an NPC scene. `false` when there is no stage, no clear
 /// spot or another scene is bound (the caller then starts a normal arranged scene).
-fn start_watched(actor0: usize, actor1: usize, kind: rewards::ArrangeKind) -> bool {
+pub(super) fn start_watched(actor0: usize, actor1: usize, kind: rewards::ArrangeKind) -> bool {
     let now = now_ms();
     let Some((pack, stage, spot, scene_ms)) = npc_sex::watch_plan(actor0, actor1, now) else { return false };
     if !start_ambient_scene(actor0, actor1, pack, stage, spot, now + scene_ms) {
