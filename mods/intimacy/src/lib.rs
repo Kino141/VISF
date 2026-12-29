@@ -21,6 +21,7 @@ mod audio;
 mod bootycall;
 mod camera;
 mod cash_menu;
+mod toast_text;
 mod cheer;
 mod dualsense;
 mod encore;

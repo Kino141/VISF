@@ -1802,15 +1802,21 @@ pub(crate) fn set_timed_offer_locked(label: Option<&str>, now: u64) {
         dismiss_toast_locked(now, true);
         return;
     };
-    let Ok(title) = CString::new(bbc_mods::lang::tr(label).as_bytes()) else { return };
-    let Ok(body) = CString::new(bbc_mods::lang::tr(VIP_ACCEPT_HINT).as_bytes()) else { return };
+    // `intimacy-toasts.ini` first (`toast_text.rs`), then the translation and the chosen names.
+    let label = crate::toast_text::apply(label);
+    let hint = crate::toast_text::apply(VIP_ACCEPT_HINT);
+    let Ok(title) = CString::new(bbc_mods::lang::tr(&label).replace('\0', "")) else { return };
+    let Ok(body) = CString::new(bbc_mods::lang::tr(&hint).replace('\0', "")) else { return };
     post_toast_locked(&ToastMsg { title, body, duration: 5.0 }, now, true);
 }
 
 /// Queues a native in-game Type 1 on-screen feed notification to display on the next script tick.
 pub fn request_toast(title: &str, body: &str, duration_secs: f32) {
-    let title = bbc_mods::lang::tr(title);
-    let body = bbc_mods::lang::tr(body);
+    // `intimacy-toasts.ini` first (`toast_text.rs`), then the translation and the chosen names.
+    let title = crate::toast_text::apply(title);
+    let body = crate::toast_text::apply(body);
+    let title = bbc_mods::lang::tr(&title);
+    let body = bbc_mods::lang::tr(&body);
     let Ok(t) = CString::new(title.replace('\0', "")) else { return };
     let Ok(b) = CString::new(body.replace('\0', "")) else { return };
     let Ok(mut st) = STATE.lock() else { return };
