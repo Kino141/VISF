@@ -140,6 +140,9 @@ pub(crate) fn start_ambient_scene(male: usize, female: usize, pack_idx: usize, s
     voice::set_scene_cast(male, female);
     audio::start_scene_audio(male, female, &stage_id, &label, mouth, oral_role, speed, now);
     face::start_scene(&stage_id, &label, mouth, oral_role, speed, now);
+    // OCum 3D: armed as for the player's scene (`lib.rs` scene start), so the finisher's climax
+    // beat (`finisher.rs` `trigger_climax`) has a scene to fire in.
+    climax::on_scene_start(contact, oral_role, &stage_id, &label, now);
     tracing::info!(
         "intimacy[npc_sex]: scene STARTED {male:#x} + {female:#x}, '{pack_name}' / '{label}', {} ms",
         until_ms.saturating_sub(now)
@@ -176,6 +179,8 @@ pub(super) fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
     face::clear();
     audio::request_stop_scene_audio();
     voice::clear_scene_cast();
+    // OCum 3D: as the player's scene stop (marks linger, then clear).
+    climax::on_scene_stop();
     undress::request_restore_all_keeping_locks(0);
     undress::request_unlock_all();
     npc_sex::on_ambient_scene_ended(male, female, reason == "ambient done");
@@ -217,6 +222,12 @@ pub(super) fn tick_ambient(now: u64, dt: f32, speed: f32, actor0: usize, actor1:
         return true;
     }
     getup::finisher_clip_step(now);
+    // OCum 3D simulation, as the player's scene frame (`lib.rs`); NPC scenes have no climax
+    // body clip, so its events need nothing here.
+    let paused = rva::is_game_paused();
+    let _ = ocumstick::try_catch("OCUM CLIMAX ERROR", "climax::tick_main (NPC scene)", || -> Result<climax::ClimaxTickEvent, String> {
+        Ok(climax::tick_main(now, paused, None))
+    });
     match finisher::male_tremor(now) {
         Some((amp, hz)) => skeleton::set_male_tremor(amp, hz),
         None => skeleton::set_male_tremor(0.0, 1.0),
