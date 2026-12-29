@@ -8,7 +8,9 @@ use crate::sdk;
 
 const GROUP: &str = "Body Studio Extras";
 
-static LOG_HEAD_BONES: AtomicBool = AtomicBool::new(true);
+// Off by default: a dump is ~600 lines written on the script tick each time a skeleton is rebuilt,
+// enough to hitch the game.
+static LOG_HEAD_BONES: AtomicBool = AtomicBool::new(false);
 
 pub fn log_head_bones() -> bool {
     LOG_HEAD_BONES.load(Ordering::Relaxed)

@@ -10,7 +10,7 @@
 //! animation does and need no knowledge of each bone's own axes.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use body_core::CharacterSlot;
@@ -237,7 +237,10 @@ struct FaceSkel {
 /// Bone table per skeleton (names are read once, on the script thread).
 type Table = (HashMap<String, (i32, i32)>, Vec<(i32, i32)>);
 static TABLES: Mutex<Vec<(usize, Table)>> = Mutex::new(Vec::new());
-static TRACKED: Mutex<Vec<FaceSkel>> = Mutex::new(Vec::new());
+// RwLock of Arcs: the hooks run on several worker threads at once; each takes its entry and lets
+// the lock go before editing the pose, so no skeleton is turned away (a Mutex + try_lock held for
+// the whole edit dropped other characters' face edits for that frame).
+static TRACKED: RwLock<Vec<Arc<FaceSkel>>> = RwLock::new(Vec::new());
 static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SKEL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 
@@ -316,8 +319,8 @@ pub fn set_tracked(entries: &[(usize, CharacterSlot, Vec<i32>)]) {
             edits,
         });
     }
-    if let Ok(mut g) = TRACKED.lock() {
-        *g = next;
+    if let Ok(mut g) = TRACKED.write() {
+        *g = next.into_iter().map(Arc::new).collect();
     }
 }
 
@@ -358,9 +361,12 @@ unsafe fn apply(f: &FaceSkel) {
 }
 
 fn run(skel: usize) {
-    let Ok(g) = TRACKED.try_lock() else { return };
-    if let Some(f) = g.iter().find(|f| f.skel == skel) {
-        unsafe { apply(f) };
+    let found = {
+        let Ok(g) = TRACKED.read() else { return };
+        g.iter().find(|f| f.skel == skel).cloned()
+    };
+    if let Some(f) = found {
+        unsafe { apply(&f) };
     }
 }
 

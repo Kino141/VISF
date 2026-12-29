@@ -13,7 +13,7 @@
 //! - Jason Scrotum/Balls: `MH_C_Scrotum` (`0x1C71_2675`), `MH_L_Testicle` (`0x0742_3B04`), `MH_R_Testicle` (`0x7258_9B5E`)
 //! - Optional Female/Universal Hyper Bones: `BM_L/R_Breast`, `BM_L/R_Butt`, `MH_L/R_Butt`, `BM_Stomach`, `BM_L/R_Thigh`.
 
-use std::sync::Mutex;
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use body_core::{BodyPreset, BoneSculpt, GarmentRefitConfig};
@@ -311,7 +311,9 @@ struct TrackedSkel {
 static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SKEL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static HAS_ACTIVE_BONES: AtomicBool = AtomicBool::new(false);
-static TRACKED: Mutex<Vec<TrackedSkel>> = Mutex::new(Vec::new());
+// RwLock: the skeleton hooks run on several worker threads at once; with a Mutex + try_lock two
+// readers turned each other away and one skeleton lost its sculpt for that frame (flicker).
+static TRACKED: RwLock<Vec<TrackedSkel>> = RwLock::new(Vec::new());
 
 /// Computes per-zone `GM_*` garment-surface radial outward offset in meters (NOT uniform scale!).
 /// Surface helper bones (`GM_U01_*`, `GM_L01_*`) sit on the body surface relative to their parent
@@ -490,7 +492,7 @@ pub fn refresh_tracked_skeletons(
         });
     }
     let any = !next.is_empty();
-    if let Ok(mut g) = TRACKED.lock() {
+    if let Ok(mut g) = TRACKED.write() {
         *g = next;
     }
     HAS_ACTIVE_BONES.store(any, Ordering::Release);
@@ -989,7 +991,7 @@ fn find_tracked(skel: usize) -> Option<TrackedSkel> {
     if !HAS_ACTIVE_BONES.load(Ordering::Acquire) || !state::is_enabled() {
         return None;
     }
-    let g = TRACKED.try_lock().ok()?;
+    let g = TRACKED.read().ok()?;
     g.iter().find(|t| t.skel == skel).copied()
 }
 
