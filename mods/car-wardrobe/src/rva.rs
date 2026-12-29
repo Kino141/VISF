@@ -335,6 +335,15 @@ pub fn entity_axes(ent: usize) -> Option<(Vec3, Vec3, Vec3)> {
     }
 }
 
+/// The title's timer pause counts (as intimacy's `rva::is_game_paused`): non-zero while the pause
+/// menu (or anything else that pauses the game) is up.
+const RVA_TIMER_PAUSE_COUNTS: usize = 0x0744_62F0;
+
+pub fn is_game_paused() -> bool {
+    let b = base();
+    b != 0 && rd::<u64>(b + RVA_TIMER_PAUSE_COUNTS).unwrap_or(0) != 0
+}
+
 /// Calls the game's `GetPedVehicle(ped_handle: u32) -> CVehicle*` (`0x144DD7510`).
 pub fn ped_current_vehicle(ped: usize) -> usize {
     let b = base();

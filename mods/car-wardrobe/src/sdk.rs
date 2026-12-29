@@ -20,11 +20,24 @@ type SdkRegisterSwitch = unsafe extern "C" fn(
     set: extern "C" fn(bool),
 );
 type SdkLog = unsafe extern "C" fn(utf8_ptr: *const u8, utf8_len: usize);
+/// `push(ctx, utf8_ptr, utf8_len)` adds one shown value.
+pub type ValuesPush = extern "C" fn(ctx: *mut core::ffi::c_void, ptr: *const u8, len: usize);
+pub type ValuesFn = extern "C" fn(ctx: *mut core::ffi::c_void, push: ValuesPush);
+type SdkRegisterChoice = unsafe extern "C" fn(
+    group: *const c_char,
+    key: *const c_char,
+    label: *const c_char,
+    help: *const c_char,
+    values: ValuesFn,
+    get: extern "C" fn() -> usize,
+    set: extern "C" fn(usize),
+);
 
 struct SdkTable {
     set_dynamic_label: SdkSetDynamicLabel,
     register_switch: SdkRegisterSwitch,
     log: Option<SdkLog>,
+    register_choice: Option<SdkRegisterChoice>,
 }
 
 static SDK: OnceLock<SdkTable> = OnceLock::new();
@@ -47,10 +60,12 @@ pub fn init() -> bool {
         return false;
     };
     let log = unsafe { sym::<SdkLog>(hmod, c"bbc_sdk_log") };
+    let register_choice = unsafe { sym::<SdkRegisterChoice>(hmod, c"bbc_sdk_register_choice") };
     let _ = SDK.set(SdkTable {
         set_dynamic_label,
         register_switch,
         log,
+        register_choice,
     });
     true
 }
@@ -85,6 +100,31 @@ pub fn register_switch(
         return;
     };
     unsafe { (sdk.register_switch)(g.as_ptr(), k.as_ptr(), l.as_ptr(), h.as_ptr(), get, set) };
+}
+
+/// Registers a multi-value row; false when this `bbc_mods.dll` has no choice rows.
+pub fn register_choice(
+    group: &str,
+    key: &str,
+    label: &str,
+    help: &str,
+    values: ValuesFn,
+    get: extern "C" fn() -> usize,
+    set: extern "C" fn(usize),
+) -> bool {
+    let Some(f) = SDK.get().and_then(|s| s.register_choice) else {
+        return false;
+    };
+    let (Ok(g), Ok(k), Ok(l), Ok(h)) = (
+        CString::new(group),
+        CString::new(key),
+        CString::new(label),
+        CString::new(help),
+    ) else {
+        return false;
+    };
+    unsafe { f(g.as_ptr(), k.as_ptr(), l.as_ptr(), h.as_ptr(), values, get, set) };
+    true
 }
 
 pub fn bbc_log(msg: &str) {

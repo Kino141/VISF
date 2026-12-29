@@ -7,6 +7,7 @@
 //! Rockstar's real Safehouse Wardrobe UI, camera, icons, color swatches, savegame persistence,
 //! `Mandy and Vicki`, and `Body Studio` natively with zero custom UI reimplementation.
 
+mod anywhere;
 mod detour;
 mod prompt;
 mod rva;
@@ -20,6 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use rva::{
     BASE, ENTRY_UNLOCK, RVA_NATIVES_LOCK, RVA_UNLOCK, base, init_log, log, now_ms, player_ped,
 };
+
+/// The Mod Settings tab of every row of this DLL.
+const GROUP: &str = "Wardrobe";
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static ORIG_UNLOCK: AtomicUsize = AtomicUsize::new(0);
@@ -54,6 +58,13 @@ fn pump_script_thread_locked() {
         prompt::hide();
         return;
     };
+
+    // Mod Settings > Wardrobe > Open Wardrobe (works without the trunk prompt switched on).
+    anywhere::pump_locked(ped, now);
+    if anywhere::is_armed() {
+        prompt::hide();
+        return;
+    }
 
     if !ENABLED.load(Ordering::Acquire) {
         prompt::hide();
@@ -136,13 +147,14 @@ pub extern "C" fn bbc_mod_init(game_base: usize, tls_index: u32) -> i32 {
 
     if sdk::init() {
         sdk::register_switch(
-            "Car Trunk Wardrobe",
+            GROUP,
             "car_wardrobe.enabled",
             "Car Trunk Wardrobe",
             "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open the game's Safehouse Wardrobe.",
             get_enabled,
             set_enabled,
         );
+        anywhere::register(GROUP);
         sdk::bbc_log("car_wardrobe: initialized native Car Trunk Wardrobe plugin");
         log("sdk: registered Pause Menu > Mod Settings switch");
     } else {
