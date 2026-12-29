@@ -1,6 +1,10 @@
 # VISF Changelog
 
 ## Unreleased
+- **More dances: cage and the NINE1NINE sky stage.** All clips come from the lucia-emotes catalog (`tools-kinos/intimacy/anim_hashes.csv`); a clip a build lacks is skipped and logged. Pole moves are unchanged: the catalog's only new pole set, the Jack of Hearts VIP `pose_x` clips, stays out because v0.1.13 dropped them for floating above the stage.
+  - **Cage** (Lucia at Delights Cabaret): 3 → 11 moves, the `dancer_a` base poses A–D and *Strip Tease A–D*. The club's cage partner copies a move only when her own `dancer_b` dictionary has it, else she keeps dancing. The club's own two-dancer cage show is unchanged.
+  - **NINE1NINE sky stage** (Lucia): now Standing Twerk and the four sexy hip-hop dances (Low, Med, High, Max), in place of the four twerks.
+  - **Not verified in-game yet.**
 - **Car Trunk Wardrobe: open the wardrobe anywhere.** `car_wardrobe.dll`'s rows now have their own Mod Settings tab, **Wardrobe** (was *Car Trunk Wardrobe*): *Car Trunk Wardrobe* (the trunk prompt, unchanged), new **Wardrobe Anywhere** (On by default) and new **Open Wardrobe**: pick *Open on resume* and close the pause menu, and half a second later the game's Safehouse Wardrobe opens where you stand, like the Names rows open their typing box. On foot only; it does nothing in a vehicle or while the wardrobe is already open, and works with the trunk prompt switched off. The row is never saved, so it does not come back armed. `car-wardrobe.log`: `anywhere: armed`, then `session: opened from Mod Settings` or `anywhere: not opened: <why>`. Uses `bbc_sdk_register_choice`; an older `bbc_mods.dll` without it shows only the switches. **Not verified in-game yet.**
 - **VI-Body: less stutter and no flicker.** Three fixes for VI-Body running "a little janky":
   - *Log Head Bones (testing)* is now off by default. On, it wrote every bone of a character (~600 lines) to `vi-body.log` during the script tick each time a skeleton was rebuilt (outfit change, streaming, swap), and wrote the same ones again once 64 were remembered: 9.8 MB in about two hours. A value saved as on in `mods.ini` still turns it on.

@@ -29,7 +29,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use crate::escort::{self, NativeDanceMove, POLE_MOVES, TWERK_MOVES};
+use crate::escort::{self, NativeDanceMove, POLE_MOVES};
 use crate::extra_switches::{self, Tuning};
 use crate::math::{Vec3, joaat32};
 use crate::native_ui::KitchenChoice;
@@ -118,12 +118,23 @@ enum Spot {
     SkyStage { stand: Vec3, yaw: f32, base: Vec3 },
 }
 
+/// NINE1NINE sky stage: `(dict, clip, label)`, solo clips played in place (no pole, no partner).
+/// Standing Twerk and the four sexy hip-hop dances (verified by the lucia-emotes catalog,
+/// `tools-kinos/intimacy/anim_hashes.csv`). A clip this game build lacks is skipped and logged.
+const SKY_STAGE_MOVES: &[(&str, &str, &str)] = &[
+    ("scripted@non_interactive_events@ped_twerk@showoff_twerk", "1f_standing_loop_ped_00", "Standing Twerk"),
+    ("ambient@scenarios@stand@dance@hiphop@sexy@low@female_a@average@base", "base", "Sexy Hip-Hop (Low)"),
+    ("ambient@scenarios@stand@dance@hiphop@sexy@med@female_a@average@base", "base", "Sexy Hip-Hop (Med)"),
+    ("ambient@scenarios@stand@dance@hiphop@sexy@high@female_a@average@base", "base", "Sexy Hip-Hop (High)"),
+    ("ambient@scenarios@stand@dance@hiphop@sexy@max@female_a@average@base", "base", "Sexy Hip-Hop (Max)"),
+];
+
 impl Spot {
     fn moves(self) -> usize {
         match self {
             Spot::Pole => POLE_MOVES.len(),
-            Spot::Cage { .. } => strip_club::DELIGHTS_CAGE_MOVE_CLIPS.len(),
-            Spot::SkyStage { .. } => TWERK_MOVES.len(),
+            Spot::Cage { .. } => strip_club::LUCIA_CAGE_MOVES.len(),
+            Spot::SkyStage { .. } => SKY_STAGE_MOVES.len(),
         }
     }
     /// Lucia's `(dict, clip, label)` for move `idx`.
@@ -134,12 +145,12 @@ impl Spot {
                 (mv.resolved_dict_hash(), joaat32(mv.clip), mv.label)
             }
             Spot::Cage { .. } => {
-                let c = strip_club::DELIGHTS_CAGE_MOVE_CLIPS[idx % strip_club::DELIGHTS_CAGE_MOVE_CLIPS.len()];
-                (joaat32(strip_club::CAGE_DICTS[0]), joaat32(c), c)
+                let (c, label) = strip_club::LUCIA_CAGE_MOVES[idx % strip_club::LUCIA_CAGE_MOVES.len()];
+                (joaat32(strip_club::CAGE_DICTS[0]), joaat32(c), label)
             }
             Spot::SkyStage { .. } => {
-                let mv = TWERK_MOVES[idx % TWERK_MOVES.len()];
-                (mv.resolved_dict_hash(), joaat32(mv.clip), mv.label)
+                let (d, c, label) = SKY_STAGE_MOVES[idx % SKY_STAGE_MOVES.len()];
+                (joaat32(d), joaat32(c), label)
             }
         }
     }
@@ -892,6 +903,14 @@ unsafe fn step_move(st: &mut Show, t: &Tuning, pole: Pole, idx: usize, state: Mo
             if clip_ptr == 0 {
                 return skip(st, "clip missing");
             }
+            // The cage partner copies the move only when her dictionary (`dancer_b`) has it too.
+            let partner = partner.filter(|_| {
+                let has = rva::get_anim_clip_locked(partner_dict, clip) != 0;
+                if !has {
+                    tracing::info!("intimacy[lucia_stage]: cage partner has no '{label}'; she keeps her dance");
+                }
+                has
+            });
             if pole.kind != Spot::Pole {
                 // Cage and sky stage: in place, where she was put. Never LOOPING (plays once).
                 let ok = rva::task_scripted_anim_locked(lucia, dict, clip, -1, 0, 0, 0.28, 0.35).is_some();

@@ -385,6 +385,24 @@ pub(crate) const DELIGHTS_CAGE_MOVE_CLIPS: &[&str] = &[
     "pose_c_idle_v1_ped_00",
 ];
 
+/// Lucia's cage show (`lucia_stage.rs`): `(clip, label)` in `CAGE_DICTS[0]` (`dancer_a`). The first
+/// three are the club show's sways; the rest are `dancer_a` clips verified by the lucia-emotes
+/// catalog (`tools-kinos/intimacy/anim_hashes.csv`). The club's cage partner copies a move only
+/// when `dancer_b` has the clip too (checked when the move starts).
+pub(crate) const LUCIA_CAGE_MOVES: &[(&str, &str)] = &[
+    ("pose_a_idle_v1_ped_00", "Cage Dance Sway A"),
+    ("pose_b_idle_v1_ped_00", "Cage Dance Sway B"),
+    ("pose_c_idle_v1_ped_00", "Cage Dance Sway C"),
+    ("pose_a_base_ped_00", "Cage Dance Pose A"),
+    ("pose_a_top_down_ped_00", "Strip Tease A"),
+    ("pose_b_base_ped_00", "Cage Dance Pose B"),
+    ("pose_b_top_down_ped_00", "Strip Tease B"),
+    ("pose_c_base_ped_00", "Cage Dance Pose C"),
+    ("pose_c_top_down_ped_00", "Strip Tease C"),
+    ("pose_d_base_ped_00", "Cage Dance Pose D"),
+    ("pose_d_top_down_ped_00", "Strip Tease D"),
+];
+
 /// Verified `anm_paper` (`data.rpf@0xb07000`, `fxlists.rpf` row 30) 3D flying dollar-bill PTFX!
 /// Uses the game's real 3D cash-bill debris meshes (`ptfx_model_debris_paper_cash_01..04`).
 pub const PTFX_ASSET_ANM_PAPER: u32 = 0x2F7E_8980; // joaat("anm_paper")
