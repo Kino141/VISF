@@ -6,7 +6,6 @@
 pub(super) fn has_work() -> bool {
     crate::finisher::has_script_work()
         || crate::rewards::has_script_work()
-        || crate::cash_menu::has_script_work()
         || crate::name_entry::has_script_work()
         || crate::npc_sex::has_script_work()
         || crate::lucia_stage::has_script_work()
@@ -24,9 +23,6 @@ pub(super) unsafe fn pump_locked(now_ms: u64) {
         }
         if crate::rewards::has_script_work() {
             crate::rewards::pump_script_thread_locked(now_ms);
-        }
-        if crate::cash_menu::has_script_work() {
-            crate::cash_menu::pump_script_thread_locked(now_ms);
         }
         if crate::name_entry::has_script_work() {
             crate::name_entry::pump_script_thread_locked(now_ms);

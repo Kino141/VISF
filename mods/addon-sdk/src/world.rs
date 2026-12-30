@@ -1,6 +1,8 @@
 //! VISF's world services (`visf_addon_*_v1`, `intimacy/src/addon_api.rs`). Call from a script
 //! frame callback ([`crate::core::join_script_frame`]); off it every call answers "nothing".
 
+use std::ffi::CStr;
+
 use crate::core_fn;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -205,4 +207,156 @@ pub fn play_anim(ped: usize, dict: &std::ffi::CStr, clip: &std::ffi::CStr, flags
 pub fn stop_anim(ped: usize, dict: &std::ffi::CStr, clip: &std::ffi::CStr, blend_out: f32) -> bool {
     type F = unsafe extern "C" fn(usize, *const std::ffi::c_char, *const std::ffi::c_char, f32) -> bool;
     core_fn!("visf_addon_stop_anim_v1", F).is_some_and(|f| unsafe { f(ped, dict.as_ptr(), clip.as_ptr(), blend_out) })
+}
+
+// ---- Cash (`cash_menu.dll`) ------------------------------------------------------------------
+
+/// The core has the cash and menu services (`visf_addon_player_cash_v1`, ...).
+pub fn cash_available() -> bool {
+    [
+        c"visf_addon_player_cash_v1",
+        c"visf_addon_player_cash_take_v1",
+        c"visf_addon_player_cash_add_v1",
+        c"visf_addon_ped_wallet_v1",
+        c"visf_addon_wallet_cash_v1",
+        c"visf_addon_wallet_change_v1",
+        c"visf_addon_relationship_v1",
+        c"visf_addon_partner_protag_v1",
+        c"visf_addon_objective_text_v1",
+        c"visf_addon_bind_label_v1",
+        c"visf_addon_menu_input_v1",
+        c"visf_addon_menu_free_v1",
+        c"visf_addon_menu_capture_v1",
+        c"visf_addon_keys_dir_v1",
+        c"visf_addon_toast_v1",
+    ]
+    .iter()
+    .all(|n| crate::core::sym(n).is_some())
+}
+
+/// The player's wallet in dollars.
+pub fn player_cash() -> Option<i64> {
+    let v = core_fn!("visf_addon_player_cash_v1", extern "C" fn() -> i64).map_or(-1, |f| f());
+    (v >= 0).then_some(v)
+}
+
+/// Takes up to `usd` from the player's wallet: the dollars taken.
+pub fn player_cash_take(usd: u32) -> Option<i64> {
+    let v = core_fn!("visf_addon_player_cash_take_v1", extern "C" fn(u32) -> i64).map_or(-1, |f| f(usd));
+    (v >= 0).then_some(v)
+}
+
+pub fn player_cash_add(usd: u32) -> bool {
+    core_fn!("visf_addon_player_cash_add_v1", extern "C" fn(u32) -> bool).is_some_and(|f| f(usd))
+}
+
+/// `ped`'s own game cash inventory (`None` = the game keeps none for them).
+pub fn ped_wallet(ped: usize) -> Option<usize> {
+    let v = core_fn!("visf_addon_ped_wallet_v1", extern "C" fn(usize) -> usize).map_or(0, |f| f(ped));
+    (v != 0).then_some(v)
+}
+
+/// The dollars in inventory `inv`.
+pub fn wallet_cash(inv: usize) -> Option<i64> {
+    let v = core_fn!("visf_addon_wallet_cash_v1", extern "C" fn(usize) -> i64).map_or(-1, |f| f(inv));
+    (v >= 0).then_some(v)
+}
+
+/// Adds (`usd > 0`) or takes (`usd < 0`) cash in `inv`: `(before, after)` read back.
+pub fn wallet_change(inv: usize, usd: i64) -> Option<(i64, i64)> {
+    let f = core_fn!("visf_addon_wallet_change_v1", unsafe extern "C" fn(usize, i64, *mut [i64; 2]) -> bool)?;
+    let mut out = [0i64; 2];
+    unsafe { f(inv, usd, &mut out) }.then_some((out[0], out[1]))
+}
+
+/// Jason and Lucia's relationship score.
+pub fn relationship() -> Option<i32> {
+    let f = core_fn!("visf_addon_relationship_v1", unsafe extern "C" fn(*mut i32) -> bool)?;
+    let mut r = 0;
+    unsafe { f(&mut r) }.then_some(r)
+}
+
+/// The other protagonist as a live ped in the world, or 0.
+pub fn partner_protag() -> usize {
+    core_fn!("visf_addon_partner_protag_v1", extern "C" fn() -> usize).map_or(0, |f| f())
+}
+
+/// Shows `text` as the bottom-centre objective line for `ms` (`None` clears it).
+pub fn objective_text(text: Option<&CStr>, ms: u32) -> bool {
+    core_fn!("visf_addon_objective_text_v1", unsafe extern "C" fn(*const std::ffi::c_char, u32) -> bool)
+        .is_some_and(|f| unsafe { f(text.map_or(std::ptr::null(), |t| t.as_ptr()), ms) })
+}
+
+/// The display label of a bind in `intimacy-keys.ini` (`pad_cash_give` -> `RT`).
+pub fn bind_label(name: &CStr) -> Option<String> {
+    let f = core_fn!("visf_addon_bind_label_v1", unsafe extern "C" fn(*const std::ffi::c_char, *mut u8, usize) -> usize)?;
+    let mut buf = vec![0u8; 64];
+    let n = unsafe { f(name.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+    if n == 0 {
+        return None;
+    }
+    if n > buf.len() {
+        buf.resize(n, 0);
+        if unsafe { f(name.as_ptr(), buf.as_mut_ptr(), buf.len()) } != n {
+            return None;
+        }
+    }
+    buf.truncate(n);
+    String::from_utf8(buf).ok()
+}
+
+/// [`menu_input`] bits (the same as `intimacy::addon_menu::bit`).
+pub mod menu_bit {
+    pub const OPEN_PAD: u32 = 1 << 0;
+    pub const OPEN_KEY: u32 = 1 << 1;
+    pub const GIVE: u32 = 1 << 2;
+    pub const TAKE: u32 = 1 << 3;
+    pub const GIVE_ALL: u32 = 1 << 4;
+    pub const CLOSE: u32 = 1 << 5;
+}
+
+/// `(held, pressed since the last call)` of the menu binds ([`menu_bit`]).
+pub fn menu_input() -> (u32, u32) {
+    let Some(f) = core_fn!("visf_addon_menu_input_v1", unsafe extern "C" fn(*mut [u32; 2]) -> bool) else {
+        return (0, 0);
+    };
+    let mut out = [0u32; 2];
+    if unsafe { f(&mut out) } { (out[0], out[1]) } else { (0, 0) }
+}
+
+/// Nothing else owns the screen or the menu's buttons now.
+pub fn menu_free() -> bool {
+    core_fn!("visf_addon_menu_free_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+}
+
+/// The menu is open (call every frame while it is) or closed.
+pub fn menu_capture(on: bool) {
+    if let Some(f) = core_fn!("visf_addon_menu_capture_v1", extern "C" fn(bool)) {
+        f(on);
+    }
+}
+
+/// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`).
+pub fn keys_dir() -> Option<std::path::PathBuf> {
+    let f = core_fn!("visf_addon_keys_dir_v1", unsafe extern "C" fn(*mut u8, usize) -> usize)?;
+    let mut buf = vec![0u8; 260];
+    let n = unsafe { f(buf.as_mut_ptr(), buf.len()) };
+    if n == 0 {
+        return None;
+    }
+    if n > buf.len() {
+        buf.resize(n, 0);
+        if unsafe { f(buf.as_mut_ptr(), buf.len()) } != n {
+            return None;
+        }
+    }
+    buf.truncate(n);
+    String::from_utf8(buf).ok().map(std::path::PathBuf::from)
+}
+
+/// A VISF toast (`title`, `body`, on screen `secs`). Any thread.
+pub fn toast(title: &str, body: &str, secs: f32) {
+    if let Some(f) = core_fn!("visf_addon_toast_v1", extern "C" fn(*const u8, usize, *const u8, usize, f32)) {
+        f(title.as_ptr(), title.len(), body.as_ptr(), body.len(), secs);
+    }
 }

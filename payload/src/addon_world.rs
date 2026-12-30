@@ -180,3 +180,146 @@ pub unsafe extern "C" fn visf_addon_stop_anim_v1(
         _ => false,
     }
 }
+
+// ---- Cash services (`cash_menu.dll`); script frame only. --------------------------------------
+
+/// The player's wallet in dollars, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_player_cash_v1() -> i64 {
+    intimacy::addon_api::player_cash()
+}
+
+/// Takes up to `usd` from the player's wallet: the dollars taken, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_player_cash_take_v1(usd: u32) -> i64 {
+    intimacy::addon_api::player_cash_take(usd)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_player_cash_add_v1(usd: u32) -> bool {
+    intimacy::addon_api::player_cash_add(usd)
+}
+
+/// `ped`'s own game cash inventory, or 0 when the game keeps none for them.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_ped_wallet_v1(ped: usize) -> usize {
+    intimacy::addon_api::ped_wallet(ped)
+}
+
+/// The dollars in inventory `inv`, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_wallet_cash_v1(inv: usize) -> i64 {
+    intimacy::addon_api::wallet_cash(inv)
+}
+
+/// Adds (`usd > 0`) or takes (`usd < 0`) cash in `inv`; the balance before and after to `out`.
+///
+/// # Safety
+/// `out` null or writable for 2 entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_wallet_change_v1(inv: usize, usd: i64, out: *mut [i64; 2]) -> bool {
+    match intimacy::addon_api::wallet_change(inv, usd) {
+        Some((before, after)) => {
+            if !out.is_null() {
+                unsafe { *out = [before, after] };
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+/// Jason and Lucia's relationship score to `out`, when the game has one.
+///
+/// # Safety
+/// `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_relationship_v1(out: *mut i32) -> bool {
+    match intimacy::addon_api::relationship() {
+        Some(r) if !out.is_null() => {
+            unsafe { *out = r };
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The other protagonist as a live ped in the world, or 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_partner_protag_v1() -> usize {
+    intimacy::addon_api::partner_protag()
+}
+
+/// Shows `text` (UTF-8, NUL-terminated) as the bottom-centre objective line for `ms`; null clears it.
+///
+/// # Safety
+/// `text` null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_objective_text_v1(text: *const std::ffi::c_char, ms: u32) -> bool {
+    if text.is_null() {
+        return intimacy::addon_api::objective_text(None, ms);
+    }
+    match unsafe { addon_cstr(text) } {
+        Some(t) => intimacy::addon_api::objective_text(Some(t), ms),
+        None => false,
+    }
+}
+
+/// The display label of bind `name` in `intimacy-keys.ini` (`pad_cash_give` -> `RT`), UTF-8, to
+/// `buf`. Returns its length (over `cap` = size query, nothing written); 0 = unknown name. Any thread.
+///
+/// # Safety
+/// `name` NUL-terminated; `buf` null or writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_bind_label_v1(name: *const std::ffi::c_char, buf: *mut u8, cap: usize) -> usize {
+    let Some(label) = unsafe { addon_cstr(name) }.and_then(intimacy::addon_api::bind_label) else { return 0 };
+    if !buf.is_null() && label.len() <= cap {
+        unsafe { std::ptr::copy_nonoverlapping(label.as_ptr(), buf, label.len()) };
+    }
+    label.len()
+}
+
+// ---- Add-on menu input (`intimacy/src/addon_menu.rs`); any thread. -----------------------------
+
+/// The menu binds held now and pressed since the last call (`addon_menu::bit`) to `out`.
+///
+/// # Safety
+/// `out` writable for 2 entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_menu_input_v1(out: *mut [u32; 2]) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    let (held, pressed) = intimacy::addon_api::menu_input();
+    unsafe { *out = [held, pressed] };
+    true
+}
+
+/// Nothing else owns the screen or the menu's buttons now.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_menu_free_v1() -> bool {
+    intimacy::addon_api::menu_free()
+}
+
+/// The add-on's menu is open (call every frame while it is) or closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_menu_capture_v1(on: bool) {
+    intimacy::addon_api::menu_capture(on);
+}
+
+/// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`), UTF-8, to `buf`.
+/// Returns its length (over `cap` = size query, nothing written). Any thread.
+///
+/// # Safety
+/// `buf` null or writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_keys_dir_v1(buf: *mut u8, cap: usize) -> usize {
+    let Some(dir) = intimacy::addon_api::keys_dir() else {
+        return 0;
+    };
+    let s = dir.to_string_lossy();
+    if !buf.is_null() && s.len() <= cap {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len()) };
+    }
+    s.len()
+}

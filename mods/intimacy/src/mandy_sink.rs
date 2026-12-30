@@ -814,10 +814,9 @@ pub extern "win64" fn hook_control_update() {
     } else if crate::name_entry::is_open() {
         // KINOS: the name typing box (`name_entry.rs`): every game control is off while typing.
         unsafe { crate::rva::lock_gameplay_controls_for_frame(crate::rva::ControlLockMode::FullScene) };
-    } else if crate::cash_menu::is_open() {
-        // Relationship menu: the game's aim / attack / sprint / jump / reload on its buttons are off.
-        use crate::gamepad::{BTN_A, BTN_B, BTN_DPAD_RIGHT, BTN_LT, BTN_RT};
-        let mut pad_mask = BTN_LT | BTN_RT | BTN_A | BTN_B | BTN_DPAD_RIGHT;
+    } else if crate::addon_menu::captured() {
+        // An add-on menu (Cash Menu): the game's aim / attack / sprint / jump / reload on its buttons are off.
+        let mut pad_mask = crate::addon_menu::capture_pad_mask(&crate::keybinds::current());
         if crate::bootycall::crib_prompts_visible() {
             pad_mask |= crate::keybinds::current().crib_used_pad_modifiers();
         }

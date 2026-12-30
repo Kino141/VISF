@@ -1,0 +1,8 @@
+name = "VISF Cash Menu"
+version = "0.1.0"
+author = "Kino141"
+description = "Jason and Lucia give each other cash: hold D-pad Right (Ctrl+F6) near the other one. Needs BBC Mods (VISF). Settings: Mod Settings > Cash Menu, cash-menu.ini; buttons in intimacy-keys.ini."
+library = "libcash_menu.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"

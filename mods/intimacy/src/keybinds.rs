@@ -70,6 +70,12 @@ pub enum Action {
     NudgeReset,
     Arrange,
     CashMenu,
+    /// Cash Menu add-on (`cash_menu.dll`), while its panel is open: give a step (hold repeats),
+    /// take a step back, give everything, close.
+    CashGive,
+    CashTake,
+    CashGiveAll,
+    CashClose,
     /// KINOS: "hold to look at it" (stage pole, the other lead, LT+Y Knock Down). `None` = the
     /// game's aim key (`look_target.rs`).
     Look,
@@ -112,6 +118,10 @@ impl Action {
         Action::NudgeReset,
         Action::Arrange,
         Action::CashMenu,
+        Action::CashGive,
+        Action::CashTake,
+        Action::CashGiveAll,
+        Action::CashClose,
         Action::Look,
     ];
 
@@ -152,6 +162,10 @@ impl Action {
             Self::NudgeReset => "nudge_reset",
             Self::Arrange => "arrange",
             Self::CashMenu => "cash_menu",
+            Self::CashGive => "cash_give",
+            Self::CashTake => "cash_take",
+            Self::CashGiveAll => "cash_give_all",
+            Self::CashClose => "cash_close",
             Self::Look => "look",
         }
     }
@@ -409,6 +423,11 @@ pub enum PadAction {
     ErectDown,
     Arrange,
     CashMenu,
+    /// Cash Menu add-on panel: give, take, give all, close (see [`Action::CashGive`]).
+    CashGive,
+    CashTake,
+    CashGiveAll,
+    CashClose,
     /// KINOS: hold to look at it (`look_target.rs`). Default LT, the game's own aim.
     Look,
     /// KINOS: the context prompt row (`prompt_row.rs`): escort / dance / stage show / Knock Down.
@@ -446,6 +465,10 @@ impl PadAction {
         PadAction::ErectDown,
         PadAction::Arrange,
         PadAction::CashMenu,
+        PadAction::CashGive,
+        PadAction::CashTake,
+        PadAction::CashGiveAll,
+        PadAction::CashClose,
         PadAction::Look,
         PadAction::RowPrimary,
         PadAction::RowSecondary,
@@ -480,6 +503,10 @@ impl PadAction {
             Self::ErectDown => "pad_erect_down",
             Self::Arrange => "pad_arrange",
             Self::CashMenu => "pad_cash_menu",
+            Self::CashGive => "pad_cash_give",
+            Self::CashTake => "pad_cash_take",
+            Self::CashGiveAll => "pad_cash_give_all",
+            Self::CashClose => "pad_cash_close",
             Self::Look => "pad_look",
             Self::RowPrimary => "pad_row_primary",
             Self::RowSecondary => "pad_row_secondary",
@@ -577,6 +604,11 @@ impl Bindings {
         keys[Action::QuickStart.idx()] = KeyPair::single(0x77); // F8
         keys[Action::Arrange.idx()] = KeyPair::combo(VK_CONTROL, 0x77); // Ctrl+F8
         keys[Action::CashMenu.idx()] = KeyPair::combo(VK_CONTROL, 0x75); // Ctrl+F6
+        // Cash Menu panel (only while it is open).
+        keys[Action::CashGive.idx()] = KeyPair::single(0x21); // PageUp
+        keys[Action::CashTake.idx()] = KeyPair::single(0x22); // PageDown
+        keys[Action::CashGiveAll.idx()] = KeyPair::single(0x24); // Home
+        keys[Action::CashClose.idx()] = KeyPair::single(0x08); // Backspace
         keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
         // Bootycall hangout prompts: None = use the Xbox title native CUiPrompt button ([Y/F] and [X/R]);
         // bind any key here (e.g. E / G) to also trigger with a custom keyboard hotkey.
@@ -661,6 +693,11 @@ impl Bindings {
         pad[PadAction::Arrange.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_RIGHT);
         // Relationship menu (cash): D-pad Right alone, free-roam only (ignored with LB/RB/LT/RT held).
         pad[PadAction::CashMenu.idx()] = PadBind::single(gamepad::BTN_DPAD_RIGHT);
+        // Cash Menu panel (only while it is open).
+        pad[PadAction::CashGive.idx()] = PadBind::single(gamepad::BTN_RT);
+        pad[PadAction::CashTake.idx()] = PadBind::single(gamepad::BTN_LT);
+        pad[PadAction::CashGiveAll.idx()] = PadBind::single(gamepad::BTN_A);
+        pad[PadAction::CashClose.idx()] = PadBind::single(gamepad::BTN_B);
         pad[PadAction::EndScene.idx()] = PadBind::combo(act, gamepad::BTN_B);
         pad[PadAction::NextStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_RIGHT);
         pad[PadAction::PrevStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_LEFT);
@@ -841,6 +878,8 @@ impl Bindings {
              ; look / pad_look = hold to look at a pole, the other lead or a person (look = None: the game's aim key).\r\n\
              ; pad_row_primary / pad_row_secondary / pad_row_cancel = the context prompt row (dance, escort, stage show,\r\n\
              ; Knock Down, VIP): the prompt shows and takes the button set here; its keyboard key is the game's own for that button.\r\n\
+             ; cash_give / cash_take / cash_give_all / cash_close (+ pad_ ones) = the Cash Menu panel's buttons\r\n\
+             ; (cash_menu.dll), used only while the panel is open.\r\n\
              ; pad_name_* = the name typing box (Mod Settings > Names): next / previous letter, add, delete, save, cancel.\r\n\r\n",
         );
         s.push_str(&format!("preset = {}\r\n", self.detect_preset().id()));
@@ -1645,6 +1684,32 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::single(0x7B),                    // F12
         KeyPair::NONE,
     ];
+    const CASH_GIVE: &[KeyPair] = &[
+        KeyPair::single(0x21),                    // PageUp
+        KeyPair::single(0xBB),                    // Plus
+        KeyPair::single(0x26),                    // Up
+        KeyPair::single(0x6B),                    // NumpadAdd
+        KeyPair::single(VK_WHEEL_UP),             // WheelUp
+    ];
+    const CASH_TAKE: &[KeyPair] = &[
+        KeyPair::single(0x22),                    // PageDown
+        KeyPair::single(0xBD),                    // Minus
+        KeyPair::single(0x28),                    // Down
+        KeyPair::single(0x6D),                    // NumpadSub
+        KeyPair::single(VK_WHEEL_DOWN),           // WheelDown
+    ];
+    const CASH_GIVE_ALL: &[KeyPair] = &[
+        KeyPair::single(0x24),                    // Home
+        KeyPair::single(0x23),                    // End
+        KeyPair::single(0x0D),                    // Enter
+        KeyPair::single(VK_MBUTTON),              // MMB
+    ];
+    const CASH_CLOSE: &[KeyPair] = &[
+        KeyPair::single(0x08),                    // Backspace
+        KeyPair::single(0x2E),                    // Delete
+        KeyPair::single(0x2D),                    // Insert
+        KeyPair::single(VK_RBUTTON),              // RMB
+    ];
     // KINOS: hold to look (`look_target.rs`); None = the game's aim key.
     const LOOK: &[KeyPair] = &[
         KeyPair::NONE,
@@ -1659,6 +1724,10 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
     match action {
         Action::Arrange => ARRANGE,
         Action::CashMenu => CASH_MENU,
+        Action::CashGive => CASH_GIVE,
+        Action::CashTake => CASH_TAKE,
+        Action::CashGiveAll => CASH_GIVE_ALL,
+        Action::CashClose => CASH_CLOSE,
         Action::Look => LOOK,
         Action::SpendTime => SPEND_TIME,
         Action::SendHome => SEND_HOME,
@@ -1893,6 +1962,10 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
     const NAME_DELETE: &[PadBind] = &[PadBind::single(BTN_DPAD_LEFT), PadBind::single(BTN_LT), PadBind::single(BTN_LTHUMB)];
     const NAME_SAVE: &[PadBind] = &[PadBind::single(BTN_A), PadBind::single(BTN_Y)];
     const NAME_CANCEL: &[PadBind] = &[PadBind::single(BTN_B), PadBind::single(BTN_BACK)];
+    const CASH_GIVE: &[PadBind] = &[PadBind::single(BTN_RT), PadBind::single(BTN_RB), PadBind::single(BTN_DPAD_UP)];
+    const CASH_TAKE: &[PadBind] = &[PadBind::single(BTN_LT), PadBind::single(BTN_LB), PadBind::single(BTN_DPAD_DOWN)];
+    const CASH_GIVE_ALL: &[PadBind] = &[PadBind::single(BTN_A), PadBind::single(BTN_Y), PadBind::single(BTN_X)];
+    const CASH_CLOSE: &[PadBind] = &[PadBind::single(BTN_B), PadBind::single(BTN_BACK)];
     const NONE_ONLY: &[PadBind] = &[PadBind::NONE];
 
     match action {
@@ -1908,6 +1981,10 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadAction::NameSave => NAME_SAVE,
         PadAction::NameCancel => NAME_CANCEL,
         PadAction::CashMenu => CASH_MENU,
+        PadAction::CashGive => CASH_GIVE,
+        PadAction::CashTake => CASH_TAKE,
+        PadAction::CashGiveAll => CASH_GIVE_ALL,
+        PadAction::CashClose => CASH_CLOSE,
         PadAction::SpendTime => SPEND_TIME,
         PadAction::SendHome => SEND_HOME,
         PadAction::OpenModal => OPEN_MODAL,

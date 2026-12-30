@@ -73,7 +73,7 @@ pub(super) fn register_pad_cash_menu() {
         group: "Intimacy",
         key: "intimacy.pad_cash_menu",
         label: "Pad: Relationship Menu (Cash)",
-        help: "Controller button for the Relationship menu: hold it with Jason or Lucia close by, then give or take cash (RT give, LT take, A give all, B or a tap closes). Opens only with no LB/RB/LT/RT held, never with the phone up or in a story scene (hold time and numbers: Mod Settings > Cash Menu).",
+        help: "Controller button for the Cash Menu (cash_menu.dll): hold it with Jason or Lucia close by, then give or take cash with the Pad: Cash Menu buttons below; a tap closes it. Opens only with no LB/RB/LT/RT held, never with the phone up or in a story scene (hold time and numbers: Mod Settings > Cash Menu).",
         values: || keybinds::pad_choice_values(keybinds::PadAction::CashMenu),
         get: || keybinds::pad_choice_get(keybinds::PadAction::CashMenu),
         set: |i| keybinds::pad_choice_set(keybinds::PadAction::CashMenu, i),
@@ -95,7 +95,7 @@ pub(super) fn register_kb_arrange_cash() {
         group: "Intimacy",
         key: "intimacy.key_cash_menu",
         label: "KB+M: Relationship Menu (Cash)",
-        help: "KB+M key for the Relationship menu: with Jason or Lucia close by, PageUp gives cash, PageDown takes it back, Home gives everything, Backspace closes (numbers: Mod Settings > Cash Menu).",
+        help: "KB+M key for the Cash Menu (cash_menu.dll): with Jason or Lucia close by it opens; the KB+M: Cash Menu keys below give, take, give all and close (numbers: Mod Settings > Cash Menu).",
         values: || keybinds::choice_values(keybinds::Action::CashMenu),
         get: || keybinds::choice_get(keybinds::Action::CashMenu),
         set: |i| keybinds::choice_set(keybinds::Action::CashMenu, i),
@@ -203,4 +203,46 @@ pub(super) fn register_ini_pickers() {
         get: || keybinds::pad_choice_get(keybinds::PadAction::NameCancel),
         set: |i| keybinds::pad_choice_set(keybinds::PadAction::NameCancel, i),
     });
+}
+
+/// The Cash Menu add-on's panel buttons (`cash_menu.dll`; read only while its panel is open).
+pub(super) fn register_cash_menu_buttons() {
+    use keybinds::{Action, PadAction};
+    const ROWS: &[(PadAction, Action, &str, &str, &str, &str, &str)] = &[
+        (PadAction::CashGive, Action::CashGive, "intimacy.pad_cash_give", "intimacy.key_cash_give",
+            "Pad: Cash Menu Give", "KB+M: Cash Menu Give", "Gives the other one a cash step; hold to keep giving."),
+        (PadAction::CashTake, Action::CashTake, "intimacy.pad_cash_take", "intimacy.key_cash_take",
+            "Pad: Cash Menu Take", "KB+M: Cash Menu Take", "Takes a cash step back; hold to keep taking."),
+        (PadAction::CashGiveAll, Action::CashGiveAll, "intimacy.pad_cash_give_all", "intimacy.key_cash_give_all",
+            "Pad: Cash Menu Give All", "KB+M: Cash Menu Give All", "Gives the other one your whole wallet."),
+        (PadAction::CashClose, Action::CashClose, "intimacy.pad_cash_close", "intimacy.key_cash_close",
+            "Pad: Cash Menu Close", "KB+M: Cash Menu Close", "Closes the Cash Menu."),
+    ];
+    macro_rules! row {
+        ($i:literal) => {{
+            let (_, _, pk, kk, pl, kl, help) = ROWS[$i];
+            register_choice(Choice {
+                group: "Intimacy",
+                key: pk,
+                label: pl,
+                help,
+                values: || keybinds::pad_choice_values(ROWS[$i].0),
+                get: || keybinds::pad_choice_get(ROWS[$i].0),
+                set: |i| keybinds::pad_choice_set(ROWS[$i].0, i),
+            });
+            register_choice(Choice {
+                group: "Intimacy",
+                key: kk,
+                label: kl,
+                help,
+                values: || keybinds::choice_values(ROWS[$i].1),
+                get: || keybinds::choice_get(ROWS[$i].1),
+                set: |i| keybinds::choice_set(ROWS[$i].1, i),
+            });
+        }};
+    }
+    row!(0);
+    row!(1);
+    row!(2);
+    row!(3);
 }

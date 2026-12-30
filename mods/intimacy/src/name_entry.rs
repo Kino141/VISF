@@ -245,7 +245,6 @@ pub(crate) fn frame(
         }
         let Some(who) = Who::from_id(armed) else { return false };
         ARMED.store(0, Ordering::Release);
-        crate::cash_menu::close("name box");
         let b = NameBox { who, buf: who.current(), picking: false, idx: 0, opened_ms: now, repeat: None };
         if let Ok(mut g) = BOX.lock() {
             *g = Some(b);

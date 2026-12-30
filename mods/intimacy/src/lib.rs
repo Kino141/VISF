@@ -20,7 +20,7 @@ mod ambient;
 mod audio;
 mod bootycall;
 mod camera;
-mod cash_menu;
+mod addon_menu;
 mod toast_text;
 mod dualsense;
 mod encore;
@@ -2280,8 +2280,8 @@ fn tick_frame() {
             return;
         }
 
-        // Relationship menu (cash_menu.rs): owns RT / LT / A / B while open.
-        if cash_menu::frame(now, &binds, &pad, &keys, foreground, game_paused, freeroam_mods, &freeroam_kb_mods) {
+        // An add-on menu (the Cash Menu, `cash_menu.dll`): its binds reach only it while open.
+        if addon_menu::frame(now, &binds, &pad, &keys, foreground, game_paused, freeroam_mods, &freeroam_kb_mods) {
             mute_dualsense_outputs();
             return;
         }
@@ -2438,9 +2438,6 @@ fn tick_frame() {
         return;
     }
 
-    if cash_menu::is_open() {
-        cash_menu::close("scene started");
-    }
     // Active scene controls (Keyboard + Mouse + XInput / DualSense Controller — all customizable via intimacy-keys.ini).
     // Yield completely while the game's Pause Menu / Mod Settings is open so menu navigation never triggers scene binds.
     if game_paused || !foreground {
@@ -3461,6 +3458,7 @@ fn register_switches() {
         set: |i| keybinds::choice_set(keybinds::Action::QuickStart, i),
     });
     fork_settings::register_kb_arrange_cash();
+    fork_settings::register_cash_menu_buttons();
     fork_settings::register_ini_pickers(); // KINOS
     register_choice(Choice {
         group: "Intimacy",

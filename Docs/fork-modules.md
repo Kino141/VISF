@@ -44,8 +44,8 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 
 - **`extra_switches.rs`**: every fork setting that is a number, on/off or pick is a Mod Settings
   row (`Switch` / `Slider` / `Choice`, the bbc-mods way), saved in `mods.ini` under `visf.<area>.<key>`.
-  One tab per area: Scene, Finisher, After Finisher, Rewards, Jason Pays, Lucia Earns, Arrange, Cash Menu,
-  Quick Start, Strip, Sound, Aftermath, NPC Sex, Camera. (Witness and Sex Crowd moved to `witness.dll` and `sex_crowd.dll`, see *Split-out mods*.) Rows hold display
+  One tab per area: Scene, Finisher, After Finisher, Rewards, Jason Pays, Lucia Earns, Arrange,
+  Quick Start, Strip, Sound, Aftermath, NPC Sex, Camera. (Witness, Sex Crowd and Cash Menu moved to `witness.dll`, `sex_crowd.dll` and `cash_menu.dll`, see *Split-out mods*.) Rows hold display
   units (ms, %, m, cm, $); `extra_switches::get()` returns them as one `Tuning` in game units,
   clamped.
 - **`extra_ini.rs`** (`intimacy-extras.ini`, next to `intimacy-keys.ini`): the text settings only:
@@ -62,12 +62,13 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 ## Split-out mods (one mod, one library, one `.ini`)
 
 Tier-B features leave intimacy one at a time, each as its own library that links the shared
-`mods/addon-sdk` crate (`addon_sdk`). Done so far: **Witness**, **Sex Crowd**.
+`mods/addon-sdk` crate (`addon_sdk`). Done so far: **Witness**, **Sex Crowd**, **Cash Menu** (Windows only for now: no Linux build of it yet).
 
 | Mod | Windows | Linux (PengVIn) | Settings | Was |
 |---|---|---|---|---|
 | Witness (Bystanders Notice Nudity) | `mods\witness.dll` | `<title.mods>/witness/libwitness.so` | `witness.ini` + Mod Settings > Witness | `witness.rs` runtime, `intimacy.nude_witness`, `visf.witness.*` |
 | Sex Crowd | `mods\sex_crowd.dll` | `<title.mods>/sex-crowd/libsex_crowd.so` | `sex-crowd.ini` + Mod Settings > Sex Crowd | `cheer.rs`, `intimacy.sex_crowd`, `visf.sex_crowd.*` (`watch_meters` is `watch_cm` now; new: cheer clip length, walk give-up time) |
+| Cash Menu (Relationship menu) | `mods\cash_menu.dll` | not yet | `cash-menu.ini` + Mod Settings > Cash Menu; buttons in `intimacy-keys.ini` | `cash_menu.rs`, `visf.cash_menu.*`; purses still in `intimacy-purses.ini` beside `intimacy-keys.ini`. Its panel buttons were fixed (RT / LT / A / B, PageUp / PageDown / Home / Backspace); now binds `cash_give`, `cash_take`, `cash_give_all`, `cash_close` and their `pad_` ones |
 
 `mods/addon-sdk`:
 
@@ -88,6 +89,18 @@ Tier-B features leave intimacy one at a time, each as its own library that links
   events, or is let go), `_task_go_to_v1` (navmesh walk with arrival radius), `_play_anim_v1` /
   `_stop_anim_v1` (loads the dictionary, then plays; 1 playing, 0 loading, -1 failed). The task and
   anim calls accept a `FREE` or claimed ped.
+- `world` cash and menu services (Cash Menu): `visf_addon_player_cash_v1` / `_player_cash_take_v1` /
+  `_player_cash_add_v1`, `_ped_wallet_v1` (the ped's own game cash inventory, 0 = none),
+  `_wallet_cash_v1`, `_wallet_change_v1` (add or take, balance read back), `_relationship_v1`,
+  `_partner_protag_v1`, `_objective_text_v1` (bottom-centre line; null clears), `_bind_label_v1` (a bind's
+  label from `intimacy-keys.ini`), `_keys_dir_v1`, and the add-on menu input of
+  `intimacy/src/addon_menu.rs`: `_menu_input_v1` (the menu binds held now + pressed since the last read,
+  so no tap is lost between the core's input pass and the script frame), `_menu_free_v1` (nothing
+  else owns the screen: no scene, modal, name box, dance, escort prompt, phone, story scene; on foot,
+  not paused), `_menu_capture_v1` (while the add-on's panel is open, refreshed every frame: the core
+  skips its other free-roam hotkeys and `mandy_sink::hook_control_update` switches the game's actions
+  on those pad buttons off; lapses after 500 ms without a refresh, and at once when a scene or the
+  name box starts).
 - `settings`: a `Table` of rows → the mod's own Mod Settings tab and `<mod>.ini` beside `mods.ini`.
   The `.ini` is re-read within a second of a save (also in game); a menu change rewrites it. On first
   start the values come from `mods.ini` under each row's old intimacy key (`mods_ini_key`), so

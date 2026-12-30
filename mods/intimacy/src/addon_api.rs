@@ -452,3 +452,120 @@ pub fn stop_anim(ped: usize, dict: &str, clip: &str, blend_out: f32) -> bool {
     // SAFETY: on the script frame, which holds the natives lock; live ped.
     unsafe { rva::stop_anim_task_locked(ped, dh, ch, blend_out) }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Cash services (`cash_menu.dll`). Script frame only (natives lock held); off it they answer
+// "nothing" (-1 / 0 / false / None).
+
+/// The player's wallet in dollars, or -1.
+pub fn player_cash() -> i64 {
+    if !on_frame() {
+        return -1;
+    }
+    unsafe { rva::snapshot_player_cash_locked() }.map_or(-1, |c| c.sp_96f2.max(0))
+}
+
+/// Takes up to `usd` from the player's wallet; the dollars actually taken, or -1.
+pub fn player_cash_take(usd: u32) -> i64 {
+    if !on_frame() {
+        return -1;
+    }
+    unsafe { rva::remove_player_cash_locked(usd) }.map_or(-1, |r| r.deducted_usd.max(0))
+}
+
+/// Puts `usd` in the player's wallet.
+pub fn player_cash_add(usd: u32) -> bool {
+    on_frame() && unsafe { rva::add_player_cash_locked(usd) }.is_some()
+}
+
+/// `ped`'s own game cash inventory (0 = the game keeps none for them).
+pub fn ped_wallet(ped: usize) -> usize {
+    if !on_frame() || !rva::is_ped_live(ped) {
+        return 0;
+    }
+    unsafe { rva::own_cash_inventory_locked(ped) }.unwrap_or(0)
+}
+
+/// The dollars in cash inventory `inv` (from [`ped_wallet`]), or -1.
+pub fn wallet_cash(inv: usize) -> i64 {
+    if !on_frame() || inv == 0 {
+        return -1;
+    }
+    unsafe { rva::inventory_cash_locked(inv) }.max(0)
+}
+
+/// Adds (`usd > 0`) or takes (`usd < 0`) cash in inventory `inv`; `(before, after)` read back.
+pub fn wallet_change(inv: usize, usd: i64) -> Option<(i64, i64)> {
+    if !on_frame() || inv == 0 || usd == 0 {
+        return None;
+    }
+    let n = usd.unsigned_abs().min(u64::from(u32::MAX)) as u32;
+    if usd > 0 {
+        unsafe { rva::inventory_add_cash_locked(inv, n) }
+    } else {
+        unsafe { rva::inventory_remove_cash_locked(inv, n) }
+    }
+}
+
+/// Jason and Lucia's relationship score, if the game has one now.
+pub fn relationship() -> Option<i32> {
+    if !on_frame() {
+        return None;
+    }
+    unsafe { rva::relationship_score_locked() }
+}
+
+/// The other protagonist as a live ped in the world, or 0.
+pub fn partner_protag() -> usize {
+    if !on_frame() {
+        return 0;
+    }
+    crate::bootycall::live_partner_protag_ped().unwrap_or(0)
+}
+
+/// Shows `text` as the bottom-centre objective line for `ms` (`None` clears it).
+pub fn objective_text(text: Option<&str>, ms: u32) -> bool {
+    if !on_frame() {
+        return false;
+    }
+    match text {
+        Some(t) => rva::set_native_objective_text(t, ms),
+        None => {
+            rva::clear_native_objective_text();
+            true
+        }
+    }
+}
+
+/// The display label of a bind in `intimacy-keys.ini` (`pad_cash_give` -> `RT`, `cash_give` ->
+/// `PageUp`), or `None` for an unknown name. Any thread.
+pub fn bind_label(name: &str) -> Option<String> {
+    use crate::keybinds::{Action, PadAction};
+    let b = crate::keybinds::current();
+    if let Some(pa) = PadAction::from_ini_key(name) {
+        return Some(b.get_pad(pa).format_display());
+    }
+    Action::from_ini_key(name).map(|a| b.get(a).format_ini())
+}
+
+// Add-on menu input (`addon_menu.rs`). Any thread.
+
+/// `(held, pressed since the last call)` of the menu binds (`addon_menu::bit`).
+pub fn menu_input() -> (u32, u32) {
+    crate::addon_menu::take_input()
+}
+
+/// Nothing else owns the screen or the menu's buttons now.
+pub fn menu_free() -> bool {
+    crate::addon_menu::is_free()
+}
+
+/// The add-on's panel is open (refresh every frame) or closed.
+pub fn menu_capture(on: bool) {
+    crate::addon_menu::set_capture(on);
+}
+
+/// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`). Any thread.
+pub fn keys_dir() -> Option<std::path::PathBuf> {
+    crate::keybinds::ini_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
+}
