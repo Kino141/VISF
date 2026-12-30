@@ -57,7 +57,7 @@ fn dialog_partner(player: usize, pos: Vec3, mission: bool) -> Option<(usize,choi
     Some((ped,choice::Target::identify(rva::entity_handle(ped)?,true,None)?))
 }
 mod mandy_sink;
-mod math;
+pub mod math; // KINOS: pub for the add-on world exports (payload/src/addon_world.rs)
 mod mouse;
 mod npc_sex;
 mod native_ui;

@@ -143,19 +143,6 @@ pub struct Tuning {
     /// How far they run.
     pub panic_flee_m: f32,
 
-    // [witness]
-    /// How far away a bystander can notice a nude person.
-    pub witness_radius_m: f32,
-    /// How long they turn and stare.
-    pub witness_look_ms: u64,
-    /// Chance (0-1) that they then walk away from a nude protagonist, and how far.
-    pub witness_walk_away_chance: f32,
-    pub witness_walk_away_m: f32,
-    /// The same bystander does not react again for this long.
-    pub witness_cooldown_secs: u64,
-    /// Most bystanders who start reacting in one second.
-    pub witness_max_at_once: u32,
-
     // [npc_sex]
     /// Nude women within this many metres of the player can be approached.
     pub npc_sex_radius_m: f32,
@@ -302,13 +289,6 @@ impl Tuning {
         panic_radius_m: 25.0,
         panic_flee_m: 45.0,
 
-        witness_radius_m: 18.0,
-        witness_look_ms: 4_000,
-        witness_walk_away_chance: 0.4,
-        witness_walk_away_m: 30.0,
-        witness_cooldown_secs: 120,
-        witness_max_at_once: 3,
-
         npc_sex_radius_m: 30.0,
         npc_sex_approach_m: 15.0,
         npc_sex_check_secs: 1,
@@ -414,13 +394,6 @@ impl Tuning {
 
         self.panic_radius_m = self.panic_radius_m.clamp(0.0, 80.0);
         self.panic_flee_m = self.panic_flee_m.clamp(10.0, 150.0);
-
-        self.witness_radius_m = self.witness_radius_m.clamp(3.0, 60.0);
-        self.witness_look_ms = self.witness_look_ms.clamp(500, 30_000);
-        self.witness_walk_away_chance = self.witness_walk_away_chance.clamp(0.0, 1.0);
-        self.witness_walk_away_m = self.witness_walk_away_m.clamp(5.0, 100.0);
-        self.witness_cooldown_secs = self.witness_cooldown_secs.clamp(10, 3_600);
-        self.witness_max_at_once = self.witness_max_at_once.clamp(1, 12);
 
         self.npc_sex_radius_m = self.npc_sex_radius_m.clamp(5.0, 80.0);
         self.npc_sex_approach_m = self.npc_sex_approach_m.clamp(3.0, 40.0);
@@ -614,13 +587,6 @@ rows! {
     slider PANIC_RADIUS, "aftermath", "panic_radius_meters", "Panic Radius", "After a Quick Start with a stranger, people this close panic and run (0 = off).", 0, 80, 1, M, 1.0, r(D.panic_radius_m);
     slider PANIC_FLEE, "aftermath", "panic_flee_meters", "Panic Flee Distance", "How far they run.", 10, 150, 5, M, 1.0, r(D.panic_flee_m);
 
-    slider WIT_RADIUS, "witness", "radius_meters", "Bystander Radius", "People who see a nude person this close turn and stare.", 3, 60, 1, M, 1.0, r(D.witness_radius_m);
-    slider WIT_LOOK, "witness", "look_ms", "Stare Length", "How long they stare.", 500, 30000, 250, MS, 1.0, n(D.witness_look_ms);
-    slider WIT_WALK_CHANCE, "witness", "walk_away_chance", "Walk-Away Chance", "Chance they then walk away from a nude Jason or Lucia.", 0, 100, 5, P, 100.0, pc(D.witness_walk_away_chance);
-    slider WIT_WALK_M, "witness", "walk_away_meters", "Walk-Away Distance", "", 5, 100, 5, M, 1.0, r(D.witness_walk_away_m);
-    slider WIT_COOLDOWN, "witness", "cooldown_seconds", "Bystander Cooldown", "The same person does not react again for this long.", 10, 3600, 10, S, 1.0, n(D.witness_cooldown_secs);
-    slider WIT_MAX, "witness", "max_at_once", "Most at Once", "Most people who start reacting in one second.", 1, 12, 1, "", 1.0, D.witness_max_at_once as i32;
-
     slider NS_RADIUS, "npc_sex", "radius_meters", "Nude Women Radius", "Nude women within this distance of you can be asked.", 5, 80, 1, M, 1.0, r(D.npc_sex_radius_m);
     slider NS_APPROACH_M, "npc_sex", "approach_meters", "Men Within", "A man this close to her may walk over.", 3, 40, 1, M, 1.0, r(D.npc_sex_approach_m);
     slider NS_CHECK, "npc_sex", "check_seconds", "Check Every", "How often a man may start walking over.", 1, 120, 1, S, 1.0, n(D.npc_sex_check_secs);
@@ -681,7 +647,6 @@ fn tab(section: &str) -> &'static str {
         "strip" => "Strip",
         "sound" => "Sound",
         "aftermath" => "Aftermath",
-        "witness" => "Witness",
         "npc_sex" => "NPC Sex",
         "sex_crowd" => "Sex Crowd",
         "threesome" => "Threesome",
@@ -860,13 +825,6 @@ pub fn get() -> Tuning {
 
         panic_radius_m: f(&PANIC_RADIUS),
         panic_flee_m: f(&PANIC_FLEE),
-
-        witness_radius_m: f(&WIT_RADIUS),
-        witness_look_ms: ms(&WIT_LOOK),
-        witness_walk_away_chance: frac(&WIT_WALK_CHANCE),
-        witness_walk_away_m: f(&WIT_WALK_M),
-        witness_cooldown_secs: ms(&WIT_COOLDOWN),
-        witness_max_at_once: v(&WIT_MAX).max(0) as u32,
 
         npc_sex_radius_m: f(&NS_RADIUS),
         npc_sex_approach_m: f(&NS_APPROACH_M),

@@ -1,0 +1,19 @@
+# Kino141 fork: shared code for the mods split out of intimacy (witness, ...). Each mod is its own
+# `mods\<mod>.dll` (Windows) / `<title.mods>/<mod>/lib<mod>.so` (PengVIn) and links this in.
+[workspace]
+
+[package]
+name = "visf-addon-sdk"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "addon_sdk"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
+
+[target.'cfg(not(windows))'.dependencies]
+visf-pengvin-addon = { path = "../../pengvin/addon" }

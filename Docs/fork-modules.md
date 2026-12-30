@@ -22,7 +22,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 ## Fork-only files (whole modules)
 
 `finisher.rs`, `rewards.rs`, `extra_switches.rs`, `extra_ini.rs`, `sounds.rs`, `npc_sex.rs`, `cash_menu.rs`, `slap.rs`,
-`voice.rs`, `cheer.rs`, `witness.rs`, `strangers_frame.rs`.
+`voice.rs`, `cheer.rs`, `witness.rs` (now only the shared "who may a crowd feature task" rules), `strangers_frame.rs`.
 
 ## Upstream crates added to the payload
 
@@ -45,7 +45,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 - **`extra_switches.rs`**: every fork setting that is a number, on/off or pick is a Mod Settings
   row (`Switch` / `Slider` / `Choice`, the bbc-mods way), saved in `mods.ini` under `visf.<area>.<key>`.
   One tab per area: Scene, Finisher, After Finisher, Rewards, Jason Pays, Lucia Earns, Arrange, Cash Menu,
-  Quick Start, Strip, Sound, Aftermath, Witness, NPC Sex, Sex Crowd, Camera. Rows hold display
+  Quick Start, Strip, Sound, Aftermath, NPC Sex, Sex Crowd, Camera. (Witness moved to `witness.dll`, see *Split-out mods*.) Rows hold display
   units (ms, %, m, cm, $); `extra_switches::get()` returns them as one `Tuning` in game units,
   clamped.
 - **`extra_ini.rs`** (`intimacy-extras.ini`, next to `intimacy-keys.ini`): the text settings only:
@@ -58,6 +58,40 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 
 - **No mess:** the finisher's particle mess and its Mess tab are gone; upstream's OCum (`climax.rs`) is
   the only climax visual. An old `[mess]` INI section is ignored.
+
+## Split-out mods (one mod, one library, one `.ini`)
+
+Tier-B features leave intimacy one at a time, each as its own library that links the shared
+`mods/addon-sdk` crate (`addon_sdk`). Done so far: **Witness**.
+
+| Mod | Windows | Linux (PengVIn) | Settings | Was |
+|---|---|---|---|---|
+| Witness (Bystanders Notice Nudity) | `mods\witness.dll` | `<title.mods>/witness/libwitness.so` | `witness.ini` + Mod Settings > Witness | `witness.rs` runtime, `intimacy.nude_witness`, `visf.witness.*` |
+
+`mods/addon-sdk`:
+
+- `core`: finds the core (`GetModuleHandleA("bbc_mods.dll")`; on Linux the `pengvin_addon` look-alike
+  opens `bbc-mods/libbbc_mods.so`) and wraps its `bbc_sdk_*` exports: log, `register_switch` /
+  `register_slider` / `register_choice`, `join_script_frame` (retries until the frame bus is up),
+  `config_dir` (new core export `bbc_sdk_config_dir_v1`: the folder of `mods.ini`).
+- `world`: VISF's world services (new core exports `visf_addon_player_v1`, `_ped_flags_v1`,
+  `_peds_near_v1`, `_entity_pos_v1`, `_entity_forward_v1`, `_entity_handle_v1`, `_world_busy_v1`,
+  `_line_clear_v1`, `_task_face_v1`, `_task_walk_to_v1`; `intimacy/src/addon_api.rs`, exported from
+  `payload/src/addon_world.rs`, which `pengvin/src/sdk_more.rs` includes too). `ped_flags` carries
+  VISF's own knowledge: nude, protagonist, and `FREE` (`witness::can_be_tasked`: no VISF feature owns
+  them). The two task calls refuse a ped that is not `FREE`.
+- `settings`: a `Table` of rows → the mod's own Mod Settings tab and `<mod>.ini` beside `mods.ini`.
+  The `.ini` is re-read within a second of a save (also in game); a menu change rewrites it. On first
+  start the values come from `mods.ini` under each row's old intimacy key (`mods_ini_key`), so
+  nothing is lost. The core still keeps a copy in `mods.ini`; the `.ini` wins at start.
+- `addon_entry!(id, init)`: `bbc_mod_init` on Windows, plus `pengvin_addon::addon_mod!` on Linux.
+
+PengVIn launcher rows: `pengvin_addon::addon_mod!` now calls the core's new
+`visf_pengvin_bridge_v1(config)` after the mod's init, so the rows that mod registered show (and
+save) in its own section of Settings > PengVIn > Mods. Before, the core mirrored rows only in its
+own `register()`, which runs before any add-on loads, so ragdoll / car-wardrobe / vi-body rows never
+reached the launcher. PengVIn applies its own saved copy at start (it wins over the `.ini` on
+Linux).
 
 ## Child modules of upstream files
 
@@ -167,6 +201,7 @@ Each Windows DLL is its own PengVIn mod folder, so players still pick them one b
 |---|---|---|---|
 | `bbc-mods/` | `libbbc_mods.so` | `pengvin/` | the core: VISF + Undress Wardrobe + the full BBC SDK (`pengvin/src/sdk_more.rs`) |
 | `ragdoll/` | `libragdoll.so` | `mods/ragdoll/` | `requires = ["bbc-mods"]` |
+| `witness/` | `libwitness.so` | `mods/witness/` (+ `mods/addon-sdk`) | `requires = ["bbc-mods"]` |
 | `car-wardrobe/` | `libcar_wardrobe.so` | `mods/car-wardrobe/` (copy of upstream's) | `requires = ["bbc-mods"]` |
 | `vi-body/` | `libvi_body.so` | `mods/vi-body/` | `requires = ["bbc-mods"]`; `build.rs` wraps `acosf` / `asinf` / `atan2f` (glibc) |
 
@@ -182,7 +217,7 @@ After each upstream merge, check that Linux still builds (a new direct Win32 cal
 wsl.exe -d Ubuntu -- bash -lc 'cd /mnt/d/CodeStuff/GTAVI-dev-mods/VISF && cargo check --manifest-path pengvin/Cargo.toml --target-dir /tmp/visf-linux-check'
 ```
 
-`VISF-packager-linux.ps1` builds all four and checks each `.so` (glibc version, `pengvin_mod_entry`, `mod.toml` library name).
+`VISF-packager-linux.ps1` builds all five and checks each `.so` (glibc version, `pengvin_mod_entry`, `mod.toml` library name).
 
 Known on Linux: two upstream intimacy tests use Windows paths and fail there (`sounds::tests::entry_paths_resolve_relative_to_the_sounds_folder`, `strangers_textures::tests::run_uses_only_the_launcher_target`); the packager runs the tests on Windows.
 

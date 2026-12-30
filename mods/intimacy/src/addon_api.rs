@@ -180,3 +180,129 @@ pub(crate) unsafe fn pump_script_thread_locked(_now: u64) {
         release(true);
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// World services for the split-out mods (`witness.dll`, later others). Same rule as above: call
+// from a `bbc_sdk_script_frame_v1` callback; off it each answers "nothing" (0 / false).
+
+/// [`ped_flags`] bits.
+pub mod flag {
+    pub const LIVE: u32 = 1 << 0;
+    pub const DEAD_OR_DYING: u32 = 1 << 1;
+    pub const IN_VEHICLE: u32 = 1 << 2;
+    pub const PLAYER: u32 = 1 << 3;
+    pub const JASON: u32 = 1 << 4;
+    pub const LUCIA: u32 = 1 << 5;
+    pub const MANDY: u32 = 1 << 6;
+    pub const MALE: u32 = 1 << 7;
+    pub const FEMALE: u32 = 1 << 8;
+    /// Nude by VISF's check (`undress::is_ped_nude`).
+    pub const NUDE: u32 = 1 << 9;
+    /// An ordinary NPC on foot that no VISF feature owns (`witness::can_be_tasked`).
+    pub const FREE: u32 = 1 << 10;
+    /// [`FREE`], but VISF may still hold her clothes (`witness::can_be_tasked_any_outfit`).
+    pub const FREE_ANY_OUTFIT: u32 = 1 << 11;
+}
+
+/// The local player's ped, or 0.
+pub fn player() -> usize {
+    if !on_frame() {
+        return 0;
+    }
+    rva::local_player_ped().unwrap_or(0)
+}
+
+/// What VISF knows about `ped` ([`flag`] bits; 0 = not a live ped).
+pub fn ped_flags(ped: usize) -> u32 {
+    if !on_frame() || ped == 0 || !rva::is_ped_live(ped) {
+        return 0;
+    }
+    let mut f = flag::LIVE;
+    let mut set = |on: bool, bit: u32| {
+        if on {
+            f |= bit;
+        }
+    };
+    set(rva::is_ped_dead_or_dying(ped), flag::DEAD_OR_DYING);
+    set(rva::ped_current_vehicle(ped).is_some(), flag::IN_VEHICLE);
+    set(rva::local_player_ped() == Some(ped), flag::PLAYER);
+    set(rva::is_jason_ped(ped), flag::JASON);
+    set(rva::is_lucia_ped(ped), flag::LUCIA);
+    set(rva::is_mandy_ped(ped), flag::MANDY);
+    set(rva::is_ped_male_human(ped), flag::MALE);
+    set(rva::is_ped_female_human(ped), flag::FEMALE);
+    set(crate::undress::is_ped_nude(ped), flag::NUDE);
+    set(crate::witness::can_be_tasked(ped), flag::FREE);
+    set(crate::witness::can_be_tasked_any_outfit(ped), flag::FREE_ANY_OUTFIT);
+    f
+}
+
+/// Live peds within `radius` of `center` (the player too), written to `out`; returns how many.
+pub fn peds_near(center: Vec3, radius: f32, out: &mut [usize]) -> usize {
+    if !on_frame() {
+        return 0;
+    }
+    let mut n = 0;
+    rva::for_each_live_ped(0, |ped, pos, _| {
+        if n < out.len() && pos.dist(center) <= radius {
+            out[n] = ped;
+            n += 1;
+        }
+    });
+    n
+}
+
+/// World position of an entity.
+pub fn entity_pos(ent: usize) -> Option<Vec3> {
+    if !on_frame() {
+        return None;
+    }
+    rva::entity_world_pos(ent)
+}
+
+/// Forward vector of an entity.
+pub fn entity_forward(ent: usize) -> Option<Vec3> {
+    if !on_frame() {
+        return None;
+    }
+    rva::entity_basis_and_pos(ent).map(|(_, f, _, _)| f)
+}
+
+/// The game's handle of an entity (0 = none); tells a reused ped slot from the old ped.
+pub fn entity_handle(ent: usize) -> u32 {
+    if !on_frame() {
+        return 0;
+    }
+    rva::entity_handle(ent).unwrap_or(0)
+}
+
+/// Another VISF feature has the player or the crowd now: VISF is off, a scene, Lucia's dance or
+/// escort loop, a lap dance or a club shift is running.
+pub fn world_busy() -> bool {
+    !crate::is_enabled()
+        || crate::is_scene_active()
+        || crate::escort::is_active_dance_or_solicit_fast()
+        || crate::strip_club::is_lap_dancing_fast()
+        || crate::strip_club::is_on_shift()
+}
+
+/// No map geometry between `a` and `b`.
+pub fn line_clear(a: Vec3, b: Vec3) -> bool {
+    on_frame() && rva::probe_world_ray(a, b, rva::WORLD_PROBE_FLAGS_MAP).is_none()
+}
+
+/// `ped` turns to face `target` for `ms`. Only for a [`flag::FREE`] ped.
+pub fn task_face(ped: usize, target: usize, ms: i32) -> bool {
+    // SAFETY: on the script frame, which holds the natives lock.
+    on_frame() && crate::witness::can_be_tasked(ped) && unsafe { rva::task_turn_ped_to_face_entity_locked(ped, target, ms) }
+}
+
+/// `ped` walks to `to`. Only for a [`flag::FREE`] ped.
+pub fn task_walk_to(ped: usize, to: Vec3, speed: f32, timeout_ms: i32) -> bool {
+    on_frame()
+        && crate::witness::can_be_tasked(ped)
+        // SAFETY: on the script frame, which holds the natives lock.
+        && unsafe {
+            rva::task_follow_nav_mesh_to_coord_locked(ped, to, speed, timeout_ms, 2.0, rva::DEFAULT_NAVMESH_FINAL_HEADING)
+        }
+}

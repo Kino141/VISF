@@ -6,16 +6,8 @@ use bbc_mods::switches::{Choice, Switch, register, register_choice};
 
 use super::*;
 
-/// Bystanders, crowd, NPC sex and the test strip button.
+/// The crowd (Bystanders Notice Nudity is `witness.dll` now, with its own Witness tab).
 pub(super) fn register_npc_world() {
-    register(Switch {
-        group: "Intimacy",
-        key: "intimacy.nude_witness",
-        label: "Bystanders Notice Nudity",
-        help: "People who can see a nude person turn and stare, and some walk away from you (numbers: Mod Settings > Witness).",
-        get: witness::enabled,
-        set: witness::set_enabled,
-    });
     register(Switch {
         group: "Intimacy",
         key: "intimacy.sex_crowd",

@@ -1,0 +1,8 @@
+name = "VISF Witness (Bystanders Notice Nudity)"
+version = "0.1.0"
+author = "Kino141"
+description = "People who can see a nude person turn and stare; some walk away from a nude Jason or Lucia. Needs BBC Mods (VISF). Settings: Mod Settings > Witness, witness.ini."
+library = "libwitness.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"

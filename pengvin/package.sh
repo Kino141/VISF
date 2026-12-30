@@ -2,7 +2,7 @@
 # Builds libbbc_mods.so (VISF as the BBC Mods core) and assembles the PengVIn mod folder:
 #   dist/bbc-mods/{mod.toml, libbbc_mods.so, packs/...}
 # plus the separate mods, each its own folder (requires = ["bbc-mods"]):
-#   dist/ragdoll/, dist/car-wardrobe/, dist/vi-body/   {mod.toml, lib*.so}
+#   dist/ragdoll/, dist/car-wardrobe/, dist/vi-body/, dist/witness/   {mod.toml, lib*.so}
 # Usage (from the repo root or anywhere):
 #   sh pengvin/package.sh                 # builds + assembles dist/bbc-mods
 #   sh pengvin/package.sh /path/to/mods   # also installs into PengVIn's title.mods folder
@@ -24,7 +24,8 @@ echo "assembled $out"
 # id  manifest-dir  package  library
 separate="ragdoll mods/ragdoll ragdoll libragdoll.so
 car-wardrobe mods/car-wardrobe car_wardrobe libcar_wardrobe.so
-vi-body mods/vi-body vi-body libvi_body.so"
+vi-body mods/vi-body vi-body libvi_body.so
+witness mods/witness witness libwitness.so"
 echo "$separate" | while read -r id dir pkg lib; do
     cargo build --release --manifest-path "$root/$dir/Cargo.toml" -p "$pkg" --target-dir "$here/target"
     rm -rf "$root/dist/$id"
@@ -40,7 +41,7 @@ if [ "${1:-}" != "" ]; then
     rm -rf "$dest/packs"
     cp -R "$out/packs" "$dest/packs"
     echo "installed into $dest (settings and logs stay in $1/.pengvin/)"
-    for id in ragdoll car-wardrobe vi-body; do
+    for id in ragdoll car-wardrobe vi-body witness; do
         mkdir -p "$1/$id"
         cp "$root/dist/$id/"* "$1/$id/"
         echo "installed into $1/$id (optional: delete the folder or turn it off in the launcher)"

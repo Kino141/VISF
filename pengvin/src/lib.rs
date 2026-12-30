@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use bbc_mods::platform::{self, InputBackend, XPad, xbtn};
-use pengvin_mod::config::ConfigId;
+use pengvin_mod::config::{Config, ConfigId};
 use pengvin_mod::input::{
     PAD_A, PAD_B, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT, PAD_DPAD_UP, PAD_LEFT_SHOULDER, PAD_LEFT_THUMB,
     PAD_MENU, PAD_RIGHT_SHOULDER, PAD_RIGHT_THUMB, PAD_VIEW, PAD_X, PAD_Y, Pad,
@@ -280,7 +280,17 @@ enum Bridged {
     Slider { key: &'static str, id: ConfigId },
 }
 
-static BRIDGE: Mutex<Vec<Bridged>> = Mutex::new(Vec::new());
+impl Bridged {
+    fn key(&self) -> &'static str {
+        match *self {
+            Self::Switch { key, .. } | Self::Choice { key, .. } | Self::Slider { key, .. } => key,
+        }
+    }
+}
+
+/// Every mirrored row, with the PengVIn config it lives in: the core's own, or (KINOS) a split-out
+/// mod's (`visf_pengvin_bridge_v1`), so each mod's rows show under that mod in the launcher.
+static BRIDGE: Mutex<Vec<(Config, Bridged)>> = Mutex::new(Vec::new());
 static TICKS: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "C" fn on_bool(user: usize, _id: ConfigId, value: bool) {
@@ -313,10 +323,16 @@ fn leak_key(key: &'static str) -> usize {
     Box::leak(Box::new(key)) as *const &'static str as usize
 }
 
-fn bridge_settings(h: &Host) {
-    let cfg = h.config();
+/// Mirrors every row not mirrored yet into `cfg`; returns how many. Registration is only valid
+/// inside the calling mod's `pengvin_mod_entry` (its `init` / `register`).
+fn bridge_settings(cfg: Config) -> usize {
     let mut bridged = BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
+    let before = bridged.len();
+    let done: Vec<&'static str> = bridged.iter().map(|(_, b)| b.key()).collect();
     for (group, switches, choices, sliders) in bbc_mods::switches::tabs() {
+        let switches: Vec<_> = switches.into_iter().filter(|s| !done.contains(&s.key)).collect();
+        let choices: Vec<_> = choices.into_iter().filter(|c| !done.contains(&c.key)).collect();
+        let sliders: Vec<_> = sliders.into_iter().filter(|s| !done.contains(&s.key)).collect();
         for s in switches {
             let label = format!("{group}: {}", s.label);
             let Some(id) = cfg.register_bool(s.key, &label, s.help, s.get(), Some(on_bool), leak_key(s.key)) else {
@@ -327,7 +343,7 @@ fn bridge_settings(h: &Host) {
             if saved != s.get() {
                 bbc_mods::switches::set(s.key, saved);
             }
-            bridged.push(Bridged::Switch { key: s.key, id });
+            bridged.push((cfg, Bridged::Switch { key: s.key, id }));
         }
         // The Names rows are actions (pick "Rename on resume", then type), not saved values:
         // a saved index would re-arm a rename at every launch.
@@ -347,7 +363,7 @@ fn bridge_settings(h: &Host) {
             if saved != cur {
                 bbc_mods::switches::set_choice(c.key, saved as usize);
             }
-            bridged.push(Bridged::Choice { key: c.key, id });
+            bridged.push((cfg, Bridged::Choice { key: c.key, id }));
         }
         // Number rows: PengVIn shows the same range and step (the suffix goes in the label).
         for s in sliders {
@@ -367,21 +383,36 @@ fn bridge_settings(h: &Host) {
                 let v = saved.clamp(min, max) as i32;
                 bbc_mods::switches::set_slider_index(s.key, s.index_of(v));
             }
-            bridged.push(Bridged::Slider { key: s.key, id });
+            bridged.push((cfg, Bridged::Slider { key: s.key, id }));
         }
     }
-    tracing::info!("VISF: mirrored {} settings into Settings > PengVIn > Mods", bridged.len());
+    bridged.len() - before
+}
+
+/// KINOS: a split-out mod (`witness`, `ragdoll`, ...) calls this from its own PengVIn entry, after
+/// registering its Mod Settings rows with the core, so those rows show (and save) under that mod
+/// in Settings > PengVIn > Mods. Returns how many rows it mirrored.
+///
+/// # Safety
+/// `api` is null or the calling mod's live `ConfigApi`, during its `pengvin_mod_entry`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_pengvin_bridge_v1(api: *const pengvin_mod::config::ConfigApi) -> u32 {
+    if api.is_null() {
+        return 0;
+    }
+    let n = bridge_settings(Config::new(unsafe { *api }));
+    tracing::info!("VISF: mirrored {n} add-on setting(s) into its PengVIn mod section");
+    n as u32
 }
 
 /// Pushes changes made in VISF's own pause-menu tab back into PengVIn's config.
-fn sync_settings(h: &Host) {
+fn sync_settings() {
     let Ok(bridged) = BRIDGE.try_lock() else { return };
     if bridged.is_empty() {
         return;
     }
-    let cfg = h.config();
     let tabs = bbc_mods::switches::tabs();
-    for b in bridged.iter() {
+    for (cfg, b) in bridged.iter() {
         match *b {
             Bridged::Switch { key, id } => {
                 if let Some(s) = tabs.iter().flat_map(|t| t.1.iter()).find(|s| s.key == key) {
@@ -461,15 +492,14 @@ impl NativeMod for Visf {
     }
 
     fn register(&self, h: Host) -> Result<(), String> {
-        bridge_settings(&h);
+        let n = bridge_settings(h.config());
+        tracing::info!("VISF: mirrored {n} settings into Settings > PengVIn > Mods");
         Ok(())
     }
 
     fn tick(&self, _frame: u32, _dt: f64, _player_ready: bool) {
-        if TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(30)
-            && let Some(h) = host()
-        {
-            sync_settings(&h);
+        if TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(30) {
+            sync_settings();
         }
     }
 

@@ -90,6 +90,8 @@ pub extern "C" fn visf_addon_toast_v1(title: *const u8, tlen: usize, body: *cons
     if let (Some(t), Some(b)) = (addon_str(title, tlen), addon_str(body, blen)) { intimacy::addon_api::toast(t, b, secs) }
 }
 
+include!("addon_world.rs");
+
 /// ABI extension for resident add-ons. Calls are serialized on the active script frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn bbc_sdk_script_frame_v1(f: Option<bbc_mods::frame::Callback>) -> i32 {

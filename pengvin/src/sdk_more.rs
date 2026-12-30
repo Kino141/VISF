@@ -206,6 +206,8 @@ pub extern "C" fn visf_addon_toast_v1(title: *const u8, tlen: usize, body: *cons
     }
 }
 
+include!("../../payload/src/addon_world.rs");
+
 /// Synchronous component handoff from Body Studio (VI-Body).
 #[unsafe(no_mangle)]
 pub extern "C" fn visf_contact_drawable_v1(handler: usize, category: u32, item: u32, drawable: usize) {

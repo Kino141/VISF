@@ -106,6 +106,28 @@ pub fn log(msg: &str) {
     }
 }
 
+/// Mirrors the Mod Settings rows this mod registered with the core into this mod's own section
+/// of Settings > PengVIn > Mods (the core's `visf_pengvin_bridge_v1`; an older core has none and
+/// the rows stay in VISF's pause menu only). Returns how many rows. [`addon_mod!`] calls it after
+/// the mod's init, inside `pengvin_mod_entry`, where PengVIn allows registering settings.
+pub fn bridge_rows(h: &Host) -> u32 {
+    let core = core_handle();
+    if core.is_null() {
+        return 0;
+    }
+    // SAFETY: a symbol lookup in the loaded core; the signature is the core's export.
+    unsafe {
+        let f = libc::dlsym(core, c"visf_pengvin_bridge_v1".as_ptr());
+        if f.is_null() {
+            log("this BBC Mods core has no visf_pengvin_bridge_v1: settings show in the pause menu only");
+            return 0;
+        }
+        let f: unsafe extern "C" fn(*const pengvin_mod::config::ConfigApi) -> u32 = std::mem::transmute(f);
+        let cfg = h.config();
+        f(cfg.raw())
+    }
+}
+
 /// Declares the mod's `pengvin_mod_entry`: keeps the host, checks the core is loaded, then
 /// calls `$init(title_base, tls_index)` (the mod's Windows `bbc_mod_init`).
 ///
@@ -130,6 +152,7 @@ macro_rules! addon_mod {
                 }
                 let tls = $crate::title_tls_index(&h).unwrap_or(0);
                 $init(base, tls);
+                $crate::bridge_rows(&h);
                 Ok(Self)
             }
         }
