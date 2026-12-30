@@ -69,6 +69,7 @@ fn alloc_slot(target: usize) -> Result<(usize, usize), String> {
     Ok((page, page + used))
 }
 
+#[cfg_attr(not(windows), allow(unreachable_code))]
 pub unsafe fn detour_or_chain(
     target: usize,
     displaced: &[u8],
@@ -76,6 +77,14 @@ pub unsafe fn detour_or_chain(
     hook: usize,
     original: &AtomicUsize,
 ) -> Result<&'static str, String> {
+    // KINOS: on Linux (PengVIn) no page near the title is free for `alloc_near` (PengVIn keeps that
+    // space for itself), so every hook failed; PengVIn's hook API places (or chains) the detour.
+    #[cfg(not(windows))]
+    return {
+        let _ = rip_relative; // PengVIn relocates the displaced instructions itself
+        unsafe { pengvin_addon::detour(target, displaced, hook, original) }
+    };
+
     let len = displaced.len();
     if !(5..=MAX_DISPLACED).contains(&len) {
         return Err(format!("invalid detour length {len}"));

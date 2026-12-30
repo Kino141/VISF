@@ -208,6 +208,7 @@ Each Windows DLL is its own PengVIn mod folder, so players still pick them one b
 Shared Linux glue:
 
 - `pengvin/addon/` (`pengvin_addon`): `addon_mod!(id, bbc_mod_init)` turns a mod's `bbc_mod_init` into a PengVIn entry (finds the core with `dlopen(.../bbc-mods/libbbc_mods.so)`); `win32` look-alikes with windows-sys signatures (`ReadProcessMemory` = `process_vm_readv`, `VirtualQuery` / `VirtualProtect` from `/proc/self/maps`, `VirtualAlloc` = `mmap`, `GetAsyncKeyState` / `XInputGetState` = PengVIn input, `GetModuleHandleA("bbc_mods.dll")` = the core); `log_file(name)` = `.pengvin/logs/<name>`; feature `glibc-wrap`.
+- `pengvin_addon::detour(target, entry, hook, original)`: a mod's detour through its own PengVIn host (`install_detour_into`, or chain in front of an existing `E9` / `FF 25` jump through `alloc_near_stub`). VI-Body's and Car Wardrobe's `detour_or_chain` call it on Linux: their own `VirtualAlloc`-near-the-title search finds nothing there (PengVIn holds that range).
 - `pengvin/windows-sys-shim/`: a crate named `windows_sys` re-exporting those under windows-sys's module paths. A mod adds it for `cfg(not(windows))` and builds unchanged; a Win32 call it lacks fails the Linux build.
 - In upstream code the only edits are hook lines: `extern "system"` → `extern "win64"` on game routines and hooks (the same ABI on Windows x64), `#[cfg]` pairs on `use` lines, and `.hidden` for `global_asm!` stubs that `jmp [rip + STATIC]`.
 

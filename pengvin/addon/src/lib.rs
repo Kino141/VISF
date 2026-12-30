@@ -106,6 +106,67 @@ pub fn log(msg: &str) {
     }
 }
 
+/// Detours `target` to `hook` (an `extern "win64"` function with the same signature) through
+/// this mod's PengVIn host, the same way the core does it on Linux, and stores the function to call
+/// on (trampoline or previous hook) in `original` before the jump goes live.
+///
+/// A mod's own near-page search (`VirtualAlloc` hints around the title) finds no free memory on
+/// PengVIn, which keeps the space within reach of the title for itself; its hook API hands out that
+/// memory instead.
+/// - Pristine entry (bytes equal `entry`): PengVIn's `install_detour_into` (it relocates the
+///   displaced instructions itself). Returns `"fresh"`.
+/// - Entry already a jump (`E9 rel32` / `FF 25 abs64`, e.g. the core hooked it first): our hook goes
+///   in front through a PengVIn near stub, and `original` is the previous hook. Returns
+///   `"chained-e9"` / `"chained-ff25"`.
+///
+/// # Safety
+/// Pre-boot (inside `pengvin_mod_entry`), `target` a title function, `hook` matching its ABI.
+pub unsafe fn detour(
+    target: usize,
+    entry: &[u8],
+    hook: usize,
+    original: &std::sync::atomic::AtomicUsize,
+) -> Result<&'static str, String> {
+    use std::sync::atomic::Ordering;
+    let h = host().ok_or("PengVIn host not initialized")?;
+    let mut head = [0u8; 14];
+    if !h.memory().read(target, &mut head) {
+        return Err(format!("cannot read the entry at {target:#x}"));
+    }
+    let prev = match head {
+        [0xE9, a, b, c, d, ..] => Some(((target + 5).wrapping_add_signed(i32::from_le_bytes([a, b, c, d]) as isize), "chained-e9")),
+        [0xFF, 0x25, 0, 0, 0, 0, rest @ ..] => {
+            let mut q = [0u8; 8];
+            q.copy_from_slice(&rest);
+            Some((u64::from_le_bytes(q) as usize, "chained-ff25"))
+        }
+        _ => None,
+    };
+    let hooks = h.hooks();
+    let Some((prev, how)) = prev else {
+        // SAFETY: as this function requires; PengVIn checks the bytes equal `entry`.
+        if unsafe { hooks.install_detour_into(target, Some(entry), hook, original) } {
+            return Ok("fresh");
+        }
+        return Err(format!("PengVIn refused the detour at {target:#x} (entry bytes differ: {:02x?})", &head[..8]));
+    };
+    let mut stub = [0u8; 14];
+    stub[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+    stub[6..].copy_from_slice(&(hook as u64).to_le_bytes());
+    // SAFETY: a 14-byte absolute jump to `hook`.
+    let relay = unsafe { hooks.alloc_near_stub(&stub) }.ok_or_else(|| format!("no near stub memory for {target:#x}"))?;
+    let rel = i32::try_from(relay as i64 - (target as i64 + 5)).map_err(|_| format!("relay {relay:#x} out of rel32 reach of {target:#x}"))?;
+    let mut jmp = [0xE9, 0, 0, 0, 0];
+    jmp[1..].copy_from_slice(&rel.to_le_bytes());
+    original.store(prev, Ordering::SeqCst);
+    // SAFETY: replaces the 5-byte head of the existing jump, before the title runs.
+    if !unsafe { h.memory().write(target, &jmp) } {
+        original.store(0, Ordering::SeqCst);
+        return Err(format!("chain write at {target:#x} failed"));
+    }
+    Ok(how)
+}
+
 /// Mirrors the Mod Settings rows this mod registered with the core into this mod's own section
 /// of Settings > PengVIn > Mods (the core's `visf_pengvin_bridge_v1`; an older core has none and
 /// the rows stay in VISF's pause menu only). Returns how many rows. [`addon_mod!`] calls it after

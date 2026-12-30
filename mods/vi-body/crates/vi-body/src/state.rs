@@ -56,6 +56,12 @@ fn default_body_root() -> PathBuf {
             return PathBuf::from(p);
         }
     }
+    // KINOS: on Linux (PengVIn) presets live in this mod's own folder,
+    // `<title.mods>/vi-body/body_studio` (beside PengVIn's exe they were in a per-version folder).
+    #[cfg(not(windows))]
+    if let Some(dir) = linux_body_root() {
+        return dir;
+    }
     let base = crate::host_exe()
         .ok()
         .and_then(|exe| {
@@ -68,6 +74,41 @@ fn default_body_root() -> PathBuf {
         })
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("mods").join("body_studio")
+}
+
+/// `<title.mods>/vi-body/body_studio`. The first time, a store left beside PengVIn's exe (where
+/// earlier Linux builds kept it) is copied in, so presets and assignments carry over.
+#[cfg(not(windows))]
+fn linux_body_root() -> Option<PathBuf> {
+    let h = pengvin_addon::host()?;
+    let dir = PathBuf::from(h.mod_dir()).join("body_studio");
+    if !dir.exists() {
+        let old = crate::host_exe().ok().and_then(|e| e.parent().map(|d| d.join("mods").join("body_studio")));
+        if let Some(old) = old.filter(|o| o.is_dir()) {
+            match copy_dir(&old, &dir) {
+                Ok(n) => tracing::info!("vi_body: copied {n} file(s) of the old store {} to {}", old.display(), dir.display()),
+                Err(e) => tracing::warn!("vi_body: could not copy the old store {}: {e}", old.display()),
+            }
+        }
+    }
+    Some(dir)
+}
+
+#[cfg(not(windows))]
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<usize> {
+    std::fs::create_dir_all(to)?;
+    let mut n = 0;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let target = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            n += copy_dir(&e.path(), &target)?;
+        } else {
+            std::fs::copy(e.path(), target)?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 pub fn store_root() -> PathBuf {

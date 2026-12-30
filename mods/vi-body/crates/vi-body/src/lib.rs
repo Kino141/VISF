@@ -581,6 +581,11 @@ fn self_module_dir() -> Option<PathBuf> {
 }
 
 fn init_logging() {
+    // KINOS: on Linux (PengVIn) the log goes where every mod's does, `.pengvin/logs/vi-body.log`
+    // (beside PengVIn's own exe it was in a per-PengVIn-version folder).
+    #[cfg(not(windows))]
+    let log_path = pengvin_addon::log_file("vi-body.log");
+    #[cfg(windows)]
     let log_dir = host_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from))
@@ -593,7 +598,9 @@ fn init_logging() {
         })
         .unwrap_or_else(|| PathBuf::from("."))
         .join("logs");
+    #[cfg(windows)]
     let _ = std::fs::create_dir_all(&log_dir);
+    #[cfg(windows)]
     let log_path = log_dir.join("vi-body.log");
     if let Ok(file) = OpenOptions::new().create(true).write(true).truncate(true).open(&log_path) {
         let _ = tracing_subscriber::fmt()
