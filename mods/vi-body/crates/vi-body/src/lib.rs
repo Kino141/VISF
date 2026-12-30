@@ -581,7 +581,7 @@ fn self_module_dir() -> Option<PathBuf> {
 }
 
 fn init_logging() {
-    // KINOS: on Linux (PengVIn) the log goes where every mod's does, `.pengvin/logs/vi-body.log`
+    // KINOS: on Linux (PengVIn) the log goes in the mod's own folder, `<title.mods>/vi-body/vi-body.log`
     // (beside PengVIn's own exe it was in a per-PengVIn-version folder).
     #[cfg(not(windows))]
     let log_path = pengvin_addon::log_file("vi-body.log");

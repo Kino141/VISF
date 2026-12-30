@@ -89,11 +89,12 @@ pub fn title_tls_index(h: &Host) -> Option<u32> {
     }
 }
 
-/// `<title.mods>/.pengvin/logs/<name>`, where PengVIn keeps every mod's log (the Windows mods
-/// write `logs\\<name>` beside the launcher).
+/// `<title.mods>/<mod>/<name>`: the log sits in the mod's own folder, beside its `.so`, where the
+/// player unzipped it. (It was guessed from PengVIn's data folder as `.pengvin/logs/`, which is not
+/// where PengVIn keeps its data on a Steam Deck, so nobody could find it.)
 pub fn log_file(name: &str) -> std::path::PathBuf {
     let dir = host()
-        .and_then(|h| Path::new(h.data_dir()).parent()?.parent().map(|p| p.join("logs")))
+        .map(|h| std::path::PathBuf::from(h.mod_dir()))
         .unwrap_or_else(|| std::path::PathBuf::from("logs"));
     let _ = std::fs::create_dir_all(&dir);
     dir.join(name)

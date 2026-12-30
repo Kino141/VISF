@@ -41,7 +41,7 @@ pub fn init_log() {
     let _ = create_dir_all("logs");
     #[cfg(windows)]
     let path = std::path::PathBuf::from("logs\\car-wardrobe.log");
-    #[cfg(not(windows))] // KINOS: PengVIn keeps logs in `<title.mods>/.pengvin/logs/`.
+    #[cfg(not(windows))] // KINOS: the log goes in the mod's own folder, `<title.mods>/car-wardrobe/`.
     let path = pengvin_addon::log_file("car-wardrobe.log");
     if let Ok(f) = OpenOptions::new()
         .create(true)
