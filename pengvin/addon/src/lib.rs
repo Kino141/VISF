@@ -160,12 +160,38 @@ pub unsafe fn detour(
     let mut jmp = [0xE9, 0, 0, 0, 0];
     jmp[1..].copy_from_slice(&rel.to_le_bytes());
     original.store(prev, Ordering::SeqCst);
+    // `memory().write` is a guarded *data* write and refuses the title's code pages, so every
+    // chain failed ("chain write ... failed"); `patch_live` writes code, checking the old jump.
     // SAFETY: replaces the 5-byte head of the existing jump, before the title runs.
-    if !unsafe { h.memory().write(target, &jmp) } {
+    // The core does the same: PengVIn's writer first, then its own `mprotect` write.
+    if !unsafe { h.memory_ext().patch_live(target, Some(&head[..5]), &jmp) }
+        && !unsafe { write_code(target, &jmp) }
+    {
         original.store(0, Ordering::SeqCst);
         return Err(format!("chain write at {target:#x} failed"));
     }
     Ok(how)
+}
+
+/// Writes title code: the pages around `addr` are made RWX, written, and set back to R-X (title
+/// code is read + execute).
+///
+/// # Safety
+/// `addr..addr + data.len()` must be title code no thread is executing.
+unsafe fn write_code(addr: usize, data: &[u8]) -> bool {
+    let page = match unsafe { libc::sysconf(libc::_SC_PAGESIZE) } {
+        p if p > 0 => p as usize,
+        _ => 0x1000,
+    };
+    let start = addr & !(page - 1);
+    let len = ((addr + data.len() + page - 1) & !(page - 1)) - start;
+    let rwx = libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC;
+    if unsafe { libc::mprotect(start as *mut libc::c_void, len, rwx) } != 0 {
+        return false;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), addr as *mut u8, data.len()) };
+    unsafe { libc::mprotect(start as *mut libc::c_void, len, libc::PROT_READ | libc::PROT_EXEC) };
+    true
 }
 
 /// Mirrors the Mod Settings rows this mod registered with the core into this mod's own section
