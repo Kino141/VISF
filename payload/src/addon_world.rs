@@ -105,3 +105,78 @@ pub extern "C" fn visf_addon_task_face_v1(ped: usize, target: usize, ms: i32) ->
 pub unsafe extern "C" fn visf_addon_task_walk_to_v1(ped: usize, to: *const [f32; 3], speed: f32, timeout_ms: i32) -> bool {
     addon_vec(to).is_some_and(|t| intimacy::addon_api::task_walk_to(ped, t, speed, timeout_ms))
 }
+
+/// A NUL-terminated UTF-8 string from an add-on.
+unsafe fn addon_cstr<'a>(p: *const std::ffi::c_char) -> Option<&'a str> {
+    (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_str().ok()).flatten()
+}
+
+/// The scene playing now (`intimacy::addon_api::scene_kind`; 0 = none): its centre to `center`,
+/// its two actors to `actors`.
+///
+/// # Safety
+/// `center` null or writable; `actors` null or writable for 2 entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_scene_v1(center: *mut [f32; 3], actors: *mut [usize; 2]) -> u32 {
+    let (kind, c, a) = intimacy::addon_api::scene();
+    if kind != 0 {
+        unsafe { addon_put(center, Some(c)) };
+        if !actors.is_null() {
+            unsafe { *actors = a };
+        }
+    }
+    kind
+}
+
+/// Takes a free ped for this add-on (`on`) or lets it go; VISF's own features then leave it alone.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_claim_ped_v1(ped: usize, on: bool) -> bool {
+    intimacy::addon_api::claim(ped, on)
+}
+
+/// A claimed ped stops and ignores the world (`on`), or gets its own life back.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_hold_ped_v1(ped: usize, on: bool) -> bool {
+    intimacy::addon_api::hold(ped, on)
+}
+
+/// # Safety
+/// `to` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_task_go_to_v1(ped: usize, to: *const [f32; 3], speed: f32, timeout_ms: i32, radius: f32) -> bool {
+    addon_vec(to).is_some_and(|t| intimacy::addon_api::task_go_to(ped, t, speed, timeout_ms, radius))
+}
+
+/// 1 = playing, 0 = loading (call again), -1 = no such clip or refused.
+///
+/// # Safety
+/// `dict` and `clip` NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_play_anim_v1(
+    ped: usize,
+    dict: *const std::ffi::c_char,
+    clip: *const std::ffi::c_char,
+    flags: u64,
+    blend_in: f32,
+    blend_out: f32,
+) -> i32 {
+    match unsafe { (addon_cstr(dict), addon_cstr(clip)) } {
+        (Some(d), Some(c)) => intimacy::addon_api::play_anim(ped, d, c, flags, blend_in, blend_out),
+        _ => -1,
+    }
+}
+
+/// # Safety
+/// `dict` and `clip` NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_stop_anim_v1(
+    ped: usize,
+    dict: *const std::ffi::c_char,
+    clip: *const std::ffi::c_char,
+    blend_out: f32,
+) -> bool {
+    match unsafe { (addon_cstr(dict), addon_cstr(clip)) } {
+        (Some(d), Some(c)) => intimacy::addon_api::stop_anim(ped, d, c, blend_out),
+        _ => false,
+    }
+}

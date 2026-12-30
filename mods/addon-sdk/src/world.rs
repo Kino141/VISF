@@ -133,3 +133,76 @@ pub fn task_walk_to(ped: usize, to: Vec3, speed: f32, timeout_ms: i32) -> bool {
     let t = to.arr();
     unsafe { f(ped, &t, speed, timeout_ms) }
 }
+
+/// [`scene`] kinds.
+pub mod scene_kind {
+    pub const NONE: u32 = 0;
+    pub const PLAYER: u32 = 1;
+    pub const NPC: u32 = 2;
+}
+
+/// The scene services ([`scene`], [`claim`], [`hold`], [`task_go_to`], [`play_anim`]).
+pub fn scene_available() -> bool {
+    [
+        c"visf_addon_scene_v1",
+        c"visf_addon_claim_ped_v1",
+        c"visf_addon_hold_ped_v1",
+        c"visf_addon_task_go_to_v1",
+        c"visf_addon_play_anim_v1",
+        c"visf_addon_stop_anim_v1",
+    ]
+    .iter()
+    .all(|n| crate::core::sym(n).is_some())
+}
+
+/// The scene playing now: kind ([`scene_kind`]), centre, its two actors. `None` = no scene, or VISF
+/// is off, or a dance / lap dance / club shift has the crowd.
+pub fn scene() -> Option<(u32, Vec3, [usize; 2])> {
+    type F = unsafe extern "C" fn(*mut [f32; 3], *mut [usize; 2]) -> u32;
+    let f = core_fn!("visf_addon_scene_v1", F)?;
+    let (mut c, mut a) = ([0.0; 3], [0usize; 2]);
+    let kind = unsafe { f(&mut c, &mut a) };
+    (kind != scene_kind::NONE).then(|| (kind, Vec3::from_arr(c), a))
+}
+
+/// Takes a [`flag::FREE`] ped (`on`), or lets it go. VISF's own features leave a claimed ped alone.
+pub fn claim(ped: usize, on: bool) -> bool {
+    core_fn!("visf_addon_claim_ped_v1", extern "C" fn(usize, bool) -> bool).is_some_and(|f| f(ped, on))
+}
+
+/// A claimed ped stops and ignores the world (`on`), or gets its own life back.
+pub fn hold(ped: usize, on: bool) -> bool {
+    core_fn!("visf_addon_hold_ped_v1", extern "C" fn(usize, bool) -> bool).is_some_and(|f| f(ped, on))
+}
+
+/// A free or claimed ped walks (`speed` 1 walk, 2 jog, 3 sprint) to within `radius` of `to`.
+pub fn task_go_to(ped: usize, to: Vec3, speed: f32, timeout_ms: i32, radius: f32) -> bool {
+    type F = unsafe extern "C" fn(usize, *const [f32; 3], f32, i32, f32) -> bool;
+    let Some(f) = core_fn!("visf_addon_task_go_to_v1", F) else { return false };
+    let t = to.arr();
+    unsafe { f(ped, &t, speed, timeout_ms, radius) }
+}
+
+/// [`play_anim`] result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anim {
+    Playing,
+    Loading,
+    Failed,
+}
+
+/// Plays `dict`/`clip` on a free or claimed ped, loading the dictionary first.
+pub fn play_anim(ped: usize, dict: &std::ffi::CStr, clip: &std::ffi::CStr, flags: u64, blend_in: f32, blend_out: f32) -> Anim {
+    type F = unsafe extern "C" fn(usize, *const std::ffi::c_char, *const std::ffi::c_char, u64, f32, f32) -> i32;
+    let Some(f) = core_fn!("visf_addon_play_anim_v1", F) else { return Anim::Failed };
+    match unsafe { f(ped, dict.as_ptr(), clip.as_ptr(), flags, blend_in, blend_out) } {
+        1 => Anim::Playing,
+        0 => Anim::Loading,
+        _ => Anim::Failed,
+    }
+}
+
+pub fn stop_anim(ped: usize, dict: &std::ffi::CStr, clip: &std::ffi::CStr, blend_out: f32) -> bool {
+    type F = unsafe extern "C" fn(usize, *const std::ffi::c_char, *const std::ffi::c_char, f32) -> bool;
+    core_fn!("visf_addon_stop_anim_v1", F).is_some_and(|f| unsafe { f(ped, dict.as_ptr(), clip.as_ptr(), blend_out) })
+}

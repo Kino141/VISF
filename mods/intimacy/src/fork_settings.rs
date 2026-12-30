@@ -6,17 +6,8 @@ use bbc_mods::switches::{Choice, Switch, register, register_choice};
 
 use super::*;
 
-/// The crowd (Bystanders Notice Nudity is `witness.dll` now, with its own Witness tab).
-pub(super) fn register_npc_world() {
-    register(Switch {
-        group: "Intimacy",
-        key: "intimacy.sex_crowd",
-        label: "Crowd Cheers at Sex",
-        help: "People who can see a scene (yours or an NPC pair's) come over, stand around and cheer until it ends (numbers: Mod Settings > Sex Crowd).",
-        get: cheer::enabled,
-        set: cheer::set_enabled,
-    });
-}
+// Sex Crowd is `sex_crowd.dll` and Bystanders Notice Nudity `witness.dll` now, each with its own
+// Mod Settings tab.
 
 /// NPC Sex master toggle (placed next to `intimacy.ambient_propositions`).
 pub(super) fn register_npc_sex() {

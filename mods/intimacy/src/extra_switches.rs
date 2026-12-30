@@ -190,19 +190,7 @@ pub struct Tuning {
     /// What the guest pays the player after a finished threesome, playing Jason / Lucia.
     pub threesome_jason_pay: (u32, u32),
     pub threesome_lucia_pay: (u32, u32),
-    // [sex_crowd]
-    /// People within this many metres who can see a scene come over and cheer.
-    pub crowd_radius_m: f32,
-    /// They stand this far from the pair.
-    pub crowd_watch_m: f32,
-    /// Most people in the crowd (0 = off), and most who join in one second.
-    pub crowd_max: u32,
-    pub crowd_per_second: u32,
-    /// Move speed coming over (1 = walk, 2 = jog, 3 = sprint).
-    pub crowd_speed: f32,
-    /// Which scenes draw a crowd: yours, NPC pairs'.
-    pub crowd_player_scenes: bool,
-    pub crowd_npc_scenes: bool,
+    // [sex_crowd] is `sex_crowd.dll` now (`mods/sex-crowd`, Mod Settings > Sex Crowd).
     /// Which animations they use.
     pub npc_sex_doggy: bool,
     pub npc_sex_missionary: bool,
@@ -314,13 +302,6 @@ impl Tuning {
         threesome_enabled: true,
         threesome_jason_pay: (200, 500),
         threesome_lucia_pay: (200, 500),
-        crowd_radius_m: 25.0,
-        crowd_watch_m: 3.5,
-        crowd_max: 6,
-        crowd_per_second: 2,
-        crowd_speed: 2.0,
-        crowd_player_scenes: true,
-        crowd_npc_scenes: true,
         npc_sex_doggy: true,
         npc_sex_missionary: true,
         npc_sex_blowjob: true,
@@ -412,11 +393,6 @@ impl Tuning {
         self.npc_sex_high_speed = self.npc_sex_high_speed.clamp(self.npc_sex_start_speed, self.max_speed);
         self.npc_sex_ramp_secs = self.npc_sex_ramp_secs.clamp(0.0, 30.0);
         self.npc_sex_approach_timeout_secs = self.npc_sex_approach_timeout_secs.clamp(5, 120);
-        self.crowd_radius_m = self.crowd_radius_m.clamp(5.0, 60.0);
-        self.crowd_watch_m = self.crowd_watch_m.clamp(2.0, 10.0);
-        self.crowd_max = self.crowd_max.clamp(0, 16);
-        self.crowd_per_second = self.crowd_per_second.clamp(1, 6);
-        self.crowd_speed = self.crowd_speed.clamp(1.0, 3.0);
         self.npc_sex_approach_speed = self.npc_sex_approach_speed.clamp(1.0, 3.0);
         self.npc_sex_prompt_secs = self.npc_sex_prompt_secs.clamp(3, 30);
         self
@@ -622,13 +598,6 @@ rows! {
     slider TRIO_LUCIA_MIN, "threesome", "lucia_pay_min", "Guest Pays Lucia (min)", "What the guest pays you after a finished threesome as Lucia.", 0, 10000, 10, USD, 1.0, D.threesome_lucia_pay.0 as i32;
     slider TRIO_LUCIA_MAX, "threesome", "lucia_pay_max", "Guest Pays Lucia (max)", "", 0, 10000, 10, USD, 1.0, D.threesome_lucia_pay.1 as i32;
 
-    slider CROWD_RADIUS, "sex_crowd", "radius_meters", "Crowd Radius", "People this close who can see a scene come over and cheer.", 5, 60, 1, M, 1.0, r(D.crowd_radius_m);
-    slider CROWD_WATCH, "sex_crowd", "watch_meters", "Crowd Stands At", "How far from the pair they stand.", 200, 1000, 50, " cm", 100.0, pc(D.crowd_watch_m);
-    slider CROWD_MAX, "sex_crowd", "max_people", "Crowd Size", "Most people in the crowd (0 = off).", 0, 16, 1, "", 1.0, D.crowd_max as i32;
-    slider CROWD_PER_SEC, "sex_crowd", "join_per_second", "Join Per Second", "Most who join in one second.", 1, 6, 1, "", 1.0, D.crowd_per_second as i32;
-    choice CROWD_SPEED, "sex_crowd", "approach_speed", "They Come Over By", "", WALK_JOG_SPRINT, r(D.crowd_speed) - 1;
-    switch CROWD_PLAYER, "sex_crowd", "player_scenes", "Crowd at Your Scenes", "", D.crowd_player_scenes;
-    switch CROWD_NPC, "sex_crowd", "npc_scenes", "Crowd at NPC Scenes", "", D.crowd_npc_scenes;
 }
 
 /// The Mod Settings tab of an old INI section.
@@ -648,7 +617,6 @@ fn tab(section: &str) -> &'static str {
         "sound" => "Sound",
         "aftermath" => "Aftermath",
         "npc_sex" => "NPC Sex",
-        "sex_crowd" => "Sex Crowd",
         "threesome" => "Threesome",
         _ => "Scene",
     }
@@ -851,13 +819,6 @@ pub fn get() -> Tuning {
         threesome_enabled: on(&TRIO_ON),
         threesome_jason_pay: usd(&TRIO_JASON_MIN, &TRIO_JASON_MAX),
         threesome_lucia_pay: usd(&TRIO_LUCIA_MIN, &TRIO_LUCIA_MAX),
-        crowd_radius_m: f(&CROWD_RADIUS),
-        crowd_watch_m: frac(&CROWD_WATCH),
-        crowd_max: v(&CROWD_MAX).max(0) as u32,
-        crowd_per_second: v(&CROWD_PER_SEC).max(0) as u32,
-        crowd_speed: (v(&CROWD_SPEED) + 1) as f32,
-        crowd_player_scenes: on(&CROWD_PLAYER),
-        crowd_npc_scenes: on(&CROWD_NPC),
         npc_sex_doggy: on(&NS_DOGGY),
         npc_sex_missionary: on(&NS_MISSIONARY),
         npc_sex_blowjob: on(&NS_BLOWJOB),

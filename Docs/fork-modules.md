@@ -22,7 +22,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 ## Fork-only files (whole modules)
 
 `finisher.rs`, `rewards.rs`, `extra_switches.rs`, `extra_ini.rs`, `sounds.rs`, `npc_sex.rs`, `cash_menu.rs`, `slap.rs`,
-`voice.rs`, `cheer.rs`, `witness.rs` (now only the shared "who may a crowd feature task" rules), `strangers_frame.rs`.
+`voice.rs`, `witness.rs` (now only the shared "who may a crowd feature task" rules), `strangers_frame.rs`.
 
 ## Upstream crates added to the payload
 
@@ -45,7 +45,7 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 - **`extra_switches.rs`**: every fork setting that is a number, on/off or pick is a Mod Settings
   row (`Switch` / `Slider` / `Choice`, the bbc-mods way), saved in `mods.ini` under `visf.<area>.<key>`.
   One tab per area: Scene, Finisher, After Finisher, Rewards, Jason Pays, Lucia Earns, Arrange, Cash Menu,
-  Quick Start, Strip, Sound, Aftermath, NPC Sex, Sex Crowd, Camera. (Witness moved to `witness.dll`, see *Split-out mods*.) Rows hold display
+  Quick Start, Strip, Sound, Aftermath, NPC Sex, Camera. (Witness and Sex Crowd moved to `witness.dll` and `sex_crowd.dll`, see *Split-out mods*.) Rows hold display
   units (ms, %, m, cm, $); `extra_switches::get()` returns them as one `Tuning` in game units,
   clamped.
 - **`extra_ini.rs`** (`intimacy-extras.ini`, next to `intimacy-keys.ini`): the text settings only:
@@ -62,11 +62,12 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 ## Split-out mods (one mod, one library, one `.ini`)
 
 Tier-B features leave intimacy one at a time, each as its own library that links the shared
-`mods/addon-sdk` crate (`addon_sdk`). Done so far: **Witness**.
+`mods/addon-sdk` crate (`addon_sdk`). Done so far: **Witness**, **Sex Crowd**.
 
 | Mod | Windows | Linux (PengVIn) | Settings | Was |
 |---|---|---|---|---|
 | Witness (Bystanders Notice Nudity) | `mods\witness.dll` | `<title.mods>/witness/libwitness.so` | `witness.ini` + Mod Settings > Witness | `witness.rs` runtime, `intimacy.nude_witness`, `visf.witness.*` |
+| Sex Crowd | `mods\sex_crowd.dll` | `<title.mods>/sex-crowd/libsex_crowd.so` | `sex-crowd.ini` + Mod Settings > Sex Crowd | `cheer.rs`, `intimacy.sex_crowd`, `visf.sex_crowd.*` (`watch_meters` is `watch_cm` now; new: cheer clip length, walk give-up time) |
 
 `mods/addon-sdk`:
 
@@ -80,6 +81,13 @@ Tier-B features leave intimacy one at a time, each as its own library that links
   `payload/src/addon_world.rs`, which `pengvin/src/sdk_more.rs` includes too). `ped_flags` carries
   VISF's own knowledge: nude, protagonist, and `FREE` (`witness::can_be_tasked`: no VISF feature owns
   them). The two task calls refuse a ped that is not `FREE`.
+- `world` scene services (Sex Crowd): `visf_addon_scene_v1` (kind player / NPC, centre, the two
+  actors; "none" while VISF is off or a dance, lap dance or club shift runs), `_claim_ped_v1` (an
+  add-on takes a `FREE` ped: `witness::can_be_tasked` then refuses it, so Witness, NPC Sex and the
+  stage show leave it alone; `addon_api::is_claimed`), `_hold_ped_v1` (claimed ped stops and ignores
+  events, or is let go), `_task_go_to_v1` (navmesh walk with arrival radius), `_play_anim_v1` /
+  `_stop_anim_v1` (loads the dictionary, then plays; 1 playing, 0 loading, -1 failed). The task and
+  anim calls accept a `FREE` or claimed ped.
 - `settings`: a `Table` of rows → the mod's own Mod Settings tab and `<mod>.ini` beside `mods.ini`.
   The `.ini` is re-read within a second of a save (also in game); a menu change rewrites it. On first
   start the values come from `mods.ini` under each row's old intimacy key (`mods_ini_key`), so
@@ -202,6 +210,7 @@ Each Windows DLL is its own PengVIn mod folder, so players still pick them one b
 | `bbc-mods/` | `libbbc_mods.so` | `pengvin/` | the core: VISF + Undress Wardrobe + the full BBC SDK (`pengvin/src/sdk_more.rs`) |
 | `ragdoll/` | `libragdoll.so` | `mods/ragdoll/` | `requires = ["bbc-mods"]` |
 | `witness/` | `libwitness.so` | `mods/witness/` (+ `mods/addon-sdk`) | `requires = ["bbc-mods"]` |
+| `sex-crowd/` | `libsex_crowd.so` | `mods/sex-crowd/` (+ `mods/addon-sdk`) | `requires = ["bbc-mods"]` |
 | `car-wardrobe/` | `libcar_wardrobe.so` | `mods/car-wardrobe/` (copy of upstream's) | `requires = ["bbc-mods"]` |
 | `vi-body/` | `libvi_body.so` | `mods/vi-body/` | `requires = ["bbc-mods"]`; `build.rs` wraps `acosf` / `asinf` / `atan2f` (glibc) |
 

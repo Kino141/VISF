@@ -291,18 +291,164 @@ pub fn line_clear(a: Vec3, b: Vec3) -> bool {
     on_frame() && rva::probe_world_ray(a, b, rva::WORLD_PROBE_FLAGS_MAP).is_none()
 }
 
-/// `ped` turns to face `target` for `ms`. Only for a [`flag::FREE`] ped.
+/// `ped` turns to face `target` for `ms`. Only for a [`flag::FREE`] or [`claim`]ed ped.
 pub fn task_face(ped: usize, target: usize, ms: i32) -> bool {
     // SAFETY: on the script frame, which holds the natives lock.
-    on_frame() && crate::witness::can_be_tasked(ped) && unsafe { rva::task_turn_ped_to_face_entity_locked(ped, target, ms) }
+    on_frame() && taskable(ped) && unsafe { rva::task_turn_ped_to_face_entity_locked(ped, target, ms) }
 }
 
-/// `ped` walks to `to`. Only for a [`flag::FREE`] ped.
+/// `ped` walks to `to`. Only for a [`flag::FREE`] or [`claim`]ed ped.
 pub fn task_walk_to(ped: usize, to: Vec3, speed: f32, timeout_ms: i32) -> bool {
     on_frame()
-        && crate::witness::can_be_tasked(ped)
+        && taskable(ped)
         // SAFETY: on the script frame, which holds the natives lock.
         && unsafe {
             rva::task_follow_nav_mesh_to_coord_locked(ped, to, speed, timeout_ms, 2.0, rva::DEFAULT_NAVMESH_FINAL_HEADING)
         }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scene, claimed peds and animations (Sex Crowd, `mods/sex-crowd`).
+
+/// [`scene`] kinds.
+pub mod scene_kind {
+    pub const NONE: u32 = 0;
+    /// The player's own scene.
+    pub const PLAYER: u32 = 1;
+    /// An NPC pair's scene (`npc_sex.rs` / ambient).
+    pub const NPC: u32 = 2;
+}
+
+/// The scene playing now: its kind, its centre (between the two actors) and the two actors.
+/// [`scene_kind::NONE`] when VISF is off, or a dance, lap dance or club shift has the crowd.
+pub fn scene() -> (u32, Vec3, [usize; 2]) {
+    let none = (scene_kind::NONE, Vec3::ZERO, [0; 2]);
+    if !on_frame()
+        || !crate::is_enabled()
+        || crate::escort::is_active_dance_or_solicit_fast()
+        || crate::strip_club::is_lap_dancing_fast()
+        || crate::strip_club::is_on_shift()
+    {
+        return none;
+    }
+    let kind = if crate::ambient_scene::is_ambient_scene_active() {
+        scene_kind::NPC
+    } else if crate::is_scene_active() {
+        scene_kind::PLAYER
+    } else {
+        return none;
+    };
+    let (Some((a0, p0, _)), Some((a1, p1, _))) =
+        (crate::skeleton::actor_world_transform(0), crate::skeleton::actor_world_transform(1))
+    else {
+        return none;
+    };
+    let c = Vec3::new((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, (p0.z + p1.z) * 0.5);
+    if !(c.x.is_finite() && c.y.is_finite() && c.z.is_finite()) {
+        return none;
+    }
+    (kind, c, [a0, a1])
+}
+
+/// Peds an add-on has taken (Sex Crowd's watchers): no VISF feature (Witness, NPC Sex, the stage
+/// show) tasks them until the add-on lets them go.
+static CLAIMS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+static ANY_CLAIM: AtomicBool = AtomicBool::new(false);
+
+/// An add-on has `ped` ([`claim`]). Busy lock = yes, to be safe.
+pub(crate) fn is_claimed(ped: usize) -> bool {
+    ANY_CLAIM.load(Ordering::Acquire) && CLAIMS.try_lock().map(|c| c.contains(&ped)).unwrap_or(true)
+}
+
+/// Takes a [`flag::FREE`] ped (`on`) or lets one go. A claimed ped is no longer `FREE`, but the
+/// task and anim services below still accept it.
+pub fn claim(ped: usize, on: bool) -> bool {
+    if !on_frame() || ped == 0 {
+        return false;
+    }
+    let mut c = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
+    c.retain(|&p| rva::is_ped_live(p));
+    let ok = if on {
+        if c.contains(&ped) {
+            true
+        } else if crate::witness::can_be_tasked(ped) {
+            c.push(ped);
+            true
+        } else {
+            false
+        }
+    } else {
+        c.retain(|&p| p != ped);
+        true
+    };
+    ANY_CLAIM.store(!c.is_empty(), Ordering::Release);
+    ok
+}
+
+/// A ped the task services may move: free, or claimed by an add-on.
+fn taskable(ped: usize) -> bool {
+    crate::witness::can_be_tasked(ped) || is_claimed(ped)
+}
+
+/// A claimed ped stops what it was doing and ignores the world (`on`), or gets its own life back.
+pub fn hold(ped: usize, on: bool) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    // SAFETY: on the script frame, which holds the natives lock; live ped.
+    unsafe {
+        if on {
+            rva::clear_ped_tasks_immediately_real_locked(ped, false);
+            rva::set_ped_blocking_non_temp_events_locked(ped, true)
+        } else {
+            let _ = rva::set_ped_blocking_non_temp_events_locked(ped, false);
+            rva::clear_ped_tasks_real_locked(ped)
+        }
+    }
+}
+
+/// `ped` walks (`speed` 1 walk, 2 jog, 3 sprint) to within `radius` of `to`.
+pub fn task_go_to(ped: usize, to: Vec3, speed: f32, timeout_ms: i32, radius: f32) -> bool {
+    on_frame()
+        && taskable(ped)
+        // SAFETY: on the script frame, which holds the natives lock.
+        && unsafe {
+            rva::task_follow_nav_mesh_to_coord_locked(ped, to, speed, timeout_ms, radius, rva::DEFAULT_NAVMESH_FINAL_HEADING)
+        }
+}
+
+/// Plays `dict`/`clip` on `ped` (looping when `flags` says so), loading the dictionary first.
+/// 1 = playing, 0 = still loading (call again next frame), -1 = no such clip or refused.
+pub fn play_anim(ped: usize, dict: &str, clip: &str, flags: u64, blend_in: f32, blend_out: f32) -> i32 {
+    if !on_frame() || !taskable(ped) {
+        return -1;
+    }
+    let (dh, ch) = (crate::math::joaat32(dict), crate::math::joaat32(clip));
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe {
+        if !rva::has_current_script_handler_locked() {
+            return 0;
+        }
+        if !rva::does_anim_dict_exist_locked(dh) {
+            return -1;
+        }
+        if !rva::has_anim_dict_loaded_locked(dh) {
+            rva::request_anim_dict_locked(dh);
+            return 0;
+        }
+        if rva::get_anim_clip_locked(dh, ch) == 0 {
+            return -1;
+        }
+        if rva::task_scripted_anim_locked(ped, dh, ch, -1, flags, 0, blend_in, blend_out).is_some() { 1 } else { -1 }
+    }
+}
+
+/// Stops `dict`/`clip` on `ped`.
+pub fn stop_anim(ped: usize, dict: &str, clip: &str, blend_out: f32) -> bool {
+    if !on_frame() || !rva::is_ped_live(ped) {
+        return false;
+    }
+    let (dh, ch) = (crate::math::joaat32(dict), crate::math::joaat32(clip));
+    // SAFETY: on the script frame, which holds the natives lock; live ped.
+    unsafe { rva::stop_anim_task_locked(ped, dh, ch, blend_out) }
 }

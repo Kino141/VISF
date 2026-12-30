@@ -1,0 +1,8 @@
+name = "VISF Sex Crowd"
+version = "0.1.0"
+author = "Kino141"
+description = "People who can see a scene (yours or an NPC pair's) come over, stand around and cheer until it ends. Needs BBC Mods (VISF). Settings: Mod Settings > Sex Crowd, sex-crowd.ini."
+library = "libsex_crowd.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"

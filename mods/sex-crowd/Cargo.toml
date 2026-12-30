@@ -1,0 +1,23 @@
+# Kino141 fork: Sex Crowd, split out of intimacy as its own mod (`mods\sex_crowd.dll`,
+# PengVIn `<title.mods>/sex-crowd/libsex_crowd.so`). Settings: `sex-crowd.ini` beside `mods.ini`.
+[workspace]
+
+[package]
+name = "sex_crowd"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "VISF add-on: people who can see a scene come over, stand around and cheer"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+visf-addon-sdk = { path = "../addon-sdk" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -22,7 +22,6 @@ mod bootycall;
 mod camera;
 mod cash_menu;
 mod toast_text;
-mod cheer;
 mod dualsense;
 mod encore;
 mod climax;
@@ -2933,7 +2932,6 @@ fn register_switches() {
             }
         },
     });
-    fork_settings::register_npc_world();
     register(Switch {
         group: "Intimacy",
         key: "intimacy.escort_dance",
