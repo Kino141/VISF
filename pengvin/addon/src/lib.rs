@@ -144,11 +144,14 @@ pub unsafe fn detour(
         _ => None,
     };
     let hooks = h.hooks();
+    // PengVIn first, as the core's detour does: it stacks a second detour on a function it (or
+    // another mod) already hooked. Writing our own jump over its one is only the fallback; on the
+    // Deck a chain written that way was placed but never ran (PengVIn keeps its own jump there).
+    // SAFETY: as this function requires; PengVIn checks the bytes equal `entry`.
+    if unsafe { hooks.install_detour_into(target, Some(entry), hook, original) } {
+        return Ok(if prev.is_some() { "stacked" } else { "fresh" });
+    }
     let Some((prev, how)) = prev else {
-        // SAFETY: as this function requires; PengVIn checks the bytes equal `entry`.
-        if unsafe { hooks.install_detour_into(target, Some(entry), hook, original) } {
-            return Ok("fresh");
-        }
         return Err(format!("PengVIn refused the detour at {target:#x} (entry bytes differ: {:02x?})", &head[..8]));
     };
     let mut stub = [0u8; 14];
