@@ -39,6 +39,9 @@ the stage.
    mode, so its prompts work (Next Pole Move, Strip / Restore Outfit, Stop Lucia), and its tips go
    to her wallet, not Jason's. When Jason leaves the club she is hidden there again and the shift
    goes on. **Stop Lucia** ends her shift.
+   - When the game has not loaded her yet, a toast says *Lucia is getting ready backstage...*
+     (once per visit); she is looked for every second while Jason is inside and put on the pole as
+     soon as her ped exists (the stage show moves her there from wherever she is).
 8. **Coming back** (hours done, wallet full, called back): once Jason is on foot she is shown about
    10 m behind him (6 m, then 2 m, when a wall is in the way), in her own clothes, and runs to him.
    She rejoins his group if she was in it. A summary toast shows what she made. When the game has
@@ -50,9 +53,25 @@ the stage.
 - **Wallet Cap** (default $20,000): pay is clamped so her wallet never goes past it, and reaching
   it ends her shift early. She refuses to go when her wallet is already at the cap.
 - When the game keeps no wallet for her at that moment (or no Lucia is loaded), the pay waits in
-  memory and goes in at the next pay; what still waits when the shift ends goes in once she shows
-  up (checked every 2 s, clamped to the cap). Nothing is saved to disk: quitting loses it.
+  memory and goes in at the next pay. What still waits when the shift ends (or is cut short) goes
+  into **her wallet the next time you play Lucia** (the player's wallet is hers then; checked every
+  2 s, clamped to the cap, a *SHIFT PAY* toast says how much). Playing Jason, it still goes in if
+  the game ever has a wallet for her. Nothing is saved to disk: quitting loses it.
 - There is no bank: the game's bank balance is not reachable from VISF.
+- First test (2026-12-31): her ped was loaded but the core found no game wallet for her, so all pay
+  stayed waiting (the game seems to keep none for the character not played; Cash Menu uses a purse
+  for the same reason). The core now logs why, once per ped:
+  `intimacy/addon_api: no game wallet for ped ...: <reason>`.
+
+## Log lines (`logs/visf.log`)
+
+- `lucia-shift: shift started: ... lucia 0x... at (x, y, z), N m from Jason` (or `(not loaded)`).
+- `lucia-shift: Lucia's ped changed 0x0 -> 0x... at (x, y, z), N m from Jason (Working, hidden there)`:
+  where the game put her and where she now waits, hidden.
+- `lucia-shift: Lucia hidden N m away`, `on the stage at ...`, `shown for the run back at ...`.
+- `lucia-shift: Jason is in her club, her ped is not loaded yet`.
+- `lucia-shift: her ped ... is loaded but the core finds no game wallet for her`.
+- `lucia-shift: paid owed $N into Lucia's wallet (playing Lucia; ...)`.
 
 ## Ends at once
 

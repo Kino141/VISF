@@ -311,7 +311,7 @@ fn status_row(t: &Tuning, s: Option<&Shift>, club_names: &[String]) -> AppRow {
         dollars(s.earned)
     );
     if s.pending > 0 {
-        body.push_str(&format!(" {} of it is not in her wallet yet.", dollars(s.pending)));
+        body.push_str(&format!(" {} of it goes in her wallet when you play Lucia.", dollars(s.pending)));
     }
     if !returning && s.over.is_none() {
         body.push_str("~n~~n~Calling her back ends her shift; she keeps what she made.");
@@ -413,6 +413,10 @@ struct Shift {
     stage_refused_logged: bool,
     /// When to look for her again while her ped is not loaded (or was replaced).
     next_find_ms: u64,
+    /// Jason is in her club while her ped is not loaded: said so once this visit.
+    club_wait_told: bool,
+    /// Her game wallet could not be found: logged once this shift.
+    wallet_missing_logged: bool,
     rng: Rng,
 }
 
@@ -466,6 +470,14 @@ fn find_lucia_anywhere(center: Vec3) -> Option<usize> {
         .find(|&p| world::ped_flags(p) & (flag::LUCIA | flag::PLAYER) == flag::LUCIA && is_live(p))
 }
 
+/// `(x, y, z)` and metres from Jason, for the log.
+fn where_is(ped: usize, jpos: Vec3) -> String {
+    match world::entity_pos(ped) {
+        Some(p) => format!("at ({:.1}, {:.1}, {:.1}), {:.0} m from Jason", p.x, p.y, p.z, p.dist(jpos)),
+        None => "at an unknown spot".to_owned(),
+    }
+}
+
 fn wallet_balance(lucia: usize) -> Option<(usize, i64)> {
     let inv = world::ped_wallet(lucia)?;
     Some((inv, world::wallet_cash(inv)?))
@@ -474,6 +486,14 @@ fn wallet_balance(lucia: usize) -> Option<(usize, i64)> {
 /// Pays `usd` into her wallet, clamped to the cap; returns `true` when the cap is reached.
 fn pay(s: &mut Shift, t: &Tuning, usd: u32, why: &str) -> bool {
     let wallet = if same_lucia(s) { wallet_balance(s.lucia) } else { None };
+    if wallet.is_none() && same_lucia(s) && !s.wallet_missing_logged {
+        s.wallet_missing_logged = true;
+        core::log(&format!(
+            "her ped {:#x} is loaded but the core finds no game wallet for her (ped_wallet {:?}): pay waits",
+            s.lucia,
+            world::ped_wallet(s.lucia)
+        ));
+    }
     let balance = wallet.map_or(0, |w| w.1);
     let fits = room_for(usd, balance, s.pending, t.wallet_cap);
     if fits > 0 {
@@ -571,8 +591,9 @@ fn start(t: &Tuning, player: usize, club: usize, hours: u32, now: u64) -> Option
         }
     };
     core::log(&format!(
-        "shift started: club {club}, {hours} h, lucia {:#x}, {:?}, was in group: {was_in_group}",
+        "shift started: club {club}, {hours} h, lucia {:#x} {}, {:?}, was in group: {was_in_group}",
         lucia.unwrap_or(0),
+        lucia.map_or("(not loaded)".to_owned(), |l| where_is(l, jpos)),
         phase
     ));
     let l = lucia.unwrap_or(0);
@@ -592,6 +613,8 @@ fn start(t: &Tuning, player: usize, club: usize, hours: u32, now: u64) -> Option
         next_stage_try_ms: 0,
         stage_refused_logged: false,
         next_find_ms: 0,
+        club_wait_told: false,
+        wallet_missing_logged: false,
         rng: Rng::new(now ^ (l as u64).rotate_left(17) ^ u64::from(world::game_ms().unwrap_or(7))),
     })
 }
@@ -606,23 +629,44 @@ fn owe(s: &Shift) {
     }
 }
 
-/// Pays what is owed into her wallet once she can be found (every few seconds, no shift on).
-fn flush_owed(player: usize, cap: i64, now: u64) {
+/// Pays what is owed into her wallet (every few seconds, no shift on). Playing Lucia: into the
+/// player's wallet, which is hers. Playing Jason: into her own game wallet, when the game keeps one
+/// for her (it usually keeps none for the character not played, so the pay waits for Lucia).
+fn flush_owed(player: usize, playing_lucia: bool, cap: i64, now: u64) {
     let Ok(mut o) = OWED.lock() else { return };
     if o.0 <= 0 || now < o.1 {
         return;
     }
     o.1 = now + OWED_EVERY_MS;
+    if playing_lucia {
+        let Some(bal) = world::player_cash() else { return };
+        let usd = o.0.min((cap - bal.max(0)).max(0)).min(i64::from(u32::MAX));
+        if usd > 0 {
+            if !world::player_cash_add(usd as u32) {
+                // Not now (no wallet this frame): try again in a few seconds.
+                return;
+            }
+            core::log(&format!("paid owed ${usd} into Lucia's wallet (playing Lucia; owed ${})", o.0));
+            toast("SHIFT PAY", &format!("{} from your shifts is in your wallet", dollars(usd)));
+        } else {
+            core::log(&format!("owed ${} dropped: Lucia's wallet is at the cap", o.0));
+        }
+        // What would pass the cap is dropped, like any pay.
+        o.0 = 0;
+        return;
+    }
     let Some(jpos) = world::entity_pos(player) else { return };
     let Some((inv, bal)) = find_lucia(jpos).and_then(wallet_balance) else { return };
     let usd = o.0.min((cap - bal.max(0)).max(0));
-    if usd > 0
-        && let Some((before, after)) = world::wallet_change(inv, usd)
-        && after > before
-    {
-        core::log(&format!("paid owed ${} into her wallet", after - before));
+    if usd > 0 {
+        match world::wallet_change(inv, usd) {
+            Some((before, after)) if after > before => {
+                core::log(&format!("paid owed ${} into her wallet", after - before));
+            }
+            // Did not go in: keep it for when Lucia is played.
+            _ => return,
+        }
     }
-    // What would pass the cap is dropped, like any pay.
     o.0 = 0;
 }
 
@@ -648,7 +692,7 @@ fn summary(s: &Shift, club_names: &[String], why: &str) {
         body.push_str(" (her wallet is full)");
     }
     if s.pending > 0 {
-        body.push_str(&format!(", {} not in her wallet yet", dollars(s.pending)));
+        body.push_str(&format!(", {} goes in her wallet when you play Lucia", dollars(s.pending)));
     }
     toast("SHIFT OVER", &body);
     owe(s);
@@ -684,7 +728,7 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
                 s.was_in_group = true;
                 world::set_player_group(p, false);
             }
-            core::log(&format!("Lucia's ped changed {:#x} -> {p:#x}", s.lucia));
+            let old = s.lucia;
             s.lucia = p;
             s.handle = world::entity_handle(p);
             if matches!(s.phase, Phase::Leaving { .. } | Phase::OnStage) {
@@ -693,6 +737,13 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
             if s.phase == Phase::Working {
                 world::hide_ped(p, true);
             }
+            core::log(&format!(
+                "Lucia's ped changed {:#x} -> {p:#x} {} ({:?}{})",
+                old,
+                where_is(p, jpos),
+                s.phase,
+                if s.phase == Phase::Working { ", hidden there" } else { "" }
+            ));
         } else if matches!(s.phase, Phase::Returning { .. }) {
             summary(s, club_names, s.over.unwrap_or("over"));
             return false;
@@ -732,12 +783,22 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
                     world::set_ped_pos(s.lucia, spot, 0.0);
                     world::restore_outfit(s.lucia);
                     world::task_go_to(s.lucia, jpos, 3.0, -1, RETURN_NEAR_M * 0.6);
+                    core::log(&format!("shown for the run back {}", where_is(s.lucia, jpos)));
                     summary(s, club_names, why);
                     s.phase = Phase::Returning { since_ms: now, tasked_ms: now };
                 }
                 return true;
             }
             let in_her_club = world::club_at(jpos) == Some(s.venue);
+            if !in_her_club {
+                s.club_wait_told = false;
+            } else if !same_lucia(s) && jason_on_foot && !s.club_wait_told {
+                // The game has not loaded her: she is looked for every second while he is here,
+                // and put on the pole as soon as she is.
+                s.club_wait_told = true;
+                core::log("Jason is in her club, her ped is not loaded yet: the stage starts once it is");
+                toast("LUCIA", "Lucia is getting ready backstage...");
+            }
             if in_her_club && jason_on_foot && now >= s.next_stage_try_ms && same_lucia(s) {
                 s.next_stage_try_ms = now + STAGE_RETRY_MS;
                 world::hide_ped(s.lucia, false);
@@ -745,7 +806,7 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
                     stage_start_result::STARTED => {
                         let _ = world::stage_end_reason();
                         s.phase = Phase::OnStage;
-                        core::log("on the stage");
+                        core::log(&format!("on the stage {}", where_is(s.lucia, jpos)));
                     }
                     r => {
                         world::hide_ped(s.lucia, true);
@@ -812,6 +873,7 @@ fn abort(s: &Shift, why: &str) {
         world::stage_stop();
     }
     release(s, true);
+    owe(s);
     core::log(&format!("shift ended ({why}): earned ${}, pending ${}", s.earned, s.pending));
 }
 
@@ -902,8 +964,9 @@ extern "C" fn frame() {
     {
         *shift = None;
     }
-    if shift.is_none() && is_jason {
-        flush_owed(player, t.wallet_cap, now);
+    let is_lucia = player != 0 && world::ped_flags(player) & (flag::LUCIA | flag::PLAYER) == (flag::LUCIA | flag::PLAYER);
+    if shift.is_none() && (is_jason || is_lucia) {
+        flush_owed(player, is_lucia, t.wallet_cap, now);
     }
 
     if let Some(app) = app.as_mut() {
@@ -1046,6 +1109,8 @@ mod tests {
             next_stage_try_ms: 0,
             stage_refused_logged: false,
             next_find_ms: 0,
+            club_wait_told: false,
+            wallet_missing_logged: false,
             rng: Rng::new(1),
         }
     }

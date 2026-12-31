@@ -494,8 +494,26 @@ pub fn ped_wallet(ped: usize) -> usize {
     if !on_frame() || !rva::is_ped_live(ped) {
         return 0;
     }
-    unsafe { rva::own_cash_inventory_locked(ped) }.unwrap_or(0)
+    match unsafe { rva::own_cash_inventory_why_locked(ped) } {
+        Ok(inv) => inv,
+        Err(why) => {
+            // Once per ped (add-ons ask every hour, Cash Menu every few seconds).
+            if let Ok(mut seen) = WALLET_MISS_LOGGED.lock()
+                && !seen.contains(&ped)
+            {
+                if seen.len() >= 32 {
+                    seen.clear();
+                }
+                seen.push(ped);
+                tracing::info!("intimacy/addon_api: no game wallet for ped {ped:#x}: {why}");
+            }
+            0
+        }
+    }
 }
+
+/// Peds whose missing wallet was already logged.
+static WALLET_MISS_LOGGED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 /// The dollars in cash inventory `inv` (from [`ped_wallet`]), or -1.
 pub fn wallet_cash(inv: usize) -> i64 {

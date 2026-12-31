@@ -5076,7 +5076,7 @@ pub unsafe fn add_player_cash_locked(amount_usd: u32) -> Option<CashAddResult> {
 
 // Protagonist cash inventories: read, add and remove cash (cash menu, rewards). See `rva/cash.rs`.
 mod cash;
-pub use cash::{own_cash_inventory_locked, inventory_cash_locked, inventory_add_cash_locked, inventory_remove_cash_locked};
+pub use cash::{own_cash_inventory_why_locked, inventory_cash_locked, inventory_add_cash_locked, inventory_remove_cash_locked};
 
 // Jason-Lucia relationship score: read and boost (scene rewards, `rewards.rs`). See `rva/relationship.rs`.
 mod relationship;
