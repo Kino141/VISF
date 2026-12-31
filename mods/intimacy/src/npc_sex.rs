@@ -484,7 +484,7 @@ pub fn tick_frame(now_ms: u64) {
                 && live(pair.female)
                 && crate::arrange_scene::start_watched(pair.male.ped, pair.female.ped, crate::rewards::ArrangeKind::JasonGivesLucia)
             {
-                crate::undress::request_toast("ARRANGE", "Lucia is busy - watch and get paid", 3.5);
+                crate::undress::request_toast("ARRANGE", "Lucia is getting fucked - watch, then take", 3.5);
                 st.phase = Phase::InAmbient { pair };
             } else {
                 crate::undress::request_toast("ARRANGE", "No clear spot for them here", 3.5);
@@ -756,12 +756,12 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 return;
             }
             if pair.for_jason {
-                crate::prompt::set_flirt_prompt(Some("Let Him Have Lucia"));
+                crate::prompt::set_flirt_prompt(Some("Let Him Fuck Lucia"));
                 PROMPT_ACCEPTED.store(false, Ordering::Release);
                 PROMPT_SHOWN.store(true, Ordering::Release);
                 crate::undress::request_toast(
                     "JASON",
-                    "A man wants Lucia. Y / E: let him (you watch). Walk away to say no.",
+                    "A man wants Lucia ass. Y / E: let him fuck (you watch). Walk away to reject.",
                     t.npc_sex_prompt_secs as f32,
                 );
                 st.phase = Phase::Prompt { pair, until_ms: now_ms + t.npc_sex_prompt_secs * 1_000 };
@@ -774,7 +774,7 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 // `request_toast` (`lang::tr`) puts in her chosen name.
                 crate::undress::request_toast(
                     "LUCIA",
-                    "A man asks Lucia for sex. Y / E: accept. Walk away to say no.",
+                    "A man gonna take your pussy. Y / E: submit. Walk away to resist.",
                     t.npc_sex_prompt_secs as f32,
                 );
                 st.phase = Phase::Prompt { pair, until_ms: now_ms + t.npc_sex_prompt_secs * 1_000 };
@@ -833,10 +833,10 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 crate::prompt::set_flirt_prompt(None);
                 if pair.for_jason {
                     st.phase = Phase::StartWatched { pair, since_ms: now_ms };
-                    tracing::info!("intimacy[npc_sex]: Jason let man {:#x} have Lucia (just watch)", pair.male.ped);
+                    tracing::info!("intimacy[npc_sex]: Jason let man {:#x} fuck Lucia (just watch)", pair.male.ped);
                 } else {
                     st.phase = Phase::StartPlayer { pair, since_ms: now_ms };
-                    tracing::info!("intimacy[npc_sex]: Lucia accepted man {:#x}", pair.male.ped);
+                    tracing::info!("intimacy[npc_sex]: Lucia submits to man {:#x}", pair.male.ped);
                 }
                 START_PENDING.store(true, Ordering::Release);
                 return;
