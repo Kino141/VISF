@@ -629,7 +629,12 @@ pub fn hide_ped(ped: usize, hide: bool) -> bool {
         if hide {
             rva::clear_ped_tasks_immediately_real_locked(ped, false);
         }
-        rva::set_ped_visible_locked(ped, !hide);
+        let (before, after, forced) = rva::set_ped_visible_locked(ped, !hide);
+        tracing::info!(
+            "intimacy/addon_api: {} ped {ped:#x}: IS_VISIBLE {before} -> {after}{}",
+            if hide { "hide" } else { "show" },
+            if forced { " (bit 15 was not enough: all modules set visible)" } else { "" }
+        );
         rva::set_entity_collision_locked(ped, !hide);
         rva::freeze_entity_locked(ped, hide);
         let _ = rva::set_ped_blocking_non_temp_events_locked(ped, hide);

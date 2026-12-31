@@ -131,7 +131,9 @@ A claimed Lucia is skipped by the stage show's own LT prompt and by the live-par
 ## Not verified yet (first in-game test)
 
 - The app: the tile shows, the club / hours / status pages open, Back works, the prompts fire.
-- That `SetIsVisibleForModule` (used for objects so far) hides a ped.
+- Second test (2026-12-31): `SetIsVisibleForModule` bit 15 hid her, but showing her again on bit 15
+  left her invisible on the stage (the show ran: moves, tips). Showing now reads `IS_VISIBLE` back and,
+  when still off, sets every module 0..=15 visible. Log: `intimacy/addon_api: show ped ...: IS_VISIBLE a -> b`.
 - That the game leaves a hidden, frozen Lucia alone while Jason is far away (no respawn, no story
   re-task). If her ped is replaced, the mod takes the new one and hides it.
 - Whether the game has Lucia loaded at all while Jason is elsewhere (if not, the shift runs without

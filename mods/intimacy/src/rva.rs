@@ -3071,16 +3071,27 @@ pub unsafe fn set_object_visible_locked(obj: usize, visible: bool) {
 
 /// Hides or shows a live ped with the same `CEntity::SetIsVisibleForModule` (`0x140B19CC0`,
 /// module bit 15) as [`set_object_visible_locked`] (Lucia Shift: Lucia while she is at work).
-/// Caller holds `RVA_NATIVES_LOCK`.
-pub unsafe fn set_ped_visible_locked(ped: usize, visible: bool) {
+/// Showing: when her `IS_VISIBLE` flag is still off after bit 15, every module 0..=15 is set
+/// visible (the add-on owns her; first test: bit 15 alone hid a ped but did not show it again).
+/// Returns `(visible before, visible after, all modules forced)`. Caller holds `RVA_NATIVES_LOCK`.
+pub unsafe fn set_ped_visible_locked(ped: usize, visible: bool) -> (bool, bool, bool) {
     let b = base();
     if b == 0 || !is_ped_live(ped) {
-        return;
+        return (false, false, false);
     }
     const INTIMACY_VIS_MODULE_BIT: u32 = 15;
     let f: unsafe extern "win64" fn(usize, u32, u8, u8) =
         unsafe { std::mem::transmute(b + RVA_SET_ENTITY_VISIBLE_MODULE) };
+    let before = entity_is_visible(ped);
     unsafe { f(ped, INTIMACY_VIS_MODULE_BIT, u8::from(visible), 1) };
+    let mut forced = false;
+    if visible && !entity_is_visible(ped) {
+        forced = true;
+        for module in 0..=15u32 {
+            unsafe { f(ped, module, 1, 1) };
+        }
+    }
+    (before, entity_is_visible(ped), forced)
 }
 
 /// The game clock's running time in ms (`sm_GameClock.timeMs`, [`RVA_GAME_CLOCK_MAIN`]): stops
