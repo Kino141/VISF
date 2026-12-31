@@ -49,6 +49,8 @@ pub mod flag {
     pub const FREE: u32 = 1 << 10;
     /// [`FREE`], but VISF may still hold her clothes.
     pub const FREE_ANY_OUTFIT: u32 = 1 << 11;
+    /// The stand-in Lucia the core spawned for an add-on ([`super::standin_request`]).
+    pub const STAND_IN: u32 = 1 << 12;
 }
 
 /// The core has every world service this SDK uses (an older `bbc_mods` lacks them).
@@ -574,6 +576,42 @@ pub fn stage_start(lucia: usize, venue: usize) -> i32 {
 /// A shift stage show is on.
 pub fn stage_on() -> bool {
     core_fn!("visf_addon_stage_on_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+}
+
+/// The core can spawn a stand-in Lucia (`visf_addon_standin_request_v1`).
+pub fn standin_available() -> bool {
+    [c"visf_addon_standin_request_v1", c"visf_addon_standin_release_v1"].iter().all(|n| crate::core::sym(n).is_some())
+}
+
+/// [`standin_request`] while she is not there yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandIn {
+    /// Her ped: claimed for this add-on, [`flag::STAND_IN`].
+    Ready(usize),
+    /// Her model or look is still loading: ask again next frame.
+    Loading,
+    /// Failed, or not allowed now (not Jason, the game's own Lucia is loaded): ask again later.
+    Failed,
+}
+
+/// Asks the core for a stand-in Lucia at `pos` facing `yaw_rad`, when the game has none of its
+/// own loaded. Call each frame until [`StandIn::Ready`]; after that it gives the same ped.
+pub fn standin_request(pos: Vec3, yaw_rad: f32) -> StandIn {
+    type F = unsafe extern "C" fn(*const [f32; 3], f32) -> i64;
+    let Some(f) = core_fn!("visf_addon_standin_request_v1", F) else { return StandIn::Failed };
+    let p = pos.arr();
+    match unsafe { f(&p, yaw_rad) } {
+        0 => StandIn::Loading,
+        v if v > 0 => StandIn::Ready(v as usize),
+        _ => StandIn::Failed,
+    }
+}
+
+/// Deletes the stand-in Lucia (stops loading one).
+pub fn standin_release() {
+    if let Some(f) = core_fn!("visf_addon_standin_release_v1", extern "C" fn()) {
+        f();
+    }
 }
 
 /// Ends the shift stage show now (Lucia stays where she is).

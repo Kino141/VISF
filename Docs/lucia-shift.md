@@ -39,9 +39,14 @@ the stage.
    mode, so its prompts work (Next Pole Move, Strip / Restore Outfit, Stop Lucia), and its tips go
    to her wallet, not Jason's. When Jason leaves the club she is hidden there again and the shift
    goes on. **Stop Lucia** ends her shift.
-   - When the game has not loaded her yet, a toast says *Lucia is getting ready backstage...*
-     (once per visit); she is looked for every second while Jason is inside and put on the pole as
-     soon as her ped exists (the stage show moves her there from wherever she is).
+   - When the game has no Lucia loaded (usual while she is away: third test, 2026-12-31), the core
+     spawns a **stand-in Lucia** from her own model and default look (`lucia_standin.rs`, the way
+     the booty call spawns Mandy), hidden 3 m behind Jason, and the stage show puts her on the pole.
+     *Lucia is getting ready backstage...* shows while her model loads. The stand-in is deleted when
+     Jason leaves the club, when the shift ends (she does not walk back with him: the shift ends with
+     the summary toast, as when no Lucia is loaded), when Jason is no longer the player, and when the
+     game loads its own Lucia (who then takes over, hidden). Pay never goes into the stand-in's
+     wallet. Her model or look not loading in 20 s: asked again every 10 s.
 8. **Coming back** (hours done, wallet full, called back): once Jason is on foot she is shown about
    10 m behind him (6 m, then 2 m, when a wall is in the way), in her own clothes, and runs to him.
    She rejoins his group if she was in it. A summary toast shows what she made. When the game has
@@ -123,6 +128,8 @@ pages opened; from the first page it leaves the app. SDK: `world::app_define` / 
 | `visf_addon_in_player_group_v1` / `_set_player_group_v1` | Jason's group |
 | `visf_addon_restore_outfit_v1` | `undress::request_restore_ped` |
 | `visf_addon_stage_start_v1` / `_stage_on_v1` / `_stage_stop_v1` / `_stage_tips_v1` / `_stage_end_reason_v1` | `lucia_stage` shift mode |
+
+| `visf_addon_standin_request_v1` / `_standin_release_v1` | `lucia_standin` (stand-in Lucia: model request, look stream, `spawn_world_ped_stock_locked`, `queue_destroy_entity_locked`); `ped_flags` bit `STAND_IN` (1 << 12) marks her |
 
 `claim` also takes the other protagonist (not the player, on foot, no scene, dance or stage crowd).
 A claimed Lucia is skipped by the stage show's own LT prompt and by the live-partner scan

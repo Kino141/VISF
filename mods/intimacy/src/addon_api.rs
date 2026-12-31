@@ -202,6 +202,8 @@ pub mod flag {
     pub const FREE: u32 = 1 << 10;
     /// [`FREE`], but VISF may still hold her clothes (`witness::can_be_tasked_any_outfit`).
     pub const FREE_ANY_OUTFIT: u32 = 1 << 11;
+    /// The stand-in Lucia an add-on had spawned ([`standin_request`]), not the game's own.
+    pub const STAND_IN: u32 = 1 << 12;
 }
 
 /// The local player's ped, or 0.
@@ -234,6 +236,7 @@ pub fn ped_flags(ped: usize) -> u32 {
     set(crate::undress::is_ped_nude(ped), flag::NUDE);
     set(crate::witness::can_be_tasked(ped), flag::FREE);
     set(crate::witness::can_be_tasked_any_outfit(ped), flag::FREE_ANY_OUTFIT);
+    set(crate::lucia_standin::is_standin(ped), flag::STAND_IN);
     f
 }
 
@@ -383,6 +386,54 @@ pub fn claim(ped: usize, on: bool) -> bool {
     };
     ANY_CLAIM.store(!c.is_empty(), Ordering::Release);
     ok
+}
+
+/// Claims the stand-in Lucia the core just spawned for an add-on.
+pub(crate) fn claim_standin(ped: usize) {
+    let mut c = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
+    if !c.contains(&ped) {
+        c.push(ped);
+    }
+    ANY_CLAIM.store(true, Ordering::Release);
+}
+
+/// Lets a ped go (the stand-in, when it is deleted).
+pub(crate) fn unclaim(ped: usize) {
+    let mut c = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
+    c.retain(|&p| p != ped && rva::is_ped_live(p));
+    ANY_CLAIM.store(!c.is_empty(), Ordering::Release);
+}
+
+/// Asks for the stand-in Lucia at `pos` facing `yaw_rad` (call each frame until she is there):
+/// her ped (claimed for the add-on, [`flag::STAND_IN`]), 0 = still loading, -1 = failed (ask
+/// again later). Only while the player is Jason and the game has no Lucia of its own loaded.
+pub fn standin_request(pos: Vec3, yaw_rad: f32) -> i64 {
+    if !on_frame() {
+        return 0;
+    }
+    let jason = rva::local_player_ped().is_some_and(rva::is_jason_ped);
+    let own_lucia = {
+        let mut found = false;
+        rva::for_each_live_ped(0, |ped, _, _| {
+            if !found && rva::is_lucia_ped(ped) && !crate::lucia_standin::is_standin(ped) && !rva::is_ped_dead_or_dying(ped) {
+                found = true;
+            }
+        });
+        found
+    };
+    if !jason || own_lucia {
+        return -1;
+    }
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe { crate::lucia_standin::request_locked(pos, yaw_rad, crate::now_ms()) }
+}
+
+/// Deletes the stand-in Lucia (stops loading one). No-op when there is none.
+pub fn standin_release() {
+    if on_frame() {
+        // SAFETY: on the script frame, which holds the natives lock.
+        unsafe { crate::lucia_standin::release_locked() };
+    }
 }
 
 /// The other protagonist (not the player), live, on foot, with no VISF feature busy with her:

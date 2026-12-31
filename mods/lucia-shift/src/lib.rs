@@ -417,6 +417,10 @@ struct Shift {
     club_wait_told: bool,
     /// Her game wallet could not be found: logged once this shift.
     wallet_missing_logged: bool,
+    /// `lucia` is the core's stand-in Lucia (the game had none loaded when Jason walked in).
+    standin: bool,
+    /// When to ask for a stand-in again after one failed.
+    next_standin_ms: u64,
     rng: Rng,
 }
 
@@ -432,6 +436,10 @@ const STAGE_REFUSED_RETRY_MS: u64 = 10_000;
 const HEAD_UP_M: f32 = 0.7;
 const FIND_EVERY_MS: u64 = 1_000;
 const OWED_EVERY_MS: u64 = 2_000;
+/// After a stand-in failed to load: ask again this much later.
+const STANDIN_RETRY_MS: u64 = 10_000;
+/// Where the stand-in is made (hidden at once, then put on the pole): this far behind Jason.
+const STANDIN_BEHIND_M: f32 = 3.0;
 
 static SHIFT: Mutex<Option<Shift>> = Mutex::new(None);
 static CLUBS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -439,6 +447,9 @@ static WORLD_OK: AtomicBool = AtomicBool::new(false);
 /// Pay from a finished shift that never reached her wallet (her ped was not loaded): paid in when
 /// she shows up. Memory only.
 static OWED: Mutex<(i64, u64)> = Mutex::new((0, 0));
+/// The core can spawn a stand-in Lucia (older cores cannot: she is then only seen when the game
+/// has her loaded).
+static STANDIN_OK: AtomicBool = AtomicBool::new(false);
 
 fn toast(title: &str, body: &str) {
     world::toast(title, body, 4.0);
@@ -457,7 +468,7 @@ fn same_lucia(s: &Shift) -> bool {
 /// Lucia: Jason's partner ped when it is her, else Lucia anywhere in the world (not the player).
 fn find_lucia(center: Vec3) -> Option<usize> {
     let p = world::partner_protag();
-    if p != 0 && world::ped_flags(p) & (flag::LUCIA | flag::PLAYER) == flag::LUCIA && is_live(p) {
+    if p != 0 && world::ped_flags(p) & (flag::LUCIA | flag::PLAYER | flag::STAND_IN) == flag::LUCIA && is_live(p) {
         return Some(p);
     }
     find_lucia_anywhere(center)
@@ -467,7 +478,7 @@ fn find_lucia(center: Vec3) -> Option<usize> {
 fn find_lucia_anywhere(center: Vec3) -> Option<usize> {
     world::peds_near(center, 5_000.0)
         .into_iter()
-        .find(|&p| world::ped_flags(p) & (flag::LUCIA | flag::PLAYER) == flag::LUCIA && is_live(p))
+        .find(|&p| world::ped_flags(p) & (flag::LUCIA | flag::PLAYER | flag::STAND_IN) == flag::LUCIA && is_live(p))
 }
 
 /// `(x, y, z)` and metres from Jason, for the log.
@@ -485,8 +496,10 @@ fn wallet_balance(lucia: usize) -> Option<(usize, i64)> {
 
 /// Pays `usd` into her wallet, clamped to the cap; returns `true` when the cap is reached.
 fn pay(s: &mut Shift, t: &Tuning, usd: u32, why: &str) -> bool {
-    let wallet = if same_lucia(s) { wallet_balance(s.lucia) } else { None };
-    if wallet.is_none() && same_lucia(s) && !s.wallet_missing_logged {
+    // Never the stand-in's wallet: it goes when she is deleted.
+    let real = same_lucia(s) && !s.standin;
+    let wallet = if real { wallet_balance(s.lucia) } else { None };
+    if wallet.is_none() && real && !s.wallet_missing_logged {
         s.wallet_missing_logged = true;
         core::log(&format!(
             "her ped {:#x} is loaded but the core finds no game wallet for her (ped_wallet {:?}): pay waits",
@@ -615,6 +628,8 @@ fn start(t: &Tuning, player: usize, club: usize, hours: u32, now: u64) -> Option
         next_find_ms: 0,
         club_wait_told: false,
         wallet_missing_logged: false,
+        standin: false,
+        next_standin_ms: 0,
         rng: Rng::new(now ^ (l as u64).rotate_left(17) ^ u64::from(world::game_ms().unwrap_or(7))),
     })
 }
@@ -670,8 +685,29 @@ fn flush_owed(player: usize, playing_lucia: bool, cap: i64, now: u64) {
     o.0 = 0;
 }
 
+/// Deletes the stand-in Lucia, if `s` has one: the shift goes on without a ped, as when the game
+/// has no Lucia loaded.
+fn drop_standin(s: &mut Shift, why: &str) {
+    if !s.standin {
+        return;
+    }
+    if s.phase == Phase::OnStage {
+        world::stage_stop();
+        s.phase = Phase::Working;
+    }
+    world::standin_release();
+    core::log(&format!("stand-in Lucia {:#x} deleted ({why})", s.lucia));
+    s.standin = false;
+    s.lucia = 0;
+    s.handle = 0;
+}
+
 /// Lets her go: shown, her own clothes, back in Jason's group if she was.
 fn release(s: &Shift, dress: bool) {
+    if s.standin {
+        world::standin_release();
+        return;
+    }
     if !is_live(s.lucia) {
         return;
     }
@@ -719,11 +755,13 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
 
     // Her ped is not loaded, or was replaced (the game respawned her): take the new one and hide
     // it too. Looked for once a second.
-    if !same_lucia(s) && now >= s.next_find_ms {
+    if (!same_lucia(s) || s.standin) && now >= s.next_find_ms {
         s.next_find_ms = now + FIND_EVERY_MS;
         if let Some(p) = find_lucia(jpos)
             && world::claim(p, true)
         {
+            // The game loaded its own Lucia: she takes over from the stand-in.
+            drop_standin(s, "the game's own Lucia is loaded");
             if s.was_in_group || world::in_player_group(p).unwrap_or(false) {
                 s.was_in_group = true;
                 world::set_player_group(p, false);
@@ -744,7 +782,7 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
                 s.phase,
                 if s.phase == Phase::Working { ", hidden there" } else { "" }
             ));
-        } else if matches!(s.phase, Phase::Returning { .. }) {
+        } else if matches!(s.phase, Phase::Returning { .. }) && !s.standin {
             summary(s, club_names, s.over.unwrap_or("over"));
             return false;
         }
@@ -771,6 +809,9 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
         }
         Phase::Working => {
             if let Some(why) = s.over {
+                // The stand-in does not walk back with him: she goes, and the shift ends as when
+                // the game has no Lucia loaded.
+                drop_standin(s, "shift over");
                 if !same_lucia(s) {
                     // Not loaded: she meets him later; what she made goes in when she shows up.
                     summary(s, club_names, why);
@@ -792,7 +833,27 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
             let in_her_club = world::club_at(jpos) == Some(s.venue);
             if !in_her_club {
                 s.club_wait_told = false;
-            } else if !same_lucia(s) && jason_on_foot && !s.club_wait_told {
+                drop_standin(s, "Jason left her club");
+            } else if !same_lucia(s) && jason_on_foot && STANDIN_OK.load(Ordering::Relaxed) && now >= s.next_standin_ms {
+                let fwd = world::entity_forward(player).unwrap_or(Vec3::new(0.0, 1.0, 0.0));
+                let at = behind(jpos, fwd, STANDIN_BEHIND_M);
+                match world::standin_request(at, 0.0) {
+                    world::StandIn::Ready(p) => {
+                        world::hide_ped(p, true);
+                        s.lucia = p;
+                        s.handle = world::entity_handle(p);
+                        s.standin = true;
+                        s.next_stage_try_ms = 0;
+                        core::log(&format!("stand-in Lucia {p:#x} {}, hidden until the stage", where_is(p, jpos)));
+                    }
+                    world::StandIn::Loading => {}
+                    world::StandIn::Failed => {
+                        s.next_standin_ms = now + STANDIN_RETRY_MS;
+                        core::log("no stand-in Lucia this time (her model did not load, or the game has its own): asking again in 10 s");
+                    }
+                }
+            }
+            if in_her_club && !same_lucia(s) && jason_on_foot && !s.club_wait_told {
                 // The game has not loaded her: she is looked for every second while he is here,
                 // and put on the pole as soon as she is.
                 s.club_wait_told = true;
@@ -830,6 +891,13 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
                 let reason = world::stage_end_reason();
                 let why = s.over.or((reason == stage_end::STOPPED).then_some("stopped by Jason"));
                 match why {
+                    Some(why) if s.standin => {
+                        // The stand-in does not stay with him: she goes; the shift ends.
+                        s.over = Some(why);
+                        drop_standin(s, why);
+                        summary(s, club_names, why);
+                        return false;
+                    }
                     Some(why) => {
                         // Over, or Jason took her off the stage: she is in the club with him.
                         world::restore_outfit(s.lucia);
@@ -871,6 +939,9 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
 fn abort(s: &Shift, why: &str) {
     if s.phase == Phase::OnStage {
         world::stage_stop();
+    }
+    if s.standin {
+        world::standin_release();
     }
     release(s, true);
     owe(s);
@@ -1006,6 +1077,10 @@ fn init(_base: usize) {
     if let Ok(mut a) = APP.lock() {
         *a = Some(app);
     }
+    STANDIN_OK.store(world::standin_available(), Ordering::Relaxed);
+    if !STANDIN_OK.load(Ordering::Relaxed) {
+        core::log("this core cannot spawn a stand-in Lucia: she is only on the stage when the game has her loaded");
+    }
     WORLD_OK.store(true, Ordering::Relaxed);
     core::join_script_frame(frame);
     core::log(&format!("loaded v{} (Lucia Shift, phone app: {} clubs, 1-{hours_rows} h)", env!("CARGO_PKG_VERSION"), clubs.len()));
@@ -1111,6 +1186,8 @@ mod tests {
             next_find_ms: 0,
             club_wait_told: false,
             wallet_missing_logged: false,
+            standin: false,
+            next_standin_ms: 0,
             rng: Rng::new(1),
         }
     }

@@ -160,6 +160,8 @@ mod rewards;
 mod fork_settings;
 // KINOS: Lucia's stage show while playing Jason. See `lucia_stage.rs`.
 mod lucia_stage;
+// KINOS: a stand-in Lucia an add-on can have spawned (Lucia Shift). See `lucia_standin.rs`.
+mod lucia_standin;
 // KINOS: services for the fork's add-on DLLs (`mods\ragdoll.dll`). See `addon_api.rs`.
 pub mod addon_api;
 // KINOS: hold LT and look at a thing (stage pole, the other lead). See `look_target.rs`.

@@ -393,6 +393,22 @@ pub extern "C" fn visf_addon_stage_on_v1() -> bool {
     intimacy::addon_api::stage_on()
 }
 
+/// Asks for the stand-in Lucia at `pos` facing `yaw_rad` (call each frame until she is there): her
+/// ped, 0 = still loading, -1 = failed or not allowed now (ask again later).
+///
+/// # Safety
+/// `pos` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_standin_request_v1(pos: *const [f32; 3], yaw_rad: f32) -> i64 {
+    addon_vec(pos).map_or(-1, |p| intimacy::addon_api::standin_request(p, yaw_rad))
+}
+
+/// Deletes the stand-in Lucia (stops loading one).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_standin_release_v1() {
+    intimacy::addon_api::standin_release();
+}
+
 /// Ends the shift stage show now.
 #[unsafe(no_mangle)]
 pub extern "C" fn visf_addon_stage_stop_v1() {
