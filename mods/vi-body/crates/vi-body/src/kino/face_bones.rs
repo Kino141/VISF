@@ -60,6 +60,31 @@ pub fn bone_table(skel: usize) -> Vec<(i32, String, i32)> {
     out
 }
 
+/// Fingerprint of a skeleton's bone layout: part count, bone counts, the pose slot count and each
+/// part's data pointer. Parts come and go with what the character wears (garment, bra, necklace,
+/// face parts), and every bone after a changed part moves to a new index, so a bone table is only
+/// good while this stays the same.
+pub fn layout_sig(skel: usize) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    };
+    let num_parts = unsafe { rd::<i32>(skel + 0x14) }.unwrap_or(0).clamp(0, 16);
+    mix(num_parts as u64);
+    for off in [0x1D0, 0x1D4, 0x1D8] {
+        mix(unsafe { rd::<i32>(skel + off) }.unwrap_or(-1) as u32 as u64);
+    }
+    for p in 0..num_parts as usize {
+        let sd = unsafe { rd::<usize>(skel + 0x18 + p * 8) }.unwrap_or(0);
+        mix(sd as u64);
+        if is_valid_ptr(sd) {
+            mix(u64::from(unsafe { rd::<u16>(sd + 0x6C) }.unwrap_or(0)));
+        }
+    }
+    h
+}
+
 pub fn parent_of(skel: usize, bone: i32, part0_count: i32) -> i32 {
     let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
     let part0_parents = if is_valid_ptr(sd0) { unsafe { rd::<usize>(sd0 + 0x40) }.unwrap_or(0) } else { 0 };

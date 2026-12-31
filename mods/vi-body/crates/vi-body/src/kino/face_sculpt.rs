@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use body_core::CharacterSlot;
 
-use super::face_bones::bone_table;
+use super::face_bones::{bone_table, layout_sig};
 use super::guard::guard;
 use crate::detour;
 use crate::rva::{
@@ -327,6 +327,9 @@ struct Resolved {
 
 struct FaceSkel {
     skel: usize,
+    /// `layout_sig` the bone indices below were read with; a frame whose skeleton no longer
+    /// matches is left alone (the indices would land on other bones).
+    sig: u64,
     neck: i32,
     head: i32,
     ear_l: i32,
@@ -334,9 +337,10 @@ struct FaceSkel {
     edits: Vec<Resolved>,
 }
 
-/// Bone table per skeleton (names are read once, on the script thread).
+/// Bone table per skeleton and layout (names are read on the script thread, again whenever the
+/// skeleton's parts change, e.g. on undressing).
 type Table = (HashMap<String, (i32, i32)>, Vec<(i32, i32)>);
-static TABLES: Mutex<Vec<(usize, Table)>> = Mutex::new(Vec::new());
+static TABLES: Mutex<Vec<(usize, u64, Table)>> = Mutex::new(Vec::new());
 // RwLock of Arcs: the hooks run on several worker threads at once; each takes its entry and lets
 // the lock go before editing the pose, so no skeleton is turned away (a Mutex + try_lock held for
 // the whole edit dropped other characters' face edits for that frame).
@@ -344,10 +348,15 @@ static TRACKED: RwLock<Vec<Arc<FaceSkel>>> = RwLock::new(Vec::new());
 static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SKEL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 
-fn table_for(skel: usize) -> Option<Table> {
+fn table_for(skel: usize, sig: u64) -> Option<Table> {
     let mut tables = TABLES.lock().ok()?;
-    if let Some((_, t)) = tables.iter().find(|(s, _)| *s == skel) {
+    if let Some((_, _, t)) = tables.iter().find(|(s, g, _)| *s == skel && *g == sig) {
         return Some((t.0.clone(), t.1.clone()));
+    }
+    let before = tables.len();
+    tables.retain(|(s, _, _)| *s != skel); // stale layout of this skeleton
+    if tables.len() != before {
+        tracing::info!("vi_body [kino face]: skel={skel:#x} bone layout changed (outfit?), bone table re-read");
     }
     let rows = bone_table(skel);
     if rows.is_empty() {
@@ -355,11 +364,11 @@ fn table_for(skel: usize) -> Option<Table> {
     }
     let by_name = rows.iter().map(|(i, n, p)| (n.clone(), (*i, *p))).collect();
     let parents = rows.iter().map(|(i, _, p)| (*i, *p)).collect();
-    tables.push((skel, (by_name, parents)));
+    tables.push((skel, sig, (by_name, parents)));
     if tables.len() > 16 {
         tables.remove(0);
     }
-    let t = &tables.last()?.1;
+    let t = &tables.last()?.2;
     Some((t.0.clone(), t.1.clone()))
 }
 
@@ -399,7 +408,8 @@ pub fn set_tracked(entries: &[(usize, CharacterSlot, Vec<i32>)]) {
         if values.iter().all(|&v| v == 0) || !is_valid_ptr(*skel) {
             continue;
         }
-        let Some((by_name, parents)) = table_for(*skel) else { continue };
+        let sig = layout_sig(*skel);
+        let Some((by_name, parents)) = table_for(*skel, sig) else { continue };
         let idx = |n: &str| by_name.get(n).map_or(-1, |&(i, _)| i);
         let mut edits = Vec::new();
         let mut missing = Vec::new();
@@ -433,6 +443,7 @@ pub fn set_tracked(entries: &[(usize, CharacterSlot, Vec<i32>)]) {
         }
         next.push(FaceSkel {
             skel: *skel,
+            sig,
             neck: idx("SKEL_Neck2"),
             head: idx("SKEL_Head"),
             ear_l: idx("EarRig_L_Canal"),
@@ -475,6 +486,9 @@ fn scaled_in_head_frame(x: Xf, frame: [[f32; 3]; 3], factors: [f32; 3]) -> [f32;
 }
 
 unsafe fn apply(f: &FaceSkel) {
+    if layout_sig(f.skel) != f.sig {
+        return; // parts changed since this tick's table: wait for the next tick to re-read it
+    }
     let Some(pose) = Pose::of(f.skel) else { return };
     let pos = |b: i32| pose.obj(b).map(|x| x.t);
     let (Some(neck), Some(head), Some(el), Some(er)) = (pos(f.neck), pos(f.head), pos(f.ear_l), pos(f.ear_r)) else {
