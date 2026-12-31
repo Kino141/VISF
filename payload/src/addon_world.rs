@@ -307,6 +307,124 @@ pub extern "C" fn visf_addon_menu_capture_v1(on: bool) {
     intimacy::addon_api::menu_capture(on);
 }
 
+/// Add-on `who` (1 = Cash Menu, 2 = Lucia Shift) opens (`on`) or keeps open its panel, or closes
+/// it. `false` = another add-on's panel is open (opening refused). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_menu_capture_as_v1(who: u32, on: bool) -> bool {
+    intimacy::addon_api::menu_capture_as(who, on)
+}
+
+/// Whose panel is open now (0 = none, 1 = Cash Menu, 2 = Lucia Shift). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_menu_captured_by_v1() -> u32 {
+    intimacy::addon_api::menu_captured_by()
+}
+
+// ---- Lucia Shift (`lucia_shift.dll`); script frame only. ---------------------------------------
+
+/// The game clock in ms (stops while paused; wraps at `u32::MAX`) to `out`.
+///
+/// # Safety
+/// `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_game_ms_v1(out: *mut u32) -> bool {
+    match intimacy::addon_api::game_ms() {
+        Some(ms) if !out.is_null() => {
+            unsafe { *out = ms };
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The strip club `pos` is inside (index for `visf_addon_club_name_v1`), or -1.
+///
+/// # Safety
+/// `pos` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_club_at_v1(pos: *const [f32; 3]) -> i32 {
+    addon_vec(pos).and_then(intimacy::addon_api::club_at).map_or(-1, |i| i as i32)
+}
+
+/// The name of club `idx` (UTF-8) to `buf`; its length (over `cap` = size query), 0 = no such club.
+/// Any thread.
+///
+/// # Safety
+/// `buf` null or writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_club_name_v1(idx: u32, buf: *mut u8, cap: usize) -> usize {
+    let Some(name) = intimacy::addon_api::club_name(idx as usize) else { return 0 };
+    if !buf.is_null() && name.len() <= cap {
+        unsafe { std::ptr::copy_nonoverlapping(name.as_ptr(), buf, name.len()) };
+    }
+    name.len()
+}
+
+/// Hides a claimed ped (invisible, frozen, no collision) or shows it again.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_hide_ped_v1(ped: usize, hide: bool) -> bool {
+    intimacy::addon_api::hide_ped(ped, hide)
+}
+
+/// Puts a claimed ped at `pos` facing `yaw_rad`.
+///
+/// # Safety
+/// `pos` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_set_ped_pos_v1(ped: usize, pos: *const [f32; 3], yaw_rad: f32) -> bool {
+    addon_vec(pos).is_some_and(|p| intimacy::addon_api::set_ped_pos(ped, p, yaw_rad))
+}
+
+/// 1 = `ped` is in the player's group, 0 = not, -1 = unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_in_player_group_v1(ped: usize) -> i32 {
+    intimacy::addon_api::in_player_group(ped)
+}
+
+/// A claimed ped joins (`join`) or leaves the player's group.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_set_player_group_v1(ped: usize, join: bool) -> bool {
+    intimacy::addon_api::set_player_group(ped, join)
+}
+
+/// Puts a claimed ped's own outfit back on.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_restore_outfit_v1(ped: usize) -> bool {
+    intimacy::addon_api::restore_outfit(ped)
+}
+
+/// Starts Lucia's stage show in shift mode (claimed `lucia`, club `venue`, Jason in it):
+/// 1 started, 0 not yet, -1 refused.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_start_v1(lucia: usize, venue: u32) -> i32 {
+    intimacy::addon_api::stage_start(lucia, venue as usize)
+}
+
+/// A shift stage show is on.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_on_v1() -> bool {
+    intimacy::addon_api::stage_on()
+}
+
+/// Ends the shift stage show now.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_stop_v1() {
+    intimacy::addon_api::stage_stop();
+}
+
+/// Tip dollars from the shift show since the last call.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_tips_v1() -> u32 {
+    intimacy::addon_api::stage_tips()
+}
+
+/// Why the last shift show ended (0 none yet, 1 Jason left the club, 2 Jason stopped her,
+/// 3 other); reading clears it.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_end_reason_v1() -> u32 {
+    intimacy::addon_api::stage_end_reason()
+}
+
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`), UTF-8, to `buf`.
 /// Returns its length (over `cap` = size query, nothing written). Any thread.
 ///

@@ -1,0 +1,8 @@
+name = "VISF Lucia Shift"
+version = "0.1.0"
+author = "Kino141"
+description = "Playing Jason, send Lucia to work a strip club shift: hold D-pad Left (Ctrl+F11) near her, pick the club and the hours. She earns into her own wallet (up to $20,000) and dances on the stage when you walk in. Needs BBC Mods (VISF). Settings: Mod Settings > Lucia Shift, lucia-shift.ini."
+library = "liblucia_shift.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"

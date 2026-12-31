@@ -313,6 +313,16 @@ pub mod menu_bit {
     pub const TAKE: u32 = 1 << 3;
     pub const GIVE_ALL: u32 = 1 << 4;
     pub const CLOSE: u32 = 1 << 5;
+    /// Lucia Shift's open binds (`pad_shift_menu` / `shift_menu`).
+    pub const SHIFT_PAD: u32 = 1 << 6;
+    pub const SHIFT_KEY: u32 = 1 << 7;
+}
+
+/// [`menu_capture_as`] owners (the same as `intimacy::addon_menu::owner`).
+pub mod menu_owner {
+    pub const NONE: u32 = 0;
+    pub const CASH: u32 = 1;
+    pub const SHIFT: u32 = 2;
 }
 
 /// `(held, pressed since the last call)` of the menu binds ([`menu_bit`]).
@@ -334,6 +344,17 @@ pub fn menu_capture(on: bool) {
     if let Some(f) = core_fn!("visf_addon_menu_capture_v1", extern "C" fn(bool)) {
         f(on);
     }
+}
+
+/// Add-on `who` ([`menu_owner`]) opens (`on`) or keeps open its panel, or closes it. `false` =
+/// another add-on's panel is open, so this one may not open.
+pub fn menu_capture_as(who: u32, on: bool) -> bool {
+    core_fn!("visf_addon_menu_capture_as_v1", extern "C" fn(u32, bool) -> bool).is_some_and(|f| f(who, on))
+}
+
+/// Whose panel is open now ([`menu_owner`]).
+pub fn menu_captured_by() -> u32 {
+    core_fn!("visf_addon_menu_captured_by_v1", extern "C" fn() -> u32).map_or(menu_owner::NONE, |f| f())
 }
 
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`).
@@ -359,4 +380,135 @@ pub fn toast(title: &str, body: &str, secs: f32) {
     if let Some(f) = core_fn!("visf_addon_toast_v1", extern "C" fn(*const u8, usize, *const u8, usize, f32)) {
         f(title.as_ptr(), title.len(), body.as_ptr(), body.len(), secs);
     }
+}
+
+// ---- Lucia Shift (`lucia_shift.dll`) ---------------------------------------------------------
+
+/// The core has the Lucia Shift services (`visf_addon_stage_start_v1`, ...).
+pub fn shift_available() -> bool {
+    [
+        c"visf_addon_menu_capture_as_v1",
+        c"visf_addon_menu_captured_by_v1",
+        c"visf_addon_game_ms_v1",
+        c"visf_addon_club_at_v1",
+        c"visf_addon_club_name_v1",
+        c"visf_addon_hide_ped_v1",
+        c"visf_addon_set_ped_pos_v1",
+        c"visf_addon_in_player_group_v1",
+        c"visf_addon_set_player_group_v1",
+        c"visf_addon_restore_outfit_v1",
+        c"visf_addon_stage_start_v1",
+        c"visf_addon_stage_on_v1",
+        c"visf_addon_stage_stop_v1",
+        c"visf_addon_stage_tips_v1",
+        c"visf_addon_stage_end_reason_v1",
+    ]
+    .iter()
+    .all(|n| crate::core::sym(n).is_some())
+}
+
+/// The game clock in ms: stops while the game is paused, wraps at `u32::MAX`.
+pub fn game_ms() -> Option<u32> {
+    let f = core_fn!("visf_addon_game_ms_v1", unsafe extern "C" fn(*mut u32) -> bool)?;
+    let mut ms = 0u32;
+    unsafe { f(&mut ms) }.then_some(ms)
+}
+
+/// The supported strip club `pos` is inside (an index for [`club_name`]).
+pub fn club_at(pos: Vec3) -> Option<usize> {
+    let f = core_fn!("visf_addon_club_at_v1", unsafe extern "C" fn(*const [f32; 3]) -> i32)?;
+    let p = pos.arr();
+    let i = unsafe { f(&p) };
+    (i >= 0).then_some(i as usize)
+}
+
+/// The name of club `idx`, `None` past the last one.
+pub fn club_name(idx: usize) -> Option<String> {
+    let f = core_fn!("visf_addon_club_name_v1", unsafe extern "C" fn(u32, *mut u8, usize) -> usize)?;
+    let mut buf = vec![0u8; 64];
+    let n = unsafe { f(idx as u32, buf.as_mut_ptr(), buf.len()) };
+    if n == 0 {
+        return None;
+    }
+    if n > buf.len() {
+        buf.resize(n, 0);
+        if unsafe { f(idx as u32, buf.as_mut_ptr(), buf.len()) } != n {
+            return None;
+        }
+    }
+    buf.truncate(n);
+    String::from_utf8(buf).ok()
+}
+
+/// Hides a [`claim`]ed ped (invisible, frozen, no collision) or shows it again.
+pub fn hide_ped(ped: usize, hide: bool) -> bool {
+    core_fn!("visf_addon_hide_ped_v1", extern "C" fn(usize, bool) -> bool).is_some_and(|f| f(ped, hide))
+}
+
+/// Puts a [`claim`]ed ped at `pos` facing `yaw_rad`.
+pub fn set_ped_pos(ped: usize, pos: Vec3, yaw_rad: f32) -> bool {
+    type F = unsafe extern "C" fn(usize, *const [f32; 3], f32) -> bool;
+    let Some(f) = core_fn!("visf_addon_set_ped_pos_v1", F) else { return false };
+    let p = pos.arr();
+    unsafe { f(ped, &p, yaw_rad) }
+}
+
+/// `ped` is in the player's group (`None` = unknown).
+pub fn in_player_group(ped: usize) -> Option<bool> {
+    let v = core_fn!("visf_addon_in_player_group_v1", extern "C" fn(usize) -> i32).map_or(-1, |f| f(ped));
+    (v >= 0).then_some(v == 1)
+}
+
+/// A [`claim`]ed ped joins (`join`) or leaves the player's group.
+pub fn set_player_group(ped: usize, join: bool) -> bool {
+    core_fn!("visf_addon_set_player_group_v1", extern "C" fn(usize, bool) -> bool).is_some_and(|f| f(ped, join))
+}
+
+/// Puts a [`claim`]ed ped's own outfit back on.
+pub fn restore_outfit(ped: usize) -> bool {
+    core_fn!("visf_addon_restore_outfit_v1", extern "C" fn(usize) -> bool).is_some_and(|f| f(ped))
+}
+
+/// [`stage_start`] results.
+pub mod stage_start_result {
+    pub const STARTED: i32 = 1;
+    pub const NOT_YET: i32 = 0;
+    pub const REFUSED: i32 = -1;
+}
+
+/// [`stage_end_reason`] codes.
+pub mod stage_end {
+    pub const NONE: u32 = 0;
+    pub const LEFT_CLUB: u32 = 1;
+    pub const STOPPED: u32 = 2;
+    pub const OTHER: u32 = 3;
+}
+
+/// Starts Lucia's stage show in shift mode (a [`claim`]ed, shown `lucia`; club `venue`; Jason in
+/// it). [`stage_start_result`].
+pub fn stage_start(lucia: usize, venue: usize) -> i32 {
+    core_fn!("visf_addon_stage_start_v1", extern "C" fn(usize, u32) -> i32)
+        .map_or(stage_start_result::REFUSED, |f| f(lucia, venue as u32))
+}
+
+/// A shift stage show is on.
+pub fn stage_on() -> bool {
+    core_fn!("visf_addon_stage_on_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+}
+
+/// Ends the shift stage show now (Lucia stays where she is).
+pub fn stage_stop() {
+    if let Some(f) = core_fn!("visf_addon_stage_stop_v1", extern "C" fn()) {
+        f();
+    }
+}
+
+/// Tip dollars from the shift show since the last call.
+pub fn stage_tips() -> u32 {
+    core_fn!("visf_addon_stage_tips_v1", extern "C" fn() -> u32).map_or(0, |f| f())
+}
+
+/// Why the last shift show ended ([`stage_end`]); reading clears it.
+pub fn stage_end_reason() -> u32 {
+    core_fn!("visf_addon_stage_end_reason_v1", extern "C" fn() -> u32).map_or(stage_end::NONE, |f| f())
 }

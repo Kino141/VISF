@@ -2,7 +2,7 @@
 #   Full:      .\VISF-packager.ps1 --label <label> --version <version> [--no-deploy]
 #              tests, release build, dist folder + zip, then deploys DLLs and the climax folder.
 #   DLLs only: .\VISF-packager.ps1 --deploy-dll-only   (or -DeployDLLOnly)
-#              release build and copy the eight DLLs to the game. No tests, dist, label or version.
+#              release build and copy the nine DLLs to the game. No tests, dist, label or version.
 #   Suspect:   add --suspect (or -Suspect) to either form to deploy to %LOCALAPPDATA%\Suspect\mods
 #              instead of VODKA. The first time, VODKA's .ini files are copied to %LOCALAPPDATA%\Suspect
 #              (existing ones are never overwritten).
@@ -21,7 +21,8 @@ param(
     [string[]]$ExtraArgs
 )
 
-$path = 'D:\CodeStuff\GTAVI-dev-mods\VISF'
+# The checkout this script is in (the main one, or a git worktree of it).
+$path = $PSScriptRoot
 
 # Built DLL name -> where cargo puts it.
 $dlls = [ordered]@{
@@ -37,6 +38,8 @@ $dlls = [ordered]@{
     'sex_crowd.dll' = "$path\mods\sex-crowd\target\release\sex_crowd.dll"
     # Split out of intimacy (Cash Menu); settings in cash-menu.ini, buttons in intimacy-keys.ini.
     'cash_menu.dll' = "$path\mods\cash-menu\target\release\cash_menu.dll"
+    # Lucia Shift (send Lucia to work a club shift); settings in lucia-shift.ini, buttons in intimacy-keys.ini.
+    'lucia_shift.dll' = "$path\mods\lucia-shift\target\release\lucia_shift.dll"
 }
 
 for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
@@ -87,6 +90,7 @@ function Build-Release {
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\witness\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\sex-crowd\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\cash-menu\Cargo.toml")
+    Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\lucia-shift\Cargo.toml")
 }
 
 # Copies each DLL from $SourceDir (or from its cargo output when $SourceDir is empty) to the game,
@@ -130,6 +134,7 @@ Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\addon-sdk\Cargo.t
 Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\witness\Cargo.toml")
 Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\sex-crowd\Cargo.toml")
 Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\cash-menu\Cargo.toml")
+Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\lucia-shift\Cargo.toml")
 Invoke-Cargo @('clippy', '--manifest-path', "$path\payload\Cargo.toml")
 Build-Release
 

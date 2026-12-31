@@ -76,6 +76,10 @@ pub enum Action {
     CashTake,
     CashGiveAll,
     CashClose,
+    /// Lucia Shift add-on (`lucia_shift.dll`): opens its panel (send Lucia to work a club shift).
+    /// While open, the panel uses the Cash Menu panel buttons (`cash_give` / `cash_take` /
+    /// `cash_give_all` / `cash_close`).
+    ShiftMenu,
     /// KINOS: "hold to look at it" (stage pole, the other lead, LT+Y Knock Down). `None` = the
     /// game's aim key (`look_target.rs`).
     Look,
@@ -122,6 +126,7 @@ impl Action {
         Action::CashTake,
         Action::CashGiveAll,
         Action::CashClose,
+        Action::ShiftMenu,
         Action::Look,
     ];
 
@@ -166,6 +171,7 @@ impl Action {
             Self::CashTake => "cash_take",
             Self::CashGiveAll => "cash_give_all",
             Self::CashClose => "cash_close",
+            Self::ShiftMenu => "shift_menu",
             Self::Look => "look",
         }
     }
@@ -428,6 +434,8 @@ pub enum PadAction {
     CashTake,
     CashGiveAll,
     CashClose,
+    /// Lucia Shift add-on panel open (see [`Action::ShiftMenu`]).
+    ShiftMenu,
     /// KINOS: hold to look at it (`look_target.rs`). Default LT, the game's own aim.
     Look,
     /// KINOS: the context prompt row (`prompt_row.rs`): escort / dance / stage show / Knock Down.
@@ -469,6 +477,7 @@ impl PadAction {
         PadAction::CashTake,
         PadAction::CashGiveAll,
         PadAction::CashClose,
+        PadAction::ShiftMenu,
         PadAction::Look,
         PadAction::RowPrimary,
         PadAction::RowSecondary,
@@ -507,6 +516,7 @@ impl PadAction {
             Self::CashTake => "pad_cash_take",
             Self::CashGiveAll => "pad_cash_give_all",
             Self::CashClose => "pad_cash_close",
+            Self::ShiftMenu => "pad_shift_menu",
             Self::Look => "pad_look",
             Self::RowPrimary => "pad_row_primary",
             Self::RowSecondary => "pad_row_secondary",
@@ -604,6 +614,7 @@ impl Bindings {
         keys[Action::QuickStart.idx()] = KeyPair::single(0x77); // F8
         keys[Action::Arrange.idx()] = KeyPair::combo(VK_CONTROL, 0x77); // Ctrl+F8
         keys[Action::CashMenu.idx()] = KeyPair::combo(VK_CONTROL, 0x75); // Ctrl+F6
+        keys[Action::ShiftMenu.idx()] = KeyPair::combo(VK_CONTROL, 0x7A); // Ctrl+F11
         // Cash Menu panel (only while it is open).
         keys[Action::CashGive.idx()] = KeyPair::single(0x21); // PageUp
         keys[Action::CashTake.idx()] = KeyPair::single(0x22); // PageDown
@@ -693,6 +704,8 @@ impl Bindings {
         pad[PadAction::Arrange.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_RIGHT);
         // Relationship menu (cash): D-pad Right alone, free-roam only (ignored with LB/RB/LT/RT held).
         pad[PadAction::CashMenu.idx()] = PadBind::single(gamepad::BTN_DPAD_RIGHT);
+        // Lucia Shift panel: D-pad Left alone, held (free roam only, like the Cash Menu).
+        pad[PadAction::ShiftMenu.idx()] = PadBind::single(gamepad::BTN_DPAD_LEFT);
         // Cash Menu panel (only while it is open).
         pad[PadAction::CashGive.idx()] = PadBind::single(gamepad::BTN_RT);
         pad[PadAction::CashTake.idx()] = PadBind::single(gamepad::BTN_LT);
@@ -801,6 +814,7 @@ impl Bindings {
             | self.pad[PadAction::QuickStart.idx()].modifier
             | self.pad[PadAction::Arrange.idx()].modifier
             | self.pad[PadAction::CashMenu.idx()].modifier
+            | self.pad[PadAction::ShiftMenu.idx()].modifier
     }
 
     /// Active KB+M combo modifiers used by crib hangout prompts (`SpendTime` / `SendHome`).
@@ -818,6 +832,7 @@ impl Bindings {
         s.push_pair_mods(self.keys[Action::QuickStart.idx()]);
         s.push_pair_mods(self.keys[Action::Arrange.idx()]);
         s.push_pair_mods(self.keys[Action::CashMenu.idx()]);
+        s.push_pair_mods(self.keys[Action::ShiftMenu.idx()]);
         s
     }
 
@@ -879,7 +894,8 @@ impl Bindings {
              ; pad_row_primary / pad_row_secondary / pad_row_cancel = the context prompt row (dance, escort, stage show,\r\n\
              ; Knock Down, VIP): the prompt shows and takes the button set here; its keyboard key is the game's own for that button.\r\n\
              ; cash_give / cash_take / cash_give_all / cash_close (+ pad_ ones) = the Cash Menu panel's buttons\r\n\
-             ; (cash_menu.dll), used only while the panel is open.\r\n\
+             ; (cash_menu.dll), used only while the panel is open. The Lucia Shift panel (lucia_shift.dll) uses them too.\r\n\
+             ; shift_menu / pad_shift_menu = open the Lucia Shift panel (send Lucia to work a club shift; hold the pad one).\r\n\
              ; pad_name_* = the name typing box (Mod Settings > Names): next / previous letter, add, delete, save, cancel.\r\n\r\n",
         );
         s.push_str(&format!("preset = {}\r\n", self.detect_preset().id()));
@@ -1684,6 +1700,13 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::single(0x7B),                    // F12
         KeyPair::NONE,
     ];
+    const SHIFT_MENU: &[KeyPair] = &[
+        KeyPair::combo(VK_CONTROL, 0x7A),         // Ctrl+F11
+        KeyPair::combo(VK_MENU, 0x7A),            // Alt+F11
+        KeyPair::combo(VK_CONTROL, 0x74),         // Ctrl+F5
+        KeyPair::single(0x7B),                    // F12
+        KeyPair::NONE,
+    ];
     const CASH_GIVE: &[KeyPair] = &[
         KeyPair::single(0x21),                    // PageUp
         KeyPair::single(0xBB),                    // Plus
@@ -1728,6 +1751,7 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         Action::CashTake => CASH_TAKE,
         Action::CashGiveAll => CASH_GIVE_ALL,
         Action::CashClose => CASH_CLOSE,
+        Action::ShiftMenu => SHIFT_MENU,
         Action::Look => LOOK,
         Action::SpendTime => SPEND_TIME,
         Action::SendHome => SEND_HOME,
@@ -1932,6 +1956,13 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadBind::combo(BTN_RTHUMB, BTN_DPAD_RIGHT),
         PadBind::NONE,
     ];
+    const SHIFT_MENU: &[PadBind] = &[
+        PadBind::single(BTN_DPAD_LEFT),
+        PadBind::single(BTN_DPAD_RIGHT),
+        PadBind::combo(BTN_LTHUMB, BTN_DPAD_LEFT),
+        PadBind::combo(BTN_RTHUMB, BTN_DPAD_LEFT),
+        PadBind::NONE,
+    ];
     // KINOS: hold to look, the context prompt row and the name typing box (defaults first).
     const LOOK: &[PadBind] = &[
         PadBind::single(BTN_LT),
@@ -1985,6 +2016,7 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadAction::CashTake => CASH_TAKE,
         PadAction::CashGiveAll => CASH_GIVE_ALL,
         PadAction::CashClose => CASH_CLOSE,
+        PadAction::ShiftMenu => SHIFT_MENU,
         PadAction::SpendTime => SPEND_TIME,
         PadAction::SendHome => SEND_HOME,
         PadAction::OpenModal => OPEN_MODAL,

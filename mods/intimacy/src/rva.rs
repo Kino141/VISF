@@ -3069,6 +3069,30 @@ pub unsafe fn set_object_visible_locked(obj: usize, visible: bool) {
     unsafe { f(obj, INTIMACY_VIS_MODULE_BIT, u8::from(visible), 1) };
 }
 
+/// Hides or shows a live ped with the same `CEntity::SetIsVisibleForModule` (`0x140B19CC0`,
+/// module bit 15) as [`set_object_visible_locked`] (Lucia Shift: Lucia while she is at work).
+/// Caller holds `RVA_NATIVES_LOCK`.
+pub unsafe fn set_ped_visible_locked(ped: usize, visible: bool) {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) {
+        return;
+    }
+    const INTIMACY_VIS_MODULE_BIT: u32 = 15;
+    let f: unsafe extern "win64" fn(usize, u32, u8, u8) =
+        unsafe { std::mem::transmute(b + RVA_SET_ENTITY_VISIBLE_MODULE) };
+    unsafe { f(ped, INTIMACY_VIS_MODULE_BIT, u8::from(visible), 1) };
+}
+
+/// The game clock's running time in ms (`sm_GameClock.timeMs`, [`RVA_GAME_CLOCK_MAIN`]): stops
+/// while the game is paused. Wraps at `u32::MAX`.
+pub fn game_clock_ms() -> Option<u32> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    unsafe { rd::<u32>(b + RVA_GAME_CLOCK_MAIN) }
+}
+
 /// Teleports `ped`'s physics & world transform cleanly to `(pos, yaw_rad)` (`SET_ENTITY_COORDS` `0x141B74350`).
 /// Passes `arg4 = 1` (`keepTasks`: skips `0x141C97B40` / `CLEAR_PED_TASKS`, preventing task-tree teardown
 /// races & preserving Mandy's Pipework `CAnimScene` task) and `arg5 = 1` (`keepAttached`: skips `0x1453ECC10`).

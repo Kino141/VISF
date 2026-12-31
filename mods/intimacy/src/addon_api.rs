@@ -371,7 +371,7 @@ pub fn claim(ped: usize, on: bool) -> bool {
     let ok = if on {
         if c.contains(&ped) {
             true
-        } else if crate::witness::can_be_tasked(ped) {
+        } else if crate::witness::can_be_tasked(ped) || claimable_protag(ped) {
             c.push(ped);
             true
         } else {
@@ -383,6 +383,17 @@ pub fn claim(ped: usize, on: bool) -> bool {
     };
     ANY_CLAIM.store(!c.is_empty(), Ordering::Release);
     ok
+}
+
+/// The other protagonist (not the player), live, on foot, with no VISF feature busy with her:
+/// an add-on may take her too (`lucia_shift.dll` sends Lucia to work).
+fn claimable_protag(ped: usize) -> bool {
+    usable(ped)
+        && rva::local_player_ped() != Some(ped)
+        && (rva::is_lucia_ped(ped) || rva::is_jason_ped(ped))
+        && !crate::is_scene_active()
+        && !crate::lucia_stage::is_in_crowd(ped)
+        && !crate::escort::is_active_dance_or_solicit_fast()
 }
 
 /// A ped the task services may move: free, or claimed by an add-on.
@@ -563,6 +574,145 @@ pub fn menu_free() -> bool {
 /// The add-on's panel is open (refresh every frame) or closed.
 pub fn menu_capture(on: bool) {
     crate::addon_menu::set_capture(on);
+}
+
+/// Add-on `who` (`addon_menu::owner`) opens (`on`) or keeps open its panel, or closes it.
+/// `false` = another add-on's panel is open (opening refused).
+pub fn menu_capture_as(who: u32, on: bool) -> bool {
+    crate::addon_menu::set_capture_as(who, on)
+}
+
+/// Whose panel is open now (`addon_menu::owner`, 0 = none).
+pub fn menu_captured_by() -> u32 {
+    crate::addon_menu::captured_by()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lucia Shift (`lucia_shift.dll`). Script frame only (natives lock held).
+
+/// The game clock in ms (stops while paused; wraps at `u32::MAX`), or `None`.
+pub fn game_ms() -> Option<u32> {
+    if !on_frame() {
+        return None;
+    }
+    rva::game_clock_ms()
+}
+
+/// The supported strip club `pos` is inside (an index for [`club_name`]), or `None`.
+pub fn club_at(pos: Vec3) -> Option<usize> {
+    if !on_frame() {
+        return None;
+    }
+    crate::strip_club::detect_current_club_venue(pos)
+}
+
+/// The name of club `idx` (`The Jack of Hearts`, ...), or `None` past the last. Any thread.
+pub fn club_name(idx: usize) -> Option<&'static str> {
+    crate::strip_club::CLUB_VENUES.get(idx).map(|v| v.name)
+}
+
+/// Hides a [`claim`]ed ped (`hide`: invisible, frozen, no collision, ignores the world) or shows
+/// it again.
+pub fn hide_ped(ped: usize, hide: bool) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    // SAFETY: on the script frame, which holds the natives lock; live ped.
+    unsafe {
+        if hide {
+            rva::clear_ped_tasks_immediately_real_locked(ped, false);
+        }
+        rva::set_ped_visible_locked(ped, !hide);
+        rva::set_entity_collision_locked(ped, !hide);
+        rva::freeze_entity_locked(ped, hide);
+        let _ = rva::set_ped_blocking_non_temp_events_locked(ped, hide);
+    }
+    true
+}
+
+/// Puts a [`claim`]ed ped at `pos` facing `yaw_rad`.
+pub fn set_ped_pos(ped: usize, pos: Vec3, yaw_rad: f32) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe { rva::set_entity_coords_locked(ped, pos, yaw_rad) };
+    true
+}
+
+/// 1 = `ped` is in the player's group, 0 = not, -1 = unknown.
+pub fn in_player_group(ped: usize) -> i32 {
+    if !on_frame() || !rva::is_ped_live(ped) {
+        return -1;
+    }
+    let Some(player) = rva::local_player_ped() else { return -1 };
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe {
+        match rva::get_ped_group_index_locked(player) {
+            Some(g) => i32::from(rva::is_ped_in_group_of_locked(ped, &g, false)),
+            None => -1,
+        }
+    }
+}
+
+/// A [`claim`]ed ped joins (`join`) or leaves the player's group.
+pub fn set_player_group(ped: usize, join: bool) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe {
+        if join {
+            match rva::local_player_ped().and_then(|p| rva::get_ped_group_index_locked(p)) {
+                Some(g) => rva::set_ped_as_group_member_locked(ped, &g),
+                None => false,
+            }
+        } else {
+            rva::remove_ped_from_group_locked(ped)
+        }
+    }
+}
+
+/// Puts a [`claim`]ed ped's own outfit back on (VISF's undress restore).
+pub fn restore_outfit(ped: usize) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    crate::undress::request_restore_ped(ped);
+    true
+}
+
+/// Starts Lucia's stage show in shift mode for a [`claim`]ed `lucia` in club `venue` while Jason
+/// is in it: 1 started, 0 not yet (try later), -1 refused (`lucia_stage::shift_start`).
+pub fn stage_start(lucia: usize, venue: usize) -> i32 {
+    if !on_frame() || !is_claimed(lucia) || !rva::is_lucia_ped(lucia) {
+        return -1;
+    }
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe { crate::lucia_stage::start_shift_locked(lucia, venue, crate::now_ms()) }
+}
+
+/// A shift stage show is on.
+pub fn stage_on() -> bool {
+    crate::lucia_stage::shift_show_on()
+}
+
+/// Ends the shift stage show now (Lucia stays where she is).
+pub fn stage_stop() {
+    if on_frame() {
+        // SAFETY: on the script frame, which holds the natives lock.
+        unsafe { crate::lucia_stage::stop_shift_locked(crate::now_ms()) };
+    }
+}
+
+/// Tip dollars from the shift show since the last call.
+pub fn stage_tips() -> u32 {
+    crate::lucia_stage::take_shift_tips()
+}
+
+/// Why the last shift show ended (`lucia_stage::shift_end`; 0 = it has not); reading clears it.
+pub fn stage_end_reason() -> u32 {
+    crate::lucia_stage::shift_end_reason()
 }
 
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`). Any thread.

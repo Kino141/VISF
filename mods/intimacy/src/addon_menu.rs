@@ -1,5 +1,10 @@
 //! Input for an add-on menu that owns some buttons while it is open: the Cash Menu add-on
-//! (`cash_menu.dll`). (Kino141 fork addition.)
+//! (`cash_menu.dll`) and the Lucia Shift add-on (`lucia_shift.dll`). (Kino141 fork addition.)
+//!
+//! One panel is open at a time: a capture names its owner ([`owner`]). While one owner's panel
+//! is open, the other's open bind is not reported, and the panel buttons (`cash_give` /
+//! `cash_take` / `cash_give_all` / `cash_close`) reach the open one. Lucia Shift opens with
+//! `shift_menu` / `pad_shift_menu` ([`bit::SHIFT_PAD`] / [`bit::SHIFT_KEY`]).
 //!
 //! The core reads the menu's binds from `intimacy-keys.ini` on its input pass ([`frame`], from
 //! `lib.rs::tick_frame`, free roam): `cash_menu` / `pad_cash_menu` (open), `cash_give`,
@@ -28,6 +33,19 @@ pub mod bit {
     pub const TAKE: u32 = 1 << 3;
     pub const GIVE_ALL: u32 = 1 << 4;
     pub const CLOSE: u32 = 1 << 5;
+    /// The Lucia Shift pad open bind (`pad_shift_menu`), like [`OPEN_PAD`].
+    pub const SHIFT_PAD: u32 = 1 << 6;
+    /// The Lucia Shift keyboard open bind (`shift_menu`), pressed.
+    pub const SHIFT_KEY: u32 = 1 << 7;
+}
+
+/// Who holds the capture.
+pub mod owner {
+    pub const NONE: u32 = 0;
+    /// The Cash Menu (`visf_addon_menu_capture_v1`).
+    pub const CASH: u32 = 1;
+    /// Lucia Shift (`visf_addon_menu_capture_as_v1`).
+    pub const SHIFT: u32 = 2;
 }
 
 /// The add-on's capture lapses after this long without a refresh (its DLL stopped calling).
@@ -39,20 +57,52 @@ static HELD: AtomicU32 = AtomicU32::new(0);
 static PRESSED: AtomicU32 = AtomicU32::new(0);
 static FREE_AT_MS: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_OWNER: AtomicU32 = AtomicU32::new(owner::NONE);
 
 fn blocked_now() -> bool {
     crate::is_scene_active() || crate::name_entry::is_open()
 }
 
-/// The add-on's panel owns its buttons now.
+/// An add-on's panel owns its buttons now.
 pub fn captured() -> bool {
-    crate::now_ms() < CAPTURE_UNTIL_MS.load(Ordering::Acquire) && !blocked_now()
+    captured_by() != owner::NONE
 }
 
-/// The add-on opens (`on`) or keeps open its panel, or closes it.
+/// Whose panel is open now ([`owner::NONE`] = none).
+pub fn captured_by() -> u32 {
+    if crate::now_ms() < CAPTURE_UNTIL_MS.load(Ordering::Acquire) && !blocked_now() {
+        CAPTURE_OWNER.load(Ordering::Acquire)
+    } else {
+        owner::NONE
+    }
+}
+
+/// The Cash Menu opens (`on`) or keeps open its panel, or closes it.
 pub fn set_capture(on: bool) {
-    let until = if on && !blocked_now() { crate::now_ms().saturating_add(STALE_MS) } else { 0 };
-    CAPTURE_UNTIL_MS.store(until, Ordering::Release);
+    set_capture_as(owner::CASH, on);
+}
+
+/// Add-on `who` opens (`on`) or keeps open its panel, or closes it. While another owner's panel
+/// is open, opening is refused (returns `false`) and closing leaves that panel alone.
+pub fn set_capture_as(who: u32, on: bool) -> bool {
+    if who == owner::NONE {
+        return false;
+    }
+    let holder = captured_by();
+    if holder != owner::NONE && holder != who {
+        return !on;
+    }
+    if on && !blocked_now() {
+        CAPTURE_OWNER.store(who, Ordering::Release);
+        CAPTURE_UNTIL_MS.store(crate::now_ms().saturating_add(STALE_MS), Ordering::Release);
+        true
+    } else {
+        if holder == who {
+            CAPTURE_UNTIL_MS.store(0, Ordering::Release);
+            CAPTURE_OWNER.store(owner::NONE, Ordering::Release);
+        }
+        !on
+    }
 }
 
 /// Nothing else owns the screen or these buttons: foreground, not paused, on foot, no scene,
@@ -70,7 +120,7 @@ pub fn take_input() -> (u32, u32) {
 /// The pad buttons the game must not act on while captured (`mandy_sink::hook_control_update`).
 pub fn capture_pad_mask(binds: &keybinds::Bindings) -> u32 {
     use keybinds::PadAction as P;
-    [P::CashMenu, P::CashGive, P::CashTake, P::CashGiveAll, P::CashClose]
+    [P::CashMenu, P::ShiftMenu, P::CashGive, P::CashTake, P::CashGiveAll, P::CashClose]
         .iter()
         .map(|&a| {
             let b = binds.get_pad(a);
@@ -105,33 +155,45 @@ pub(crate) fn frame(
         && !crate::ambient::story_running();
     FREE_AT_MS.store(if free { now.max(1) } else { 0 }, Ordering::Release);
 
-    let open = captured();
+    let holder = captured_by();
+    let open = holder != owner::NONE;
     let mut held = 0;
     let mut pressed = 0;
 
-    // Open bind. Shut: only alone, since with LB / RB / LT / RT held it belongs to other combos and
-    // the game's own lock-on interactions (give weapon, give food, ...).
-    let pb = binds.get_pad(PadAction::CashMenu);
-    let both = pb.modifier | pb.button;
-    if open {
-        if pad.held(both) {
-            held |= bit::OPEN_PAD;
+    // Open binds. Shut: only alone, since with LB / RB / LT / RT held they belong to other combos
+    // and the game's own lock-on interactions (give weapon, give food, ...). While one panel is
+    // open, only its own open bind is read (a tap closes it); the other's is left out.
+    for (who, pa, a, pad_bit, key_bit) in [
+        (owner::CASH, PadAction::CashMenu, Action::CashMenu, bit::OPEN_PAD, bit::OPEN_KEY),
+        (owner::SHIFT, PadAction::ShiftMenu, Action::ShiftMenu, bit::SHIFT_PAD, bit::SHIFT_KEY),
+    ] {
+        if open && holder != who {
+            continue;
         }
-        if pad.bind_pressed_ex(pb.modifier, pb.button, 0) {
-            pressed |= bit::OPEN_PAD;
+        let pb = binds.get_pad(pa);
+        let both = pb.modifier | pb.button;
+        if both != 0 {
+            if open {
+                if pad.held(both) {
+                    held |= pad_bit;
+                }
+                if pad.bind_pressed_ex(pb.modifier, pb.button, 0) {
+                    pressed |= pad_bit;
+                }
+            } else {
+                let exclude = freeroam_mods | gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_LT | gamepad::BTN_RT;
+                let others = exclude & !both;
+                if pad.held(both) && (pb.modifier != 0 || !pad.any_held(others)) {
+                    held |= pad_bit;
+                }
+                if pad.bind_pressed_ex(pb.modifier, pb.button, exclude) {
+                    pressed |= pad_bit;
+                }
+            }
         }
-    } else {
-        let exclude = freeroam_mods | gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_LT | gamepad::BTN_RT;
-        let others = exclude & !both;
-        if pad.held(both) && (pb.modifier != 0 || !pad.any_held(others)) {
-            held |= bit::OPEN_PAD;
+        if keys.action_pressed_ex(binds, a, freeroam_kb_mods.as_slice()) {
+            pressed |= key_bit;
         }
-        if pad.bind_pressed_ex(pb.modifier, pb.button, exclude) {
-            pressed |= bit::OPEN_PAD;
-        }
-    }
-    if keys.action_pressed_ex(binds, Action::CashMenu, freeroam_kb_mods.as_slice()) {
-        pressed |= bit::OPEN_KEY;
     }
 
     if open {

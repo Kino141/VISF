@@ -1718,7 +1718,8 @@ pub fn tick_frame(
                             let pveh = ped_current_vehicle(player);
                             let mut best_d = f32::MAX;
                             for_each_live_ped(player, |ped, tpos, _| {
-                                if is_ped_dead_or_dying(ped) {
+                                // An add-on has her (`lucia_shift.dll`: at work, hidden).
+                                if is_ped_dead_or_dying(ped) || crate::addon_api::is_claimed(ped) {
                                     return;
                                 }
                                 let is_partner = if player_is_jason {
