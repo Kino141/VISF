@@ -1,5 +1,5 @@
-//! Face sculpting: chin, jaw, cheeks, ears, back of the head (with left / right and width /
-//! height / depth rows), plus test rows for the nose and brow helper bones. Values are percent,
+//! Face sculpting: head shape, chin, jaw, cheeks, ears, back of the head (with left / right and
+//! width / height / depth rows), left / right asymmetry, plus test rows for the nose and brow helper bones. Values are percent,
 //! -300 .. +300.
 //!
 //! After the skeleton is posed (own chained `crSkeleton` hooks, wrapping `bones.rs`'s), each edited bone's object transform is moved / scaled /
@@ -63,18 +63,40 @@ const fn f(key: &'static str, label: &'static str, help: &'static str, bones: &'
 
 // Old (-5 .. +5 step) keys keep their names so `face_settings.rs` can carry saved values over;
 // their 100 % edit is the old +5.
+//
+// Edits run in this order and each one rebuilds its bone's children from their local poses, so the
+// head-shape rows (which rebuild every face bone) must come first or they would undo the rest.
 pub const FEATURES: &[Feature] = &[
+    // Head shape (whole head, scaled from the neck joint)
+    f("head_shape_width", "Head Width", "Wider or slimmer head.", &[sc3("SKEL_Head", 0.15, 0.0, 0.0)]),
+    f("head_shape_height", "Head Height", "Taller or shorter head.", &[sc3("SKEL_Head", 0.0, 0.15, 0.0)]),
+    f("head_shape_depth", "Head Depth", "Longer or flatter head, front to back.", &[sc3("SKEL_Head", 0.0, 0.0, 0.15)]),
+    f("head_size", "Head Size", "Bigger or smaller head overall.", &[sc("SKEL_Head", 0.12)]),
     // Chin
     f("chin_length", "Chin Length", "Longer or shorter chin.", &[mv("BM_Chin", 0.0, -0.020, 0.0)]),
     f("chin_forward", "Chin Depth", "Pushes the chin out or tucks it in.", &[mv("BM_Chin", 0.0, 0.0, 0.015)]),
     f("chin_width", "Chin Width", "Wider or narrower chin.", &[sc3("BM_Chin", 0.25, 0.0, 0.0)]),
     f("chin_size", "Chin Size", "Bigger or smaller chin.", &[sc("BM_Chin", 0.20)]),
+    f(
+        "chin_point",
+        "Chin Shape (Square / Pointed)",
+        "+ narrows the chin and draws it down to a point, - squares it off.",
+        &[BoneEdit { bone: "BM_Chin", mv: [0.0, -0.006, 0.004], scale: [-0.30, 0.0, 0.0], turn_deg: 0.0 }],
+    ),
+    f("chin_height", "Chin Height", "Moves the whole chin up or down.", &[mv("BM_Chin", 0.0, 0.015, 0.0)]),
     // Jaw
     f("jaw_width", "Jaw Width", "Wider or narrower jaw below the ears.", &[mv("EarJaw_L", -0.015, 0.0, 0.0), mv("EarJaw_R", 0.015, 0.0, 0.0)]),
     f("jaw_height", "Jaw Height", "Raises or lowers the jaw angle below the ears.", &[mv("EarJaw_L", 0.0, 0.015, 0.0), mv("EarJaw_R", 0.0, 0.015, 0.0)]),
     f("jaw_depth", "Jaw Depth", "Moves the jaw angle forward or back.", &[mv("EarJaw_L", 0.0, 0.0, 0.015), mv("EarJaw_R", 0.0, 0.0, 0.015)]),
     f("jaw_width_l", "Jaw Width Left", "Left side of the jaw only.", &[mv("EarJaw_L", -0.015, 0.0, 0.0)]),
     f("jaw_width_r", "Jaw Width Right", "Right side of the jaw only.", &[mv("EarJaw_R", 0.015, 0.0, 0.0)]),
+    f(
+        "jaw_square",
+        "Jaw Shape (Soft / Square)",
+        "+ pushes the jaw corners out and down for a square jaw, - softens them.",
+        &[mv("EarJaw_L", -0.008, -0.012, 0.0), mv("EarJaw_R", 0.008, -0.012, 0.0)],
+    ),
+    f("jaw_size", "Jaw Size", "Bigger or smaller jaw corners.", &[sc("EarJaw_L", 0.25), sc("EarJaw_R", 0.25)]),
     // Cheeks
     f(
         "cheek_fullness",
@@ -92,6 +114,9 @@ pub const FEATURES: &[Feature] = &[
     f("cheek_height_r", "Cheek Height Right", "Right cheek only.", &[mv("BM_R_Cheek", 0.0, 0.015, 0.0)]),
     f("cheek_width_l", "Cheek Width Left", "Left cheek only.", &[mv("BM_L_Cheek", -0.012, 0.0, 0.0)]),
     f("cheek_width_r", "Cheek Width Right", "Right cheek only.", &[mv("BM_R_Cheek", 0.012, 0.0, 0.0)]),
+    f("cheek_size", "Cheek Size", "Bigger or smaller cheeks.", &[sc("BM_L_Cheek", 0.20), sc("BM_R_Cheek", 0.20)]),
+    f("cheek_depth_l", "Cheek Depth Left", "Left cheek only.", &[mv("BM_L_Cheek", 0.0, 0.0, 0.012)]),
+    f("cheek_depth_r", "Cheek Depth Right", "Right cheek only.", &[mv("BM_R_Cheek", 0.0, 0.0, 0.012)]),
     // Ears
     f("ear_size", "Ear Size", "Bigger or smaller ears.", &[sc("EarRig_L_Canal", 0.25), sc("EarRig_R_Canal", 0.25)]),
     f("ear_angle", "Ear Angle", "Ears stick out more or lie flatter.", &[tn("EarRig_L_Canal", 15.0), tn("EarRig_R_Canal", -15.0)]),
@@ -103,6 +128,39 @@ pub const FEATURES: &[Feature] = &[
     // Head
     f("head_back", "Back of Head", "Rounder or flatter back of the head.", &[mv("BM_Occipitalis", 0.0, 0.0, -0.020)]),
     f("head_width", "Head Width (Back)", "Wider or narrower behind the ears.", &[mv("BM_L_Mastoid2", -0.015, 0.0, 0.0), mv("BM_R_Mastoid2", 0.015, 0.0, 0.0)]),
+    // Symmetry (+ favours the character's left side)
+    f(
+        "asym_height",
+        "Asymmetry: Height",
+        "Left cheek, jaw and ear up, right ones down (- the other way).",
+        &[
+            mv("BM_L_Cheek", 0.0, 0.010, 0.0),
+            mv("EarJaw_L", 0.0, 0.010, 0.0),
+            mv("EarRig_L_Canal", 0.0, 0.010, 0.0),
+            mv("BM_R_Cheek", 0.0, -0.010, 0.0),
+            mv("EarJaw_R", 0.0, -0.010, 0.0),
+            mv("EarRig_R_Canal", 0.0, -0.010, 0.0),
+        ],
+    ),
+    f(
+        "asym_size",
+        "Asymmetry: Size",
+        "Left cheek, jaw and ear bigger, right ones smaller (- the other way).",
+        &[
+            sc("BM_L_Cheek", 0.15),
+            sc("EarJaw_L", 0.15),
+            sc("EarRig_L_Canal", 0.15),
+            sc("BM_R_Cheek", -0.15),
+            sc("EarJaw_R", -0.15),
+            sc("EarRig_R_Canal", -0.15),
+        ],
+    ),
+    f(
+        "asym_shift",
+        "Asymmetry: Chin & Nose Shift",
+        "Moves the chin and nose toward the left side (- toward the right).",
+        &[mv("BM_Chin", -0.008, 0.0, 0.0), mv("FB_Retargeting_Nose", -0.006, 0.0, 0.0), mv("FB_Retargeting_NoseTip", -0.006, 0.0, 0.0)],
+    ),
     // Tests
     f(
         "nose_size",
@@ -307,15 +365,31 @@ fn table_for(skel: usize) -> Option<Table> {
 
 /// Child bones of `root` in index order (only where every parent comes before its child).
 fn children_of(root: i32, parents: &[(i32, i32)]) -> Vec<(i32, i32)> {
-    let mut inside = vec![root];
+    let top = parents.iter().map(|&(b, _)| b).max().unwrap_or(root).max(root);
+    let mut inside = vec![false; top as usize + 1];
+    inside[root as usize] = true;
     let mut out = Vec::new();
     for &(b, p) in parents {
-        if b > root && p >= 0 && p < b && inside.contains(&p) {
-            inside.push(b);
+        if b > root && p >= 0 && p < b && inside[p as usize] {
+            inside[b as usize] = true;
             out.push((b, p));
         }
     }
     out
+}
+
+/// Adds one edit, folding it into an earlier edit of the same bone (moves and turns add, scales
+/// multiply) so each bone, and its children, is rebuilt once.
+fn push_edit(edits: &mut Vec<Resolved>, e: Resolved) {
+    if let Some(old) = edits.iter_mut().find(|o| o.bone == e.bone) {
+        for i in 0..3 {
+            old.mv[i] += e.mv[i];
+            old.scale[i] = (old.scale[i] * e.scale[i]).clamp(SCALE_MIN, SCALE_MAX);
+        }
+        old.turn_rad += e.turn_rad;
+    } else {
+        edits.push(e);
+    }
 }
 
 /// Replaces the tracked faces (script thread, once per tick): (skeleton, slider values).
@@ -340,13 +414,18 @@ pub fn set_tracked(entries: &[(usize, CharacterSlot, Vec<i32>)]) {
                     missing.push(e.bone);
                     continue;
                 }
-                edits.push(Resolved {
-                    bone,
-                    mv: [e.mv[0] * k, e.mv[1] * k, e.mv[2] * k],
-                    scale: e.scale.map(|s| (1.0 + s * k).clamp(SCALE_MIN, SCALE_MAX)),
-                    turn_rad: (e.turn_deg * k).to_radians(),
-                    children: children_of(bone, &parents),
-                });
+                // A bone already edited keeps its child list; only the first edit needs one.
+                let children = if edits.iter().any(|o: &Resolved| o.bone == bone) { Vec::new() } else { children_of(bone, &parents) };
+                push_edit(
+                    &mut edits,
+                    Resolved {
+                        bone,
+                        mv: [e.mv[0] * k, e.mv[1] * k, e.mv[2] * k],
+                        scale: e.scale.map(|s| (1.0 + s * k).clamp(SCALE_MIN, SCALE_MAX)),
+                        turn_rad: (e.turn_deg * k).to_radians(),
+                        children,
+                    },
+                );
             }
         }
         if !missing.is_empty() {
@@ -463,6 +542,23 @@ pub fn install(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_of_one_bone_merge() {
+        let r = |mv: f32, sc: f32, kids: Vec<(i32, i32)>| Resolved { bone: 7, mv: [mv, 0.0, 0.0], scale: [sc; 3], turn_rad: 0.1, children: kids };
+        let mut v = Vec::new();
+        push_edit(&mut v, r(0.01, 1.5, vec![(8, 7)]));
+        push_edit(&mut v, r(0.02, 1.5, Vec::new()));
+        assert_eq!(v.len(), 1);
+        assert!((v[0].mv[0] - 0.03).abs() < 1e-6 && (v[0].scale[0] - 2.25).abs() < 1e-6 && (v[0].turn_rad - 0.2).abs() < 1e-6);
+        assert_eq!(v[0].children, vec![(8, 7)]);
+    }
+
+    #[test]
+    fn head_shape_rows_come_first() {
+        let first_other = FEATURES.iter().position(|f| f.bones.iter().all(|b| b.bone != "SKEL_Head")).unwrap();
+        assert!(FEATURES[first_other..].iter().all(|f| f.bones.iter().all(|b| b.bone != "SKEL_Head")));
+    }
 
     #[test]
     fn head_frame_scale_finds_the_matching_bone_axis() {

@@ -12,7 +12,7 @@ use super::face_settings;
 use super::guard::guard;
 
 /// How many wardrobe rows the face sliders take (`Kino(0)` .. `Kino(ROWS - 1)`).
-pub const ROWS: u8 = 28;
+pub const ROWS: u8 = 42;
 const _: () = assert!(FEATURES.len() == ROWS as usize, "wardrobe_studio.rs lists one Kino row per feature");
 
 /// Left / Right step in percent: fine (held modifier) or normal.

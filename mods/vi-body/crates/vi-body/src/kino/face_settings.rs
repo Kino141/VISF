@@ -164,7 +164,9 @@ row_fns!(
     g0 s0 0, g1 s1 1, g2 s2 2, g3 s3 3, g4 s4 4, g5 s5 5, g6 s6 6, g7 s7 7,
     g8 s8 8, g9 s9 9, g10 s10 10, g11 s11 11, g12 s12 12, g13 s13 13, g14 s14 14, g15 s15 15,
     g16 s16 16, g17 s17 17, g18 s18 18, g19 s19 19, g20 s20 20, g21 s21 21, g22 s22 22, g23 s23 23,
-    g24 s24 24, g25 s25 25, g26 s26 26, g27 s27 27,
+    g24 s24 24, g25 s25 25, g26 s26 26, g27 s27 27, g28 s28 28, g29 s29 29, g30 s30 30, g31 s31 31,
+    g32 s32 32, g33 s33 33, g34 s34 34, g35 s35 35, g36 s36 36, g37 s37 37, g38 s38 38, g39 s39 39,
+    g40 s40 40, g41 s41 41,
 );
 
 /// Keys for the host's row registry: built once and leaked (rows live for the whole session).
@@ -209,7 +211,7 @@ mod tests {
         let text = render(&v);
         assert_eq!(parse(&text), v);
         let junk = parse(&format!("{PCT_MARK}\nlucia.chin_length = 900\nnobody.chin_length = 1\nlucia.nose = 2\nvicky.ear_size=-40\n"));
-        assert_eq!(junk[0][0], PCT_MAX);
+        assert_eq!(junk[0][key("chin_length")], PCT_MAX);
         assert_eq!(junk[3][key("ear_size")], -40);
     }
 
