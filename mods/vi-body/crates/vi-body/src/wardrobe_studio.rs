@@ -381,6 +381,22 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Kino(9),
     WardrobeRowKind::Kino(10),
     WardrobeRowKind::Kino(11),
+    WardrobeRowKind::Kino(12),
+    WardrobeRowKind::Kino(13),
+    WardrobeRowKind::Kino(14),
+    WardrobeRowKind::Kino(15),
+    WardrobeRowKind::Kino(16),
+    WardrobeRowKind::Kino(17),
+    WardrobeRowKind::Kino(18),
+    WardrobeRowKind::Kino(19),
+    WardrobeRowKind::Kino(20),
+    WardrobeRowKind::Kino(21),
+    WardrobeRowKind::Kino(22),
+    WardrobeRowKind::Kino(23),
+    WardrobeRowKind::Kino(24),
+    WardrobeRowKind::Kino(25),
+    WardrobeRowKind::Kino(26),
+    WardrobeRowKind::Kino(27),
     WardrobeRowKind::Groom(GroomCategory::Hairstyle),
     WardrobeRowKind::Groom(GroomCategory::HairColor),
     WardrobeRowKind::Groom(GroomCategory::MakeupPreset),
@@ -508,6 +524,22 @@ const MALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Kino(9),
     WardrobeRowKind::Kino(10),
     WardrobeRowKind::Kino(11),
+    WardrobeRowKind::Kino(12),
+    WardrobeRowKind::Kino(13),
+    WardrobeRowKind::Kino(14),
+    WardrobeRowKind::Kino(15),
+    WardrobeRowKind::Kino(16),
+    WardrobeRowKind::Kino(17),
+    WardrobeRowKind::Kino(18),
+    WardrobeRowKind::Kino(19),
+    WardrobeRowKind::Kino(20),
+    WardrobeRowKind::Kino(21),
+    WardrobeRowKind::Kino(22),
+    WardrobeRowKind::Kino(23),
+    WardrobeRowKind::Kino(24),
+    WardrobeRowKind::Kino(25),
+    WardrobeRowKind::Kino(26),
+    WardrobeRowKind::Kino(27),
     WardrobeRowKind::Groom(GroomCategory::Hairstyle),
     WardrobeRowKind::Groom(GroomCategory::HairColor),
     WardrobeRowKind::Groom(GroomCategory::FacialHair),
@@ -845,7 +877,7 @@ static TREE: Mutex<TreeState> = Mutex::new(TreeState {
 static LAST_CATLIST_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
 
 // Live `shop_item` object tracking + ping-pong hash state for instant 60 FPS row label updates!
-const MAX_ROWS: usize = 128;
+const MAX_ROWS: usize = 192; // fork: was 128, the face slider rows took it past (banks hold 256)
 const LABEL_TEXT_WORD_MASK: u64 = 1u64 << 10; // +0x28: Scaleform `shop_item.LabelText` hash field
 const _: () = assert!(FEMALE_ROWS.len() <= MAX_ROWS);
 const _: () = assert!(MALE_ROWS.len() <= MAX_ROWS);
@@ -3062,11 +3094,7 @@ fn poll_slider_lr() -> (bool, bool, bool) {
 
 fn morph_bounds(id: &str, uncapped: bool) -> (f32, f32) {
     if let Some(ch) = body_core::find_morph_channel(id) {
-        if uncapped {
-            (ch.ext_min, ch.ext_max)
-        } else {
-            (ch.std_min, ch.std_max)
-        }
+        crate::kino::ranges::morph_limits(ch, uncapped) // fork
     } else if uncapped {
         (-1.2, 2.2)
     } else {
@@ -3300,23 +3328,23 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
         }
         WardrobeRowKind::LipFullness => {
             let v = draft.lips.fullness;
-            format!("Lip Fullness: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("Lip Fullness: {} {:+.0}%", { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); slider_bar(v, lo, hi) }, v * 100.0)
         }
         WardrobeRowKind::LipUpper => {
             let v = draft.lips.upper_lip;
-            format!("Upper Lip: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("Upper Lip: {} {:+.0}%", { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); slider_bar(v, lo, hi) }, v * 100.0)
         }
         WardrobeRowKind::LipLower => {
             let v = draft.lips.lower_lip;
-            format!("Lower Lip: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("Lower Lip: {} {:+.0}%", { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); slider_bar(v, lo, hi) }, v * 100.0)
         }
         WardrobeRowKind::LipWidth => {
             let v = draft.lips.width;
-            format!("Lip Width: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("Lip Width: {} {:+.0}%", { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); slider_bar(v, lo, hi) }, v * 100.0)
         }
         WardrobeRowKind::LipCorners => {
             let v = draft.lips.corners;
-            format!("Lip Corners: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("Lip Corners: {} {:+.0}%", { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); slider_bar(v, lo, hi) }, v * 100.0)
         }
         WardrobeRowKind::Morph(id, name) => {
             let (mlo, mhi) = morph_bounds(id, draft.uncapped);
@@ -4460,7 +4488,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
     let Some(&row) = rows_for_slot(slot_hint).get(idx) else { return };
     if let WardrobeRowKind::Kino(i) = row {
         // fork: face sliders keep their own values (`kino::wardrobe_face`).
-        crate::kino::wardrobe_face::step(slot_hint, i, dir);
+        crate::kino::wardrobe_face::step(slot_hint, i, dir, fine);
         refresh_all_labels(now_ms);
         return;
     }
@@ -4647,7 +4675,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         }
         WardrobeRowKind::LipFullness => {
             let d = if fine { 0.02 } else { 0.10 } * dir;
-            draft.lips.fullness = ((draft.lips.fullness + d).clamp(-1.0, 1.0) * 100.0).round() / 100.0;
+            draft.lips.fullness = ({ let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); (draft.lips.fullness + d).clamp(lo, hi) } * 100.0).round() / 100.0;
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_face_sliders = true;
                 s.dirty_session = true;
@@ -4656,7 +4684,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         }
         WardrobeRowKind::LipUpper => {
             let d = if fine { 0.02 } else { 0.10 } * dir;
-            draft.lips.upper_lip = ((draft.lips.upper_lip + d).clamp(-1.0, 1.0) * 100.0).round() / 100.0;
+            draft.lips.upper_lip = ({ let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); (draft.lips.upper_lip + d).clamp(lo, hi) } * 100.0).round() / 100.0;
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_face_sliders = true;
                 s.dirty_session = true;
@@ -4665,7 +4693,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         }
         WardrobeRowKind::LipLower => {
             let d = if fine { 0.02 } else { 0.10 } * dir;
-            draft.lips.lower_lip = ((draft.lips.lower_lip + d).clamp(-1.0, 1.0) * 100.0).round() / 100.0;
+            draft.lips.lower_lip = ({ let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); (draft.lips.lower_lip + d).clamp(lo, hi) } * 100.0).round() / 100.0;
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_face_sliders = true;
                 s.dirty_session = true;
@@ -4674,7 +4702,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         }
         WardrobeRowKind::LipWidth => {
             let d = if fine { 0.02 } else { 0.10 } * dir;
-            draft.lips.width = ((draft.lips.width + d).clamp(-1.0, 1.0) * 100.0).round() / 100.0;
+            draft.lips.width = ({ let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); (draft.lips.width + d).clamp(lo, hi) } * 100.0).round() / 100.0;
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_face_sliders = true;
                 s.dirty_session = true;
@@ -4683,7 +4711,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         }
         WardrobeRowKind::LipCorners => {
             let d = if fine { 0.02 } else { 0.10 } * dir;
-            draft.lips.corners = ((draft.lips.corners + d).clamp(-1.0, 1.0) * 100.0).round() / 100.0;
+            draft.lips.corners = ({ let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); (draft.lips.corners + d).clamp(lo, hi) } * 100.0).round() / 100.0;
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_face_sliders = true;
                 s.dirty_session = true;

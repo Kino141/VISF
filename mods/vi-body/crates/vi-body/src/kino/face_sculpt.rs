@@ -1,5 +1,6 @@
-//! Face sculpting: chin, jaw, cheeks, ears, back of the head, plus test rows for the nose and
-//! brow helper bones.
+//! Face sculpting: chin, jaw, cheeks, ears, back of the head (with left / right and width /
+//! height / depth rows), plus test rows for the nose and brow helper bones. Values are percent,
+//! -300 .. +300.
 //!
 //! After the skeleton is posed (own chained `crSkeleton` hooks, wrapping `bones.rs`'s), each edited bone's object transform is moved / scaled /
 //! turned, then its child bones are rebuilt from their local poses so ears, teeth and so on follow.
@@ -23,7 +24,7 @@ use crate::rva::{
     RVA_CR_SKELETON_UPDATE, is_valid_ptr, rd,
 };
 
-/// One slider. Each value step (-5 .. +5) applies these per bone.
+/// One slider, in percent (`-PCT_MAX ..= PCT_MAX`). Its bone edits are given for 100 %.
 pub struct Feature {
     pub key: &'static str,
     pub label: &'static str,
@@ -31,63 +32,103 @@ pub struct Feature {
     pub bones: &'static [BoneEdit],
 }
 
-/// Per-step edit of one bone: head-frame move (metres: right, up, forward), uniform scale
-/// change, turn about the head's up axis (degrees).
+/// Edit of one bone at 100 %: head-frame move (metres: right, up, forward), head-frame scale
+/// change (right = width, up = height, forward = depth; 0.2 = +20 %), turn about the head's up
+/// axis (degrees).
 pub struct BoneEdit {
     pub bone: &'static str,
     pub mv: [f32; 3],
-    pub scale: f32,
+    pub scale: [f32; 3],
     pub turn_deg: f32,
 }
 
 const fn mv(bone: &'static str, r: f32, u: f32, f: f32) -> BoneEdit {
-    BoneEdit { bone, mv: [r, u, f], scale: 0.0, turn_deg: 0.0 }
+    BoneEdit { bone, mv: [r, u, f], scale: [0.0; 3], turn_deg: 0.0 }
 }
+/// Even scale.
 const fn sc(bone: &'static str, s: f32) -> BoneEdit {
-    BoneEdit { bone, mv: [0.0; 3], scale: s, turn_deg: 0.0 }
+    BoneEdit { bone, mv: [0.0; 3], scale: [s, s, s], turn_deg: 0.0 }
+}
+/// Scale along the head's right / up / forward axes.
+const fn sc3(bone: &'static str, w: f32, h: f32, d: f32) -> BoneEdit {
+    BoneEdit { bone, mv: [0.0; 3], scale: [w, h, d], turn_deg: 0.0 }
 }
 const fn tn(bone: &'static str, deg: f32) -> BoneEdit {
-    BoneEdit { bone, mv: [0.0; 3], scale: 0.0, turn_deg: deg }
+    BoneEdit { bone, mv: [0.0; 3], scale: [0.0; 3], turn_deg: deg }
 }
 
+const fn f(key: &'static str, label: &'static str, help: &'static str, bones: &'static [BoneEdit]) -> Feature {
+    Feature { key, label, help, bones }
+}
+
+// Old (-5 .. +5 step) keys keep their names so `face_settings.rs` can carry saved values over;
+// their 100 % edit is the old +5.
 pub const FEATURES: &[Feature] = &[
-    Feature { key: "chin_length", label: "Chin Length", help: "Longer or shorter chin.", bones: &[mv("BM_Chin", 0.0, -0.004, 0.0)] },
-    Feature { key: "chin_forward", label: "Chin Forward", help: "Pushes the chin out or tucks it in.", bones: &[mv("BM_Chin", 0.0, 0.0, 0.003)] },
-    Feature { key: "chin_size", label: "Chin Size", help: "Bigger or smaller chin.", bones: &[sc("BM_Chin", 0.04)] },
-    Feature { key: "jaw_width", label: "Jaw Width", help: "Wider or narrower jaw below the ears.", bones: &[mv("EarJaw_L", -0.003, 0.0, 0.0), mv("EarJaw_R", 0.003, 0.0, 0.0)] },
-    Feature {
-        key: "cheek_fullness",
-        label: "Cheek Fullness",
-        help: "Fuller or hollower cheeks.",
-        bones: &[
-            BoneEdit { bone: "BM_L_Cheek", mv: [-0.002, 0.0, 0.002], scale: 0.03, turn_deg: 0.0 },
-            BoneEdit { bone: "BM_R_Cheek", mv: [0.002, 0.0, 0.002], scale: 0.03, turn_deg: 0.0 },
+    // Chin
+    f("chin_length", "Chin Length", "Longer or shorter chin.", &[mv("BM_Chin", 0.0, -0.020, 0.0)]),
+    f("chin_forward", "Chin Depth", "Pushes the chin out or tucks it in.", &[mv("BM_Chin", 0.0, 0.0, 0.015)]),
+    f("chin_width", "Chin Width", "Wider or narrower chin.", &[sc3("BM_Chin", 0.25, 0.0, 0.0)]),
+    f("chin_size", "Chin Size", "Bigger or smaller chin.", &[sc("BM_Chin", 0.20)]),
+    // Jaw
+    f("jaw_width", "Jaw Width", "Wider or narrower jaw below the ears.", &[mv("EarJaw_L", -0.015, 0.0, 0.0), mv("EarJaw_R", 0.015, 0.0, 0.0)]),
+    f("jaw_height", "Jaw Height", "Raises or lowers the jaw angle below the ears.", &[mv("EarJaw_L", 0.0, 0.015, 0.0), mv("EarJaw_R", 0.0, 0.015, 0.0)]),
+    f("jaw_depth", "Jaw Depth", "Moves the jaw angle forward or back.", &[mv("EarJaw_L", 0.0, 0.0, 0.015), mv("EarJaw_R", 0.0, 0.0, 0.015)]),
+    f("jaw_width_l", "Jaw Width Left", "Left side of the jaw only.", &[mv("EarJaw_L", -0.015, 0.0, 0.0)]),
+    f("jaw_width_r", "Jaw Width Right", "Right side of the jaw only.", &[mv("EarJaw_R", 0.015, 0.0, 0.0)]),
+    // Cheeks
+    f(
+        "cheek_fullness",
+        "Cheek Fullness",
+        "Fuller or hollower cheeks.",
+        &[
+            BoneEdit { bone: "BM_L_Cheek", mv: [-0.010, 0.0, 0.010], scale: [0.15; 3], turn_deg: 0.0 },
+            BoneEdit { bone: "BM_R_Cheek", mv: [0.010, 0.0, 0.010], scale: [0.15; 3], turn_deg: 0.0 },
         ],
-    },
-    Feature { key: "cheek_height", label: "Cheekbone Height", help: "Higher or lower cheeks.", bones: &[mv("BM_L_Cheek", 0.0, 0.003, 0.0), mv("BM_R_Cheek", 0.0, 0.003, 0.0)] },
-    Feature { key: "ear_size", label: "Ear Size", help: "Bigger or smaller ears.", bones: &[sc("EarRig_L_Canal", 0.05), sc("EarRig_R_Canal", 0.05)] },
-    Feature { key: "ear_angle", label: "Ear Angle", help: "Ears stick out more or lie flatter.", bones: &[tn("EarRig_L_Canal", 3.0), tn("EarRig_R_Canal", -3.0)] },
-    Feature { key: "head_back", label: "Back of Head", help: "Rounder or flatter back of the head.", bones: &[mv("BM_Occipitalis", 0.0, 0.0, -0.004)] },
-    Feature { key: "head_width", label: "Head Width (Back)", help: "Wider or narrower behind the ears.", bones: &[mv("BM_L_Mastoid2", -0.003, 0.0, 0.0), mv("BM_R_Mastoid2", 0.003, 0.0, 0.0)] },
-    Feature {
-        key: "nose_size",
-        label: "Nose Size (test)",
-        help: "Test: moves the nose helper bones. If nothing changes, the nose can't be edited this way.",
-        bones: &[sc("FB_Retargeting_Nose", 0.06), BoneEdit { bone: "FB_Retargeting_NoseTip", mv: [0.0, 0.0, 0.003], scale: 0.06, turn_deg: 0.0 }],
-    },
-    Feature {
-        key: "brow_height",
-        label: "Brow Height (test)",
-        help: "Test: moves the brow helper bones. If nothing changes, the brows can't be edited this way.",
-        bones: &[
-            mv("FB_Retargeting_L_EyebrowInner", 0.0, 0.003, 0.0),
-            mv("FB_Retargeting_L_EyebrowOuter", 0.0, 0.003, 0.0),
-            mv("FB_Retargeting_R_EyebrowInner", 0.0, 0.003, 0.0),
-            mv("FB_Retargeting_R_EyebrowOuter", 0.0, 0.003, 0.0),
+    ),
+    f("cheek_height", "Cheekbone Height", "Higher or lower cheeks.", &[mv("BM_L_Cheek", 0.0, 0.015, 0.0), mv("BM_R_Cheek", 0.0, 0.015, 0.0)]),
+    f("cheek_width", "Cheekbone Width", "Cheeks further out or closer in.", &[mv("BM_L_Cheek", -0.012, 0.0, 0.0), mv("BM_R_Cheek", 0.012, 0.0, 0.0)]),
+    f("cheek_depth", "Cheekbone Depth", "Cheeks further forward or back.", &[mv("BM_L_Cheek", 0.0, 0.0, 0.012), mv("BM_R_Cheek", 0.0, 0.0, 0.012)]),
+    f("cheek_height_l", "Cheek Height Left", "Left cheek only.", &[mv("BM_L_Cheek", 0.0, 0.015, 0.0)]),
+    f("cheek_height_r", "Cheek Height Right", "Right cheek only.", &[mv("BM_R_Cheek", 0.0, 0.015, 0.0)]),
+    f("cheek_width_l", "Cheek Width Left", "Left cheek only.", &[mv("BM_L_Cheek", -0.012, 0.0, 0.0)]),
+    f("cheek_width_r", "Cheek Width Right", "Right cheek only.", &[mv("BM_R_Cheek", 0.012, 0.0, 0.0)]),
+    // Ears
+    f("ear_size", "Ear Size", "Bigger or smaller ears.", &[sc("EarRig_L_Canal", 0.25), sc("EarRig_R_Canal", 0.25)]),
+    f("ear_angle", "Ear Angle", "Ears stick out more or lie flatter.", &[tn("EarRig_L_Canal", 15.0), tn("EarRig_R_Canal", -15.0)]),
+    f("ear_height", "Ear Height", "Ears higher or lower.", &[mv("EarRig_L_Canal", 0.0, 0.012, 0.0), mv("EarRig_R_Canal", 0.0, 0.012, 0.0)]),
+    f("ear_size_l", "Ear Size Left", "Left ear only.", &[sc("EarRig_L_Canal", 0.25)]),
+    f("ear_size_r", "Ear Size Right", "Right ear only.", &[sc("EarRig_R_Canal", 0.25)]),
+    f("ear_angle_l", "Ear Angle Left", "Left ear only.", &[tn("EarRig_L_Canal", 15.0)]),
+    f("ear_angle_r", "Ear Angle Right", "Right ear only.", &[tn("EarRig_R_Canal", -15.0)]),
+    // Head
+    f("head_back", "Back of Head", "Rounder or flatter back of the head.", &[mv("BM_Occipitalis", 0.0, 0.0, -0.020)]),
+    f("head_width", "Head Width (Back)", "Wider or narrower behind the ears.", &[mv("BM_L_Mastoid2", -0.015, 0.0, 0.0), mv("BM_R_Mastoid2", 0.015, 0.0, 0.0)]),
+    // Tests
+    f(
+        "nose_size",
+        "Nose Size (test)",
+        "Test: moves the nose helper bones. If nothing changes, the nose can't be edited this way.",
+        &[sc("FB_Retargeting_Nose", 0.30), BoneEdit { bone: "FB_Retargeting_NoseTip", mv: [0.0, 0.0, 0.015], scale: [0.30; 3], turn_deg: 0.0 }],
+    ),
+    f(
+        "brow_height",
+        "Brow Height (test)",
+        "Test: moves the brow helper bones. If nothing changes, the brows can't be edited this way.",
+        &[
+            mv("FB_Retargeting_L_EyebrowInner", 0.0, 0.015, 0.0),
+            mv("FB_Retargeting_L_EyebrowOuter", 0.0, 0.015, 0.0),
+            mv("FB_Retargeting_R_EyebrowInner", 0.0, 0.015, 0.0),
+            mv("FB_Retargeting_R_EyebrowOuter", 0.0, 0.015, 0.0),
         ],
-    },
+    ),
 ];
-pub const STEP_MAX: i32 = 5;
+/// Slider range in percent.
+pub const PCT_MAX: i32 = 300;
+/// Mod Settings tick and Wardrobe fine step, in percent.
+pub const PCT_STEP: i32 = 5;
+/// Scale factor limits per axis, whatever the sliders add up to.
+const SCALE_MIN: f32 = 0.2;
+const SCALE_MAX: f32 = 3.0;
 
 // ---------------------------------------------------------------------------------------------
 // Math
@@ -219,7 +260,8 @@ impl Pose {
 struct Resolved {
     bone: i32,
     mv: [f32; 3],
-    scale: f32,
+    /// Head-frame scale factors (right, up, forward).
+    scale: [f32; 3],
     turn_rad: f32,
     /// Children to rebuild afterwards, parents before children: (bone, parent).
     children: Vec<(i32, i32)>,
@@ -291,7 +333,7 @@ pub fn set_tracked(entries: &[(usize, CharacterSlot, Vec<i32>)]) {
             if v == 0 {
                 continue;
             }
-            let k = v.clamp(-STEP_MAX, STEP_MAX) as f32;
+            let k = v.clamp(-PCT_MAX, PCT_MAX) as f32 / 100.0;
             for e in f.bones {
                 let bone = idx(e.bone);
                 if bone < 0 {
@@ -301,7 +343,7 @@ pub fn set_tracked(entries: &[(usize, CharacterSlot, Vec<i32>)]) {
                 edits.push(Resolved {
                     bone,
                     mv: [e.mv[0] * k, e.mv[1] * k, e.mv[2] * k],
-                    scale: (1.0 + e.scale * k).clamp(0.5, 1.6),
+                    scale: e.scale.map(|s| (1.0 + s * k).clamp(SCALE_MIN, SCALE_MAX)),
                     turn_rad: (e.turn_deg * k).to_radians(),
                     children: children_of(bone, &parents),
                 });
@@ -335,6 +377,24 @@ fn log_missing_once(slot: CharacterSlot, skel: usize, missing: &[&str]) {
     tracing::info!("vi_body [kino face]: {} skel={skel:#x}: no bone named {missing:?}", slot.display_name());
 }
 
+/// Applies head-frame scale factors to a bone's own-axis scale: each head axis goes to the bone
+/// axis that lines up with it best.
+fn scaled_in_head_frame(x: Xf, frame: [[f32; 3]; 3], factors: [f32; 3]) -> [f32; 3] {
+    let mut s = x.s;
+    if factors.iter().all(|&k| k == factors[0]) {
+        return s.map(|v| v * factors[0]);
+    }
+    let local = [x.q.rot([1.0, 0.0, 0.0]), x.q.rot([0.0, 1.0, 0.0]), x.q.rot([0.0, 0.0, 1.0])];
+    for (axis, &k) in frame.iter().zip(&factors) {
+        if k == 1.0 {
+            continue;
+        }
+        let best = (0..3).max_by(|&a, &b| dot(local[a], *axis).abs().total_cmp(&dot(local[b], *axis).abs())).unwrap_or(0);
+        s[best] *= k;
+    }
+    s
+}
+
 unsafe fn apply(f: &FaceSkel) {
     let Some(pose) = Pose::of(f.skel) else { return };
     let pos = |b: i32| pose.obj(b).map(|x| x.t);
@@ -349,7 +409,7 @@ unsafe fn apply(f: &FaceSkel) {
                 x.t[j] += axis[j] * e.mv[i];
             }
         }
-        x.s = [x.s[0] * e.scale, x.s[1] * e.scale, x.s[2] * e.scale];
+        x.s = scaled_in_head_frame(x, [right, up, fwd], e.scale);
         if e.turn_rad != 0.0 {
             x.q = Q::axis_angle(up, e.turn_rad).mul(x.q);
         }
@@ -403,6 +463,17 @@ pub fn install(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn head_frame_scale_finds_the_matching_bone_axis() {
+        let frame = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        // Bone turned 90 degrees about z: its own y axis points along the head's -right.
+        let q = Q::axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_2);
+        let x = Xf { q, t: [0.0; 3], s: [1.0, 1.0, 1.0] };
+        let s = scaled_in_head_frame(x, frame, [2.0, 1.0, 1.0]);
+        assert!((s[1] - 2.0).abs() < 1e-5 && (s[0] - 1.0).abs() < 1e-5 && (s[2] - 1.0).abs() < 1e-5);
+        assert_eq!(scaled_in_head_frame(x, frame, [1.5; 3]), [1.5; 3]);
+    }
 
     #[test]
     fn head_frame_is_right_handed_and_upright() {

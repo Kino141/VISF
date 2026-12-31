@@ -324,9 +324,11 @@ fn push_one(out: &mut [(u32, f32); MAX_LIP_DOFS], len: &mut usize, hash: u32, de
         return;
     }
     if let Some(existing) = out[..*len].iter_mut().find(|(h, _)| *h == hash) {
-        existing.1 = (existing.1 + delta).clamp(-1.0, 1.0);
+        let m = crate::kino::ranges::lip_dof_max(); // fork
+        existing.1 = (existing.1 + delta).clamp(-m, m);
     } else if *len < MAX_LIP_DOFS {
-        out[*len] = (hash, delta.clamp(-1.0, 1.0));
+        let m = crate::kino::ranges::lip_dof_max(); // fork
+        out[*len] = (hash, delta.clamp(-m, m));
         *len += 1;
     }
 }
@@ -351,13 +353,13 @@ fn compute_lip_deltas(lips: LipSculpt) -> ([(u32, f32); MAX_LIP_DOFS], usize) {
     //    NOTE: Do NOT write `LIP_SEAL_1..4` here — `LIP_SEAL` clamps lips shut against
     //    `LIP_UPPER_LIFT`/`LIP_LOWER_DEPRESS` and idle breathing micro-expressions, causing visible
     //    lip twitching in `FaceEngine`.
-    let f = lips.fullness.clamp(-1.0, 1.5);
+    let f = { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.5); lips.fullness.clamp(lo, hi) }; // fork
     if f > 0.0 {
         let s = f / 1.5;
-        push_pair(&mut out, &mut len, LIP_PUSH_UL, LIP_PUSH_UR, (0.78 * s).min(1.0));
-        push_pair(&mut out, &mut len, LIP_PUSH_LL, LIP_PUSH_LR, (0.85 * s).min(1.0));
-        push_pair(&mut out, &mut len, LIP_FUNNEL_UL, LIP_FUNNEL_UR, (0.58 * s).min(1.0));
-        push_pair(&mut out, &mut len, LIP_FUNNEL_LL, LIP_FUNNEL_LR, (0.64 * s).min(1.0));
+        push_pair(&mut out, &mut len, LIP_PUSH_UL, LIP_PUSH_UR, (0.78 * s).min(crate::kino::ranges::lip_dof_max())); // fork
+        push_pair(&mut out, &mut len, LIP_PUSH_LL, LIP_PUSH_LR, (0.85 * s).min(crate::kino::ranges::lip_dof_max())); // fork
+        push_pair(&mut out, &mut len, LIP_FUNNEL_UL, LIP_FUNNEL_UR, (0.58 * s).min(crate::kino::ranges::lip_dof_max())); // fork
+        push_pair(&mut out, &mut len, LIP_FUNNEL_LL, LIP_FUNNEL_LR, (0.64 * s).min(crate::kino::ranges::lip_dof_max())); // fork
     } else if f < 0.0 {
         let m = -f;
         push_pair(&mut out, &mut len, LIP_PUCKER_UL, LIP_PUCKER_UR, m * 0.65);
@@ -367,7 +369,7 @@ fn compute_lip_deltas(lips: LipSculpt) -> ([(u32, f32); MAX_LIP_DOFS], usize) {
     }
 
     // 2. Upper Lip Shape (+ = fuller Cupid's bow & upper lip protrusion; - = flatter/thinner upper lip).
-    let u = lips.upper_lip.clamp(-1.0, 1.5);
+    let u = { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.5); lips.upper_lip.clamp(lo, hi) }; // fork
     if u > 0.0 {
         let s = u / 1.5;
         push_pair(&mut out, &mut len, LIP_PUSH_UL, LIP_PUSH_UR, 0.55 * s);
@@ -380,7 +382,7 @@ fn compute_lip_deltas(lips: LipSculpt) -> ([(u32, f32); MAX_LIP_DOFS], usize) {
     }
 
     // 3. Lower Lip Shape (+ = fuller/rounder lower lip; - = tighter/tucked lower lip).
-    let l = lips.lower_lip.clamp(-1.0, 1.5);
+    let l = { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.5); lips.lower_lip.clamp(lo, hi) }; // fork
     if l > 0.0 {
         let s = l / 1.5;
         push_pair(&mut out, &mut len, LIP_PUSH_LL, LIP_PUSH_LR, 0.60 * s);
@@ -396,7 +398,7 @@ fn compute_lip_deltas(lips: LipSculpt) -> ([(u32, f32); MAX_LIP_DOFS], usize) {
     }
 
     // 4. Mouth Width (+ = wider mouth corners; - = narrower / bow-shaped mouth).
-    let w = lips.width.clamp(-1.0, 1.0);
+    let w = { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); lips.width.clamp(lo, hi) }; // fork
     if w > 0.0 {
         push_pair(&mut out, &mut len, LIP_CORNER_STRETCH_L, LIP_CORNER_STRETCH_R, w * 0.68);
     } else if w < 0.0 {
@@ -408,7 +410,7 @@ fn compute_lip_deltas(lips: LipSculpt) -> ([(u32, f32); MAX_LIP_DOFS], usize) {
     }
 
     // 5. Lip Corners (+ = upturned soft smile; - = downturned / pouty corners).
-    let c = lips.corners.clamp(-1.0, 1.0);
+    let c = { let (lo, hi) = crate::kino::ranges::lip_range(-1.0, 1.0); lips.corners.clamp(lo, hi) }; // fork
     if c > 0.0 {
         push_pair(&mut out, &mut len, LIP_CORNER_SMILE_L, LIP_CORNER_SMILE_R, c * 0.62);
         push_pair(&mut out, &mut len, LIP_CORNER_STRETCH_L, LIP_CORNER_STRETCH_R, c * 0.20);
@@ -454,12 +456,14 @@ fn find_crframe_dof(
 #[inline]
 fn blend_lip_dof(cur: f32, target: f32) -> f32 {
     if !cur.is_finite() {
-        return target.clamp(-1.0, 1.0);
+        let m = crate::kino::ranges::lip_dof_max(); // fork
+        return target.clamp(-m, m);
     }
+    let m = crate::kino::ranges::lip_dof_max(); // fork
     if target >= 0.0 {
-        cur.max(target).clamp(-1.0, 1.0)
+        cur.max(target).clamp(-m, m)
     } else {
-        cur.min(target).clamp(-1.0, 1.0)
+        cur.min(target).clamp(-m, m)
     }
 }
 

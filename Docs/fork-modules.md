@@ -35,8 +35,12 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 
 - **`mods/vi-body`** (VI Body Studio 1.5.5, copied from bbc-mods; builds `vi_body.dll`). Fork additions live in
   `crates/vi-body/src/kino/`: `face_bones.rs` (logs head / face bone names once per character to `logs\vi-body.log`),
-  `face_sculpt.rs` + `face_settings.rs` (chin, jaw, cheek, ear, back-of-head sliders and nose / brow test rows per
-  character, values in `mods\body_studio\kino_face.ini`), `wardrobe_face.rs` (the same sliders as Wardrobe Body Studio rows, via `WardrobeRowKind::Kino(i)` in `wardrobe_studio.rs`), `guard.rs` (panic guard), `settings.rs` (testing switch); rows in Mod Settings tab "Body Studio Extras". Hooks in vi-body's `lib.rs`: `mod kino;`,
+  `face_sculpt.rs` + `face_settings.rs` (28 percent sliders, -300 .. +300 %: chin, jaw, cheek, ear, back-of-head with
+  left / right and width / height / depth rows, plus nose / brow test rows, per character; values in
+  `mods\body_studio\kino_face.ini`, a `; values: percent` line marks the format, older -5 .. +5 files load x 20),
+  `ranges.rs` ("Extreme Slider Limits" switch: body morphs to +-400 %, lips to +-300 %; hook lines in `morphs.rs`,
+  `wardrobe_studio.rs` `morph_bounds` and lip rows, `face_lips.rs` clamps; `mod_settings.rs` morph rows list -400 .. +400 %;
+  `wardrobe_studio.rs` `MAX_ROWS` raised to 192 for the extra rows), `wardrobe_face.rs` (the same sliders as Wardrobe Body Studio rows, via `WardrobeRowKind::Kino(i)` in `wardrobe_studio.rs`), `guard.rs` (panic guard), `settings.rs` (testing switch); rows in Mod Settings tab "Body Studio Extras". Hooks in vi-body's `lib.rs`: `mod kino;`,
   `kino::install(base)` after `mod_settings::register_all()`, `kino::refresh(...)` after
   `face_lips::refresh_tracked_faces`.
 

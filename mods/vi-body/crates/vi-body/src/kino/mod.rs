@@ -5,6 +5,10 @@
 //! - `wardrobe_face.rs`: the same sliders as Body Studio rows in the Safehouse Wardrobe.
 //! - `nipple_tone.rs`: nipple colour, step 1: logs the Mode-5 skin overlay entries to find the areola.
 //! - `guard.rs`: panic guard on every entry point (logged once, never a toast, never a crash).
+//! - `ranges.rs`: "Extreme Slider Limits" switch, wider body morph and lip ranges (hook lines in
+//!   morphs.rs, wardrobe_studio.rs, face_lips.rs; mod_settings.rs lists -400 .. +400 %).
+//! - `ranges.rs`: "Extreme Slider Limits" switch, wider body morph and lip ranges (hook lines in
+//!   morphs.rs, wardrobe_studio.rs, face_lips.rs; mod_settings.rs lists -400 .. +400 %).
 //! - `settings.rs`: the "Body Studio Extras" testing switch (values saved by the host's mods.ini).
 //!
 //! Hooks in upstream code: `mod kino;`, `kino::install(base)` after `bones::install` (so this
@@ -18,6 +22,7 @@ mod face_sculpt;
 mod face_settings;
 mod guard;
 mod nipple_tone;
+pub(crate) mod ranges;
 mod settings;
 pub(crate) mod wardrobe_face;
 
@@ -30,6 +35,7 @@ fn install_inner(base: usize) {
     face_sculpt::install(base);
     nipple_tone::install(base);
     settings::register();
+    ranges::register();
     face_settings::register();
 }
 

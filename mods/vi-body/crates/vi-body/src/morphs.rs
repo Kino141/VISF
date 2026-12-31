@@ -277,11 +277,7 @@ pub fn apply_morphs_to_ped_by_gender(ped: usize, is_male: bool, preset: &BodyPre
                     continue;
                 }
                 let raw = preset.get_morph(ch.id);
-                let (lo, hi) = if preset.uncapped {
-                    (ch.ext_min, ch.ext_max)
-                } else {
-                    (ch.std_min, ch.std_max)
-                };
+                let (lo, hi) = crate::kino::ranges::morph_limits(ch, preset.uncapped); // fork
                 let val = raw.clamp(lo, hi);
                 let key64 = (NS_BODY_EXPR << 32) | u64::from(ch.expr_hash);
                 unsafe { set_expr(store, key64, val, 2) };
@@ -299,11 +295,7 @@ pub fn apply_morphs_to_ped_by_gender(ped: usize, is_male: bool, preset: &BodyPre
                 continue;
             }
             let raw = preset.get_morph(ch.id);
-            let (lo, hi) = if preset.uncapped {
-                (ch.ext_min, ch.ext_max)
-            } else {
-                (ch.std_min, ch.std_max)
-            };
+            let (lo, hi) = crate::kino::ranges::morph_limits(ch, preset.uncapped); // fork
             let val = raw.clamp(lo, hi);
             if val >= 0.0 {
                 unsafe { set_rig(rig_comp, ch.pos_rig_hash, val) };

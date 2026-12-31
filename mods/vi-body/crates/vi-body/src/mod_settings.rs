@@ -181,19 +181,20 @@ extern "C" fn set_save_action(i: usize) {
     }
 }
 
-// --- Native percentage slider helpers (`-100%..+200%` in 5% steps = 61 native ticks) ---
+// --- Native percentage slider helpers (`-400%..+400%` in 5% steps = 161 native ticks; fork:
+// was -100%..+200%. Values past the preset's limits are clamped when applied, see kino::ranges) ---
 extern "C" fn values_morph_pct(ctx: *mut c_void, push: CValuesPush) {
-    for step in -20i32..=40i32 {
+    for step in -80i32..=80i32 {
         let s = format!("{:+}%", step * 5);
         push_str(ctx, push, &s);
     }
 }
 fn morph_to_idx(v: f32) -> usize {
-    let step = (v * 20.0).round().clamp(-20.0, 40.0) as i32;
-    (step + 20) as usize
+    let step = (v * 20.0).round().clamp(-80.0, 80.0) as i32;
+    (step + 80) as usize
 }
 fn idx_to_morph(i: usize) -> f32 {
-    let step = (i as i32).clamp(0, 60) - 20;
+    let step = (i as i32).clamp(0, 160) - 80;
     (step as f32) * 0.05
 }
 
