@@ -21,6 +21,8 @@
 //!   exact skin-tone-matched nipples, areolas, and whitelisted `FEM_GENITALS`!
 
 pub(crate) mod siren;
+// KINOS: an add-on DLL's phone app (Lucia Shift).
+pub(crate) mod addon_app;
 use std::cell::UnsafeCell;
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -1830,6 +1832,7 @@ pub fn is_open() -> bool {
 #[inline]
 pub fn wants_book_prompt() -> bool {
     if siren::open() {return siren::wants_prompt();}
+    if addon_app::open() {return addon_app::wants_prompt();}
     VIEW_STATE.load(Ordering::Acquire) == FappagesView::AdDetail as u8 && is_cellphone_active()
 }
 
@@ -1869,7 +1872,7 @@ pub fn step_book_input(now_ms: u64, any_book_held: bool, any_book_pressed: bool,
         }
         return false;
     }
-    let siren_accept = siren::open() && siren::take_accept();
+    let siren_accept = (siren::open() && siren::take_accept()) || (addon_app::open() && addon_app::take_accept());
     if any_book_pressed || prompt_triggered || siren_accept {
         BOOK_INPUT_ARMED.store(false, Ordering::Release);
         return true;
@@ -1879,6 +1882,7 @@ pub fn step_book_input(now_ms: u64, any_book_held: bool, any_book_pressed: bool,
 
 pub fn active_ad_book_prompt_label() -> Option<String> {
     if siren::wants_prompt() {return siren::prompt();}
+    if addon_app::wants_prompt() {return addon_app::prompt();}
     if !wants_book_prompt() {
         return None;
     }
@@ -2107,7 +2111,8 @@ unsafe extern "win64" fn fappages_dynamic_list_populate_range(this: usize, start
     let set_elem: unsafe extern "win64" fn(usize, u32, u32, *const UiDataModelPathBuf, *const u32) =
         unsafe { core::mem::transmute(b + RVA_DYNAMIC_LIST_SET_ELEMENT) };
     let range = siren::list_range(this);
-    let limit = range.map_or(AD_COUNT, |(_, count)| count) as u32;
+    let app_range = if range.is_none() { addon_app::list_range(this) } else { None };
+    let limit = range.or(app_range).map_or(AD_COUNT, |(_, count)| count) as u32;
     let total = unsafe { rd::<u32>(this + 0x128) }.unwrap_or(limit).min(limit);
     if total == 0 { return; }
     let populate_one = |idx: u32| {
@@ -2117,9 +2122,10 @@ unsafe extern "win64" fn fappages_dynamic_list_populate_range(this: usize, start
         if slot == u32::MAX {
             return;
         }
-        let mut path = match range {
-            Some((first, _)) => siren::row_path(first, i),
-            None => UiDataModelPathBuf::pair(HASH_ROOT_FAPPAGES, HASH_FIELD_ADS[i]),
+        let mut path = match (range, app_range) {
+            (Some((first, _)), _) => siren::row_path(first, i),
+            (None, Some((first, _))) => addon_app::row_path(first, i),
+            (None, None) => UiDataModelPathBuf::pair(HASH_ROOT_FAPPAGES, HASH_FIELD_ADS[i]),
         };
         path.fix_span_ptr();
         let prefab_hash = if idx == 0 {
@@ -2165,7 +2171,7 @@ unsafe fn init_articles_dynamic_list(b: usize, list_ptr: usize, count: u32) -> O
     }
     let clone_vt = DYNAMIC_LIST_VTABLE_CLONE.get();
     // Initialize the shared vtable only for the first (Fappages) list.
-    if siren::list_range(list_ptr).is_none() {
+    if siren::list_range(list_ptr).is_none() && addon_app::list_range(list_ptr).is_none() {
         unsafe {
             for i in 0..24 {
                 (*clone_vt)[i] = rd::<usize>(src_vt + i * 8).unwrap_or(0);
@@ -2502,7 +2508,7 @@ fn is_fappages_news_prop(prop_hash: u32) -> bool {
 /// `[FappagesRoot, _news, <prop>]` so link & unlink stay 100% symmetric and the game's real News app
 /// remains completely untouched whenever Fappages is closed.
 pub unsafe fn maybe_redirect_news_path(path_ptr: usize) -> bool {
-    if !(siren::open() || (is_open() && should_expose_fappages())) || !is_valid_ptr(path_ptr) {
+    if !(siren::open() || addon_app::open() || (is_open() && should_expose_fappages())) || !is_valid_ptr(path_ptr) {
         return false;
     }
     let Some(span_ptr) = (unsafe { rd::<usize>(path_ptr) }) else {
@@ -2529,6 +2535,9 @@ pub unsafe fn maybe_redirect_news_path(path_ptr: usize) -> bool {
 
     let (target, field) = if siren::open() {
         let Some(binding) = siren::binding(h1) else { return false };
+        binding
+    } else if addon_app::open() {
+        let Some(binding) = addon_app::binding(h1) else { return false };
         binding
     } else {
         (HASH_ROOT_FAPPAGES, HASH_FIELD_NEWS)
@@ -2719,6 +2728,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
 /// on `app_news_article`. Closes Fappages cleanly and opens the chosen stripper's native WhatUp! booking chat!
 pub fn on_book_prompt_triggered() {
     if siren::open() {return siren::book();}
+    if addon_app::open() {return addon_app::book();}
     if VIEW_STATE.load(Ordering::Acquire) != FappagesView::AdDetail as u8 {
         return;
     }

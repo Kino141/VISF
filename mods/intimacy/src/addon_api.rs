@@ -202,6 +202,8 @@ pub mod flag {
     pub const FREE: u32 = 1 << 10;
     /// [`FREE`], but VISF may still hold her clothes (`witness::can_be_tasked_any_outfit`).
     pub const FREE_ANY_OUTFIT: u32 = 1 << 11;
+    /// The stand-in Lucia an add-on had spawned ([`standin_request`]), not the game's own.
+    pub const STAND_IN: u32 = 1 << 12;
 }
 
 /// The local player's ped, or 0.
@@ -234,6 +236,7 @@ pub fn ped_flags(ped: usize) -> u32 {
     set(crate::undress::is_ped_nude(ped), flag::NUDE);
     set(crate::witness::can_be_tasked(ped), flag::FREE);
     set(crate::witness::can_be_tasked_any_outfit(ped), flag::FREE_ANY_OUTFIT);
+    set(crate::lucia_standin::is_standin(ped), flag::STAND_IN);
     f
 }
 
@@ -371,7 +374,7 @@ pub fn claim(ped: usize, on: bool) -> bool {
     let ok = if on {
         if c.contains(&ped) {
             true
-        } else if crate::witness::can_be_tasked(ped) {
+        } else if crate::witness::can_be_tasked(ped) || claimable_protag(ped) {
             c.push(ped);
             true
         } else {
@@ -383,6 +386,65 @@ pub fn claim(ped: usize, on: bool) -> bool {
     };
     ANY_CLAIM.store(!c.is_empty(), Ordering::Release);
     ok
+}
+
+/// Claims the stand-in Lucia the core just spawned for an add-on.
+pub(crate) fn claim_standin(ped: usize) {
+    let mut c = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
+    if !c.contains(&ped) {
+        c.push(ped);
+    }
+    ANY_CLAIM.store(true, Ordering::Release);
+}
+
+/// Lets a ped go (the stand-in, when it is deleted).
+pub(crate) fn unclaim(ped: usize) {
+    let mut c = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
+    c.retain(|&p| p != ped && rva::is_ped_live(p));
+    ANY_CLAIM.store(!c.is_empty(), Ordering::Release);
+}
+
+/// Asks for the stand-in Lucia at `pos` facing `yaw_rad` (call each frame until she is there):
+/// her ped (claimed for the add-on, [`flag::STAND_IN`]), 0 = still loading, -1 = failed (ask
+/// again later). Only while the player is Jason and the game has no Lucia of its own loaded.
+pub fn standin_request(pos: Vec3, yaw_rad: f32) -> i64 {
+    if !on_frame() {
+        return 0;
+    }
+    let jason = rva::local_player_ped().is_some_and(rva::is_jason_ped);
+    let own_lucia = {
+        let mut found = false;
+        rva::for_each_live_ped(0, |ped, _, _| {
+            if !found && rva::is_lucia_ped(ped) && !crate::lucia_standin::is_standin(ped) && !rva::is_ped_dead_or_dying(ped) {
+                found = true;
+            }
+        });
+        found
+    };
+    if !jason || own_lucia {
+        return -1;
+    }
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe { crate::lucia_standin::request_locked(pos, yaw_rad, crate::now_ms()) }
+}
+
+/// Deletes the stand-in Lucia (stops loading one). No-op when there is none.
+pub fn standin_release() {
+    if on_frame() {
+        // SAFETY: on the script frame, which holds the natives lock.
+        unsafe { crate::lucia_standin::release_locked() };
+    }
+}
+
+/// The other protagonist (not the player), live, on foot, with no VISF feature busy with her:
+/// an add-on may take her too (`lucia_shift.dll` sends Lucia to work).
+fn claimable_protag(ped: usize) -> bool {
+    usable(ped)
+        && rva::local_player_ped() != Some(ped)
+        && (rva::is_lucia_ped(ped) || rva::is_jason_ped(ped))
+        && !crate::is_scene_active()
+        && !crate::lucia_stage::is_in_crowd(ped)
+        && !crate::escort::is_active_dance_or_solicit_fast()
 }
 
 /// A ped the task services may move: free, or claimed by an add-on.
@@ -483,8 +545,26 @@ pub fn ped_wallet(ped: usize) -> usize {
     if !on_frame() || !rva::is_ped_live(ped) {
         return 0;
     }
-    unsafe { rva::own_cash_inventory_locked(ped) }.unwrap_or(0)
+    match unsafe { rva::own_cash_inventory_why_locked(ped) } {
+        Ok(inv) => inv,
+        Err(why) => {
+            // Once per ped (add-ons ask every hour, Cash Menu every few seconds).
+            if let Ok(mut seen) = WALLET_MISS_LOGGED.lock()
+                && !seen.contains(&ped)
+            {
+                if seen.len() >= 32 {
+                    seen.clear();
+                }
+                seen.push(ped);
+                tracing::info!("intimacy/addon_api: no game wallet for ped {ped:#x}: {why}");
+            }
+            0
+        }
+    }
 }
+
+/// Peds whose missing wallet was already logged.
+static WALLET_MISS_LOGGED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 /// The dollars in cash inventory `inv` (from [`ped_wallet`]), or -1.
 pub fn wallet_cash(inv: usize) -> i64 {
@@ -563,6 +643,168 @@ pub fn menu_free() -> bool {
 /// The add-on's panel is open (refresh every frame) or closed.
 pub fn menu_capture(on: bool) {
     crate::addon_menu::set_capture(on);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lucia Shift (`lucia_shift.dll`). Script frame only (natives lock held).
+
+/// The game clock in ms (stops while paused; wraps at `u32::MAX`), or `None`.
+pub fn game_ms() -> Option<u32> {
+    if !on_frame() {
+        return None;
+    }
+    rva::game_clock_ms()
+}
+
+/// The supported strip club `pos` is inside (an index for [`club_name`]), or `None`.
+pub fn club_at(pos: Vec3) -> Option<usize> {
+    if !on_frame() {
+        return None;
+    }
+    crate::strip_club::detect_current_club_venue(pos)
+}
+
+/// The name of club `idx` (`The Jack of Hearts`, ...), or `None` past the last. Any thread.
+pub fn club_name(idx: usize) -> Option<&'static str> {
+    crate::strip_club::CLUB_VENUES.get(idx).map(|v| v.name)
+}
+
+/// Hides a [`claim`]ed ped (`hide`: invisible, frozen, no collision, ignores the world) or shows
+/// it again.
+pub fn hide_ped(ped: usize, hide: bool) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    // SAFETY: on the script frame, which holds the natives lock; live ped.
+    unsafe {
+        if hide {
+            rva::clear_ped_tasks_immediately_real_locked(ped, false);
+        }
+        let (before, after, forced) = rva::set_ped_visible_locked(ped, !hide);
+        tracing::info!(
+            "intimacy/addon_api: {} ped {ped:#x}: IS_VISIBLE {before} -> {after}{}",
+            if hide { "hide" } else { "show" },
+            if forced { " (bit 15 was not enough: all modules set visible)" } else { "" }
+        );
+        rva::set_entity_collision_locked(ped, !hide);
+        rva::freeze_entity_locked(ped, hide);
+        let _ = rva::set_ped_blocking_non_temp_events_locked(ped, hide);
+    }
+    true
+}
+
+/// Puts a [`claim`]ed ped at `pos` facing `yaw_rad`.
+pub fn set_ped_pos(ped: usize, pos: Vec3, yaw_rad: f32) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe { rva::set_entity_coords_locked(ped, pos, yaw_rad) };
+    true
+}
+
+/// 1 = `ped` is in the player's group, 0 = not, -1 = unknown.
+pub fn in_player_group(ped: usize) -> i32 {
+    if !on_frame() || !rva::is_ped_live(ped) {
+        return -1;
+    }
+    let Some(player) = rva::local_player_ped() else { return -1 };
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe {
+        match rva::get_ped_group_index_locked(player) {
+            Some(g) => i32::from(rva::is_ped_in_group_of_locked(ped, &g, false)),
+            None => -1,
+        }
+    }
+}
+
+/// A [`claim`]ed ped joins (`join`) or leaves the player's group.
+pub fn set_player_group(ped: usize, join: bool) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe {
+        if join {
+            match rva::local_player_ped().and_then(|p| rva::get_ped_group_index_locked(p)) {
+                Some(g) => rva::set_ped_as_group_member_locked(ped, &g),
+                None => false,
+            }
+        } else {
+            rva::remove_ped_from_group_locked(ped)
+        }
+    }
+}
+
+/// Puts a [`claim`]ed ped's own outfit back on (VISF's undress restore).
+pub fn restore_outfit(ped: usize) -> bool {
+    if !on_frame() || !is_claimed(ped) || !rva::is_ped_live(ped) {
+        return false;
+    }
+    crate::undress::request_restore_ped(ped);
+    true
+}
+
+/// Starts Lucia's stage show in shift mode for a [`claim`]ed `lucia` in club `venue` while Jason
+/// is in it: 1 started, 0 not yet (try later), -1 refused (`lucia_stage::shift_start`).
+pub fn stage_start(lucia: usize, venue: usize) -> i32 {
+    if !on_frame() || !is_claimed(lucia) || !rva::is_lucia_ped(lucia) {
+        return -1;
+    }
+    // SAFETY: on the script frame, which holds the natives lock.
+    unsafe { crate::lucia_stage::start_shift_locked(lucia, venue, crate::now_ms()) }
+}
+
+/// A shift stage show is on.
+pub fn stage_on() -> bool {
+    crate::lucia_stage::shift_show_on()
+}
+
+/// Ends the shift stage show now (Lucia stays where she is).
+pub fn stage_stop() {
+    if on_frame() {
+        // SAFETY: on the script frame, which holds the natives lock.
+        unsafe { crate::lucia_stage::stop_shift_locked(crate::now_ms()) };
+    }
+}
+
+/// Tip dollars from the shift show since the last call.
+pub fn stage_tips() -> u32 {
+    crate::lucia_stage::take_shift_tips()
+}
+
+/// Why the last shift show ended (`lucia_stage::shift_end`; 0 = it has not); reading clears it.
+pub fn stage_end_reason() -> u32 {
+    crate::lucia_stage::shift_end_reason()
+}
+
+// ---------------------------------------------------------------------------------------------
+// An add-on's phone app (`fappages/addon_app.rs`). Any thread.
+
+/// Declares the app: tile id, tile icon, name, rows per page (see `addon_app::define`).
+pub fn app_define(app_id: u32, icon: u64, name: &str, counts: &[u8]) -> bool {
+    crate::fappages::addon_app::define(app_id, icon, name, counts)
+}
+
+/// A page's heading and back path text.
+pub fn app_page(page: usize, heading: &str, crumb: &str) -> bool {
+    crate::fappages::addon_app::set_page(page, heading, crumb)
+}
+
+/// A row's texts, prompt, image and target (a page, or `u32::MAX` = its article page).
+#[allow(clippy::too_many_arguments)]
+pub fn app_row(page: usize, row: usize, title: &str, sub: &str, body: &str, prompt: &str, image: u64, target: u32) -> bool {
+    crate::fappages::addon_app::set_row(page, row, title, sub, body, prompt, image, target)
+}
+
+/// Shows or hides the tile, and the page the app opens on.
+pub fn app_show(visible: bool, home: usize) {
+    crate::fappages::addon_app::show(visible, home);
+}
+
+/// The next app event `[kind, page, row]` (1 = row picked, 2 = prompt accepted).
+pub fn app_poll() -> Option<[u32; 3]> {
+    crate::fappages::addon_app::poll()
 }
 
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`). Any thread.

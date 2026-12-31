@@ -2,7 +2,7 @@
 # so the separate BBC mods (VI-Body, Lucia Emotes, Car Wardrobe, Salon Plus) find it.
 # Builds inside WSL, then assembles dist\linux\VISF-<Version>-<Label>\ and its .zip:
 #   bbc-mods\      the core (always needed)
-#   ragdoll\, car-wardrobe\, vi-body\, witness\, sex-crowd\   the separate mods, each its own PengVIn mod (requires
+#   ragdoll\, car-wardrobe\, vi-body\, witness\, sex-crowd\, lucia-shift\   the separate mods, each its own PengVIn mod (requires
 #                   bbc-mods); players keep or delete each folder, or toggle it in the launcher.
 #
 # Usage (from anywhere, Windows PowerShell 5.1 or 7):
@@ -73,8 +73,8 @@ if ($wslExit -ne 0 -or -not $wslRoot) { Fail "wslpath could not map $root" }
 
 # ---------------------------------------------------------------- tests (shared gameplay code, Windows side)
 if (-not $SkipTests) {
-    Step 'Tests (mods/intimacy, undress-wardrobe, vi-body, ragdoll, car-wardrobe, addon-sdk, witness, sex-crowd, Windows host)'
-    foreach ($crate in 'intimacy', 'undress-wardrobe', 'vi-body', 'ragdoll', 'car-wardrobe', 'addon-sdk', 'witness', 'sex-crowd') {
+    Step 'Tests (mods/intimacy, undress-wardrobe, vi-body, ragdoll, car-wardrobe, addon-sdk, witness, sex-crowd, lucia-shift, Windows host)'
+    foreach ($crate in 'intimacy', 'undress-wardrobe', 'vi-body', 'ragdoll', 'car-wardrobe', 'addon-sdk', 'witness', 'sex-crowd', 'lucia-shift') {
         cargo test --lib --manifest-path "$root\mods\$crate\Cargo.toml"
         if ($LASTEXITCODE -ne 0) { Fail "cargo test failed (mods/$crate)." }
     }
@@ -120,6 +120,7 @@ $separate = @(
     @{ Id = 'vi-body';      Manifest = 'mods/vi-body/Cargo.toml';      Package = 'vi-body';      Lib = 'libvi_body.so';      Toml = 'mods\vi-body\mod.toml' },
     @{ Id = 'witness';      Manifest = 'mods/witness/Cargo.toml';      Package = 'witness';      Lib = 'libwitness.so';      Toml = 'mods\witness\mod.toml' }
     @{ Id = 'sex-crowd';    Manifest = 'mods/sex-crowd/Cargo.toml';    Package = 'sex_crowd';    Lib = 'libsex_crowd.so';    Toml = 'mods\sex-crowd\mod.toml' }
+    @{ Id = 'lucia-shift';  Manifest = 'mods/lucia-shift/Cargo.toml';  Package = 'lucia_shift';  Lib = 'liblucia_shift.so';  Toml = 'mods\lucia-shift\mod.toml' }
 )
 foreach ($m in $separate) {
     Step "Release build in WSL ($($m.Manifest))"
@@ -191,5 +192,5 @@ foreach ($m in $separate) {
 }
 Write-Host "  $dist.zip"
 Write-Host "Install: unzip into PengVIn's title.mods folder (it replaces any bbc-mods\ core there), enable 'BBC Mods (VISF)' in PengVIn's launcher."
-Write-Host "The separate mods (ragdoll, car-wardrobe, vi-body, witness, sex-crowd) are optional: delete a folder, or turn it off in the launcher, to leave it out."
+Write-Host "The separate mods (ragdoll, car-wardrobe, vi-body, witness, sex-crowd, lucia-shift) are optional: delete a folder, or turn it off in the launcher, to leave it out."
 Write-Host "Delete the old title.mods/visf/ folder if you have one: two copies of VISF would both hook the game." -ForegroundColor Yellow

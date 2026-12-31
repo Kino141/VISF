@@ -1,0 +1,23 @@
+# Kino141 fork: Lucia Shift, its own mod (`mods\lucia_shift.dll`, PengVIn
+# `<title.mods>/lucia-shift/liblucia_shift.so`). Settings: `lucia-shift.ini` beside `mods.ini`.
+[workspace]
+
+[package]
+name = "lucia_shift"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "VISF add-on: Jason sends Lucia to work a strip club shift for a set number of in-game hours"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+visf-addon-sdk = { path = "../addon-sdk" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

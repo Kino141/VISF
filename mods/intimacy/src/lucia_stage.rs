@@ -21,13 +21,19 @@
 //! The on-stage prompts show only while Jason is within *Hype Range*. Further away, Jason's own
 //! club prompts (lap dances, VIP) work as usual.
 //!
+//! **Shift mode** (`lucia_shift.dll`, [`start_shift_locked`]): the add-on that sends Lucia to work
+//! a club shift starts the same show when Jason walks into her club. She is put straight on the
+//! spot in her stage lingerie (no prompt, no modal), tips go to [`take_shift_tips`] for the
+//! add-on to pay into her own wallet instead of Jason's, and when Jason leaves she stays where she
+//! is (no summary, no run after him); [`shift_end_reason`] tells the add-on why the show ended.
+//!
 //! Everything runs on the script thread with the natives lock held (`undress::fork_pump`), the
 //! same place upstream drives the stage crowd. The pole placement, move list, crowd spots and tip
 //! formula are upstream's (`escort.rs`, `strip_club.rs`), shared with `pub(crate)`.
 //! (Kino141 fork addition.)
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::escort::{self, NativeDanceMove, POLE_MOVES};
 use crate::extra_switches::{self, Tuning};
@@ -76,6 +82,8 @@ const HYPE_STEP: u32 = 6;
 const HYPE_START: u32 = 25;
 /// Upstream's tip formula tops out at this, at full hype, 4 men, nude.
 const UPSTREAM_TOP_TIP: u32 = 75;
+/// Shift mode: how far from Jason (who just walked in) a stage pole may be.
+const SHIFT_POLE_REACH_M: f32 = 45.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outfit {
@@ -253,6 +261,8 @@ struct Show {
     idle_reason: &'static str,
     /// The prompts last applied (primary, secondary, cancel).
     shown: (Option<&'static str>, Option<&'static str>, Option<&'static str>),
+    /// Started by `lucia_shift.dll` ([`start_shift_locked`]).
+    shift: bool,
 }
 
 impl Show {
@@ -280,6 +290,7 @@ impl Show {
             poles: Vec::new(),
             idle_reason: "",
             shown: (None, None, None),
+            shift: false,
         }
     }
 }
@@ -292,6 +303,33 @@ static OWNS_PROMPTS: AtomicBool = AtomicBool::new(false);
 static NEXT_IDLE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
 /// Up to four men in the stage crowd (for `witness::can_be_tasked`).
 static CROWD: [AtomicUsize; MAX_STAGE_CROWD] = [const { AtomicUsize::new(0) }; MAX_STAGE_CROWD];
+/// Shift mode: tip dollars not yet taken by the add-on ([`take_shift_tips`]).
+static SHIFT_TIPS: AtomicU32 = AtomicU32::new(0);
+/// Shift mode: why the last shift show ended ([`shift_end`]), until the add-on reads it.
+static SHIFT_END: AtomicU32 = AtomicU32::new(shift_end::NONE);
+/// A shift show is on (starting, walking or dancing).
+static SHIFT_ON: AtomicBool = AtomicBool::new(false);
+
+/// [`shift_end_reason`] codes.
+pub mod shift_end {
+    pub const NONE: u32 = 0;
+    /// Jason left the club: the shift goes on.
+    pub const LEFT_CLUB: u32 = 1;
+    /// Jason pressed Stop Lucia: he takes her off the shift.
+    pub const STOPPED: u32 = 2;
+    /// Anything else (Lucia gone, the switch off, Jason not the player).
+    pub const OTHER: u32 = 3;
+}
+
+/// [`start_shift_locked`] results.
+pub mod shift_start {
+    /// The show is starting.
+    pub const STARTED: i32 = 1;
+    /// Not now (Jason not in that club yet, no free spot found): try again later.
+    pub const NOT_YET: i32 = 0;
+    /// Refused: the Lucia Stage Show switch is off, another show runs, or a bad club.
+    pub const REFUSED: i32 = -1;
+}
 
 /// The pump has work this frame.
 pub(crate) fn has_script_work() -> bool {
@@ -354,7 +392,13 @@ fn find_lucia(player: usize, ppos: Vec3) -> Option<usize> {
     let mut best: Option<(usize, f32)> = None;
     rva::for_each_live_ped(player, |ped, pos, _| {
         let d = pos.dist(ppos);
-        if d <= LUCIA_NEAR_M && rva::is_lucia_ped(ped) && usable(ped) && best.is_none_or(|b| d < b.1) {
+        // A Lucia an add-on has (`lucia_shift.dll`: at work, hidden) is not offered.
+        if d <= LUCIA_NEAR_M
+            && rva::is_lucia_ped(ped)
+            && usable(ped)
+            && !crate::addon_api::is_claimed(ped)
+            && best.is_none_or(|b| d < b.1)
+        {
             best = Some((ped, d));
         }
     });
@@ -657,6 +701,13 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
         st.phase = Phase::Idle;
         return;
     }
+    unsafe { clock_in(st, player, ppos, pole, outfit, now) };
+}
+
+/// Starts the show at `pole` (Lucia = `st.lucia`): clears the spot, takes her from Jason's group,
+/// dresses her and sends her there.
+unsafe fn clock_in(st: &mut Show, player: usize, ppos: Vec3, pole: Pole, outfit: Outfit, now: u64) {
+    let lucia = st.lucia;
     st.outfit = outfit;
     st.strip = Strip::Clothed;
     st.hype = HYPE_START;
@@ -686,7 +737,9 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
     st.left_club_ms = 0;
     st.reapply_lingerie_ms = 0;
     unsafe {
-        st.regroup = rva::get_ped_group_index_locked(player).is_some_and(|g| rva::is_ped_in_group_of_locked(lucia, &g, false));
+        // In shift mode the add-on keeps her out of Jason's group itself.
+        st.regroup = !st.shift
+            && rva::get_ped_group_index_locked(player).is_some_and(|g| rva::is_ped_in_group_of_locked(lucia, &g, false));
         if st.regroup {
             rva::remove_ped_from_group_locked(lucia);
         }
@@ -714,6 +767,99 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
         ppos.z,
         st.regroup
     );
+}
+
+/// Shift mode (`lucia_shift.dll`): starts the show for `lucia` in club `venue` (a
+/// [`CLUB_VENUES`] index) while Jason is in it. She is put straight on the cage (Delights
+/// Cabaret, when its dancer is in), the sky stage (NINE1NINE) or the stage pole nearest Jason,
+/// in her stage lingerie. [`shift_start`] codes.
+///
+/// # Safety
+/// Script thread, with the natives lock held.
+pub(crate) unsafe fn start_shift_locked(lucia: usize, venue: usize, now: u64) -> i32 {
+    let Ok(mut st) = SHOW.lock() else { return shift_start::NOT_YET };
+    let t = extra_switches::get();
+    if venue >= CLUB_VENUES.len() || !t.stage_enabled || st.phase != Phase::Idle {
+        return shift_start::REFUSED;
+    }
+    let player = rva::local_player_ped().filter(|&p| rva::is_jason_ped(p) && !rva::is_ped_dead_or_dying(p));
+    let Some((player, ppos)) = player.and_then(|p| rva::entity_world_pos(p).map(|pos| (p, pos))) else {
+        return shift_start::NOT_YET;
+    };
+    if !rva::is_ped_live(lucia) || rva::is_ped_dead_or_dying(lucia) || strip_club::detect_current_club_venue(ppos) != Some(venue) {
+        return shift_start::NOT_YET;
+    }
+    let v = &CLUB_VENUES[venue];
+    let club_floor_z = v.main_floor_ped_z.unwrap_or(ppos.z);
+    let interior = rva::get_interior_at_coords(ppos);
+    let mut spot = None;
+    if v.id == "delights_cabaret" {
+        let c = strip_club::DELIGHTS_CAGE_CENTER;
+        if let Some(partner) = cage_dancer(player, c)
+            && let Some(pp) = rva::entity_world_pos(partner)
+        {
+            let kind = Spot::Cage { partner, stand: cage_stand(c, pp), yaw: rva::entity_yaw(partner) };
+            spot = Some(Pole { kind, pos: c, floor_z: c.z - PED_HALF_HEIGHT, club_floor_z, interior, venue });
+        }
+    } else if v.id == "nine1nine" {
+        let c = strip_club::NINE1NINE_STAGE_DANCE_POS;
+        let base = Vec3::new(c.x, c.y, club_floor_z);
+        let kind = Spot::SkyStage { stand: c, yaw: strip_club::NINE1NINE_STAGE_DANCE_YAW_RAD, base };
+        spot = Some(Pole { kind, pos: c, floor_z: c.z - PED_HALF_HEIGHT, club_floor_z, interior, venue });
+    }
+    if spot.is_none() && now.saturating_sub(st.last_scan_ms) >= POLE_SCAN_MS {
+        st.last_scan_ms = now;
+        spot = scan_pole(&mut st, player, ppos, SHIFT_POLE_REACH_M);
+    }
+    let Some(pole) = spot else {
+        return shift_start::NOT_YET;
+    };
+    st.shift = true;
+    st.lucia = lucia;
+    st.pole = Some(pole);
+    SHIFT_END.store(shift_end::NONE, Ordering::Release);
+    SHIFT_ON.store(true, Ordering::Release);
+    // Straight to where she starts (out of sight when Jason walks in: no walk across the club).
+    if let Some(lpos) = rva::entity_world_pos(lucia) {
+        let (to, yaw, _) = walk_target(pole, lpos);
+        unsafe {
+            rva::clear_ped_tasks_real_locked(lucia);
+            rva::set_entity_coords_locked(lucia, to, yaw);
+        }
+    }
+    unsafe { clock_in(&mut st, player, ppos, pole, Outfit::StageLingerie, now) };
+    tracing::info!(
+        "intimacy[lucia_stage]: shift show at {} {} for lucia={lucia:#x}",
+        v.name,
+        pole.kind.word()
+    );
+    shift_start::STARTED
+}
+
+/// Shift mode: a shift show is on.
+pub(crate) fn shift_show_on() -> bool {
+    SHIFT_ON.load(Ordering::Acquire)
+}
+
+/// Shift mode: the tip dollars earned since the last call (they are not paid to Jason).
+pub(crate) fn take_shift_tips() -> u32 {
+    SHIFT_TIPS.swap(0, Ordering::AcqRel)
+}
+
+/// Shift mode: why the last shift show ended ([`shift_end`]); reading it clears it.
+pub(crate) fn shift_end_reason() -> u32 {
+    SHIFT_END.swap(shift_end::NONE, Ordering::AcqRel)
+}
+
+/// Shift mode: the add-on ends the shift show now (Lucia stays where she is, in her stage outfit).
+///
+/// # Safety
+/// Script thread, with the natives lock held.
+pub(crate) unsafe fn stop_shift_locked(now: u64) {
+    let Ok(mut st) = SHOW.lock() else { return };
+    if st.shift && st.phase != Phase::Idle {
+        unsafe { end_show(&mut st, now, "shift ended by the add-on", false) };
+    }
 }
 
 /// Where she stands for move `idx`.
@@ -1068,7 +1214,13 @@ unsafe fn crowd_and_tips(st: &mut Show, t: &Tuning, player: usize, pole: Pole, h
     st.hype = next_hype(st.hype, hyped);
     let tip = stage_tip_usd(st.hype, watching, st.strip.stage(), t.stage_tip_usd, hyped, t.stage_hype_bonus);
     let title = if hyped { "STAGE TIP (JASON HYPED)" } else { "STAGE TIP" };
-    if unsafe { crate::rewards::credit_locked(tip, "lucia_stage", now) }.is_some() {
+    if st.shift {
+        // Her own earnings: the add-on pays them into her wallet.
+        SHIFT_TIPS.fetch_add(tip, Ordering::AcqRel);
+        st.tips_usd += tip;
+        st.tips += 1;
+        undress::request_toast(title, &format!("+${tip} for Lucia  (hype {}%, {watching} watching)", st.hype), 2.5);
+    } else if unsafe { crate::rewards::credit_locked(tip, "lucia_stage", now) }.is_some() {
         st.tips_usd += tip;
         st.tips += 1;
         undress::request_toast(title, &format!("+${tip}  (hype {}%, {watching} watching)", st.hype), 2.5);
@@ -1128,8 +1280,20 @@ unsafe fn end_show(st: &mut Show, now: u64, why: &str, run_after: bool) {
     set_crowd_registry(&st.crowd);
     apply_prompts(st, (None, None, None));
     let was_on_stage = matches!(st.phase, Phase::Walking { .. } | Phase::Dancing { .. });
-    if was_on_stage && usable(lucia) {
+    if st.shift {
+        let code = match why {
+            "Jason left the club" => shift_end::LEFT_CLUB,
+            "stopped by Jason" => shift_end::STOPPED,
+            _ => shift_end::OTHER,
+        };
+        SHIFT_END.store(code, Ordering::Release);
+        SHIFT_ON.store(false, Ordering::Release);
+    }
+    // Shift mode: she keeps her stage outfit (the add-on dresses her when the shift is over).
+    if was_on_stage && usable(lucia) && !st.shift {
         undress::request_restore_ped(lucia);
+    }
+    if was_on_stage && usable(lucia) {
         unsafe { rva::clear_ped_tasks_real_locked(lucia) };
         // Down from the sky stage, where she went up.
         if let Some(back) = st.ground_return.take() {
@@ -1137,7 +1301,7 @@ unsafe fn end_show(st: &mut Show, now: u64, why: &str, run_after: bool) {
         }
     }
     st.reapply_lingerie_ms = 0;
-    if was_on_stage {
+    if was_on_stage && !st.shift {
         let body = if st.tips == 0 {
             "Lucia's stage show: no tips".to_owned()
         } else {
@@ -1145,8 +1309,8 @@ unsafe fn end_show(st: &mut Show, now: u64, why: &str, run_after: bool) {
         };
         undress::request_toast("SHIFT SUMMARY", &body, 5.0);
     }
-    tracing::info!("intimacy[lucia_stage]: show ended ({why}): ${} from {} tips", st.tips_usd, st.tips);
-    if run_after && usable(lucia) {
+    tracing::info!("intimacy[lucia_stage]: show ended ({why}): ${} from {} tips (shift={})", st.tips_usd, st.tips, st.shift);
+    if run_after && usable(lucia) && !st.shift {
         st.phase = Phase::Running { since_ms: now, tasked_ms: 0 };
     } else {
         unsafe { hand_back(st) };
@@ -1168,6 +1332,7 @@ unsafe fn hand_back(st: &mut Show) {
         }
     }
     st.regroup = false;
+    st.shift = false;
     st.phase = Phase::Idle;
     st.pole = None;
     st.scanned = None;

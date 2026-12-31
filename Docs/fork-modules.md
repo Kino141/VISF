@@ -74,6 +74,7 @@ Tier-B features leave intimacy one at a time, each as its own library that links
 |---|---|---|---|---|
 | Witness (Bystanders Notice Nudity) | `mods\witness.dll` | `<title.mods>/witness/libwitness.so` | `witness.ini` + Mod Settings > Witness | `witness.rs` runtime, `intimacy.nude_witness`, `visf.witness.*` |
 | Sex Crowd | `mods\sex_crowd.dll` | `<title.mods>/sex-crowd/libsex_crowd.so` | `sex-crowd.ini` + Mod Settings > Sex Crowd | `cheer.rs`, `intimacy.sex_crowd`, `visf.sex_crowd.*` (`watch_meters` is `watch_cm` now; new: cheer clip length, walk give-up time) |
+| Lucia Shift (new, see `Docs/lucia-shift.md`) | `mods\lucia_shift.dll` | `<title.mods>/lucia-shift/liblucia_shift.so` | `lucia-shift.ini` + Mod Settings > Lucia Shift; no binds (the **Lucia Shift** phone app, the core's add-on app) | new feature (not split out): drives `lucia_stage.rs` in shift mode |
 | Cash Menu (Relationship menu) | `mods\cash_menu.dll` | not yet | `cash-menu.ini` + Mod Settings > Cash Menu; buttons in `intimacy-keys.ini` | `cash_menu.rs`, `visf.cash_menu.*`; purses still in `intimacy-purses.ini` beside `intimacy-keys.ini`. Its panel buttons were fixed (RT / LT / A / B, PageUp / PageDown / Home / Backspace); now binds `cash_give`, `cash_take`, `cash_give_all`, `cash_close` and their `pad_` ones |
 
 `mods/addon-sdk`:
@@ -107,6 +108,14 @@ Tier-B features leave intimacy one at a time, each as its own library that links
   skips its other free-roam hotkeys and `mandy_sink::hook_control_update` switches the game's actions
   on those pad buttons off; lapses after 500 ms without a refresh, and at once when a scene or the
   name box starts).
+- `world` phone app (`intimacy/src/fappages/addon_app.rs`): one add-on's home screen tile on the
+  game's classifieds screens (lists, an article page with a prompt): `visf_addon_app_define_v1`,
+  `_app_page_v1`, `_app_row_v1`, `_app_show_v1`, `_app_poll_v1` (see `Docs/lucia-shift.md`).
+- `world` Lucia Shift services: `visf_addon_game_ms_v1`, `_club_at_v1`, `_club_name_v1`,
+  `_hide_ped_v1`, `_set_ped_pos_v1`, `_in_player_group_v1`, `_set_player_group_v1`,
+  `_restore_outfit_v1`, `_stage_start_v1` / `_stage_on_v1` / `_stage_stop_v1` / `_stage_tips_v1` /
+  `_stage_end_reason_v1` (see `Docs/lucia-shift.md`). `_claim_ped_v1` also takes the other
+  protagonist now.
 - `settings`: a `Table` of rows → the mod's own Mod Settings tab and `<mod>.ini` beside `mods.ini`.
   The `.ini` is re-read within a second of a save (also in game); a menu change rewrites it. On first
   start the values come from `mods.ini` under each row's old intimacy key (`mods_ini_key`), so
@@ -230,6 +239,7 @@ Each Windows DLL is its own PengVIn mod folder, so players still pick them one b
 | `ragdoll/` | `libragdoll.so` | `mods/ragdoll/` | `requires = ["bbc-mods"]` |
 | `witness/` | `libwitness.so` | `mods/witness/` (+ `mods/addon-sdk`) | `requires = ["bbc-mods"]` |
 | `sex-crowd/` | `libsex_crowd.so` | `mods/sex-crowd/` (+ `mods/addon-sdk`) | `requires = ["bbc-mods"]` |
+| `lucia-shift/` | `liblucia_shift.so` | `mods/lucia-shift/` (+ `mods/addon-sdk`) | `requires = ["bbc-mods"]` |
 | `car-wardrobe/` | `libcar_wardrobe.so` | `mods/car-wardrobe/` (copy of upstream's) | `requires = ["bbc-mods"]` |
 | `vi-body/` | `libvi_body.so` | `mods/vi-body/` | `requires = ["bbc-mods"]`; `build.rs` wraps `acosf` / `asinf` / `atan2f` (glibc) |
 
@@ -246,7 +256,7 @@ After each upstream merge, check that Linux still builds (a new direct Win32 cal
 wsl.exe -d Ubuntu -- bash -lc 'cd /mnt/d/CodeStuff/GTAVI-dev-mods/VISF && cargo check --manifest-path pengvin/Cargo.toml --target-dir /tmp/visf-linux-check'
 ```
 
-`VISF-packager-linux.ps1` builds all five and checks each `.so` (glibc version, `pengvin_mod_entry`, `mod.toml` library name).
+`VISF-packager-linux.ps1` builds all six and checks each `.so` (glibc version, `pengvin_mod_entry`, `mod.toml` library name).
 
 Known on Linux: two upstream intimacy tests use Windows paths and fail there (`sounds::tests::entry_paths_resolve_relative_to_the_sounds_folder`, `strangers_textures::tests::run_uses_only_the_launcher_target`); the packager runs the tests on Windows.
 

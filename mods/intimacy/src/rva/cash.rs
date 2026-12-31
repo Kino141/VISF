@@ -4,30 +4,39 @@
 use super::*;
 
 /// `ped`'s own spendable-cash inventory: only when the game gives that ped an inventory of its own
-/// (not the player's, not the local fallback) that holds single-player currency. `None` = the ped
-/// has no wallet the game keeps for it. Script thread, under `RVA_NATIVES_LOCK`.
-pub unsafe fn own_cash_inventory_locked(ped: usize) -> Option<usize> {
+/// (not the player's, not the local fallback) that holds single-player currency. `Err` = the ped
+/// has no wallet the game keeps for it, and says why (for the log). Script thread, under
+/// `RVA_NATIVES_LOCK`.
+pub unsafe fn own_cash_inventory_why_locked(ped: usize) -> Result<usize, String> {
     let b = base();
     if b == 0 || !is_valid_ptr(ped) {
-        return None;
+        return Err("no game base or bad ped pointer".to_owned());
     }
-    let handle = unsafe { rd::<u32>(ped + ENT_HANDLE_OFF)? };
+    let Some(handle) = (unsafe { rd::<u32>(ped + ENT_HANDLE_OFF) }) else {
+        return Err("ped handle unreadable".to_owned());
+    };
     let get_ped_inv: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + RVA_GET_PED_INVENTORY) };
     let inv = unsafe { get_ped_inv(handle) };
     if !is_valid_ptr(inv) {
-        return None;
+        return Err(format!("CInventory::GetPed(handle {handle:#x}) gave no inventory ({inv:#x})"));
     }
     let get_local_inv: unsafe extern "win64" fn() -> usize =
         unsafe { std::mem::transmute(b + RVA_GET_LOCAL_INVENTORY) };
     let local = unsafe { get_local_inv() };
     let player_inv = local_player_ped().and_then(|p| unsafe { get_ped_or_local_inventory_locked(p) });
-    if inv == local || Some(inv) == player_inv {
-        return None;
+    if inv == local {
+        return Err(format!("her inventory {inv:#x} is the local (player's) inventory"));
+    }
+    if Some(inv) == player_inv {
+        return Err(format!("her inventory {inv:#x} is the player ped's inventory"));
     }
     let is_sp_fn: unsafe extern "win64" fn(usize) -> u8 =
         unsafe { std::mem::transmute(b + RVA_IS_SP_CURRENCY_INV) };
-    (unsafe { is_sp_fn(inv) } != 0).then_some(inv)
+    if unsafe { is_sp_fn(inv) } == 0 {
+        return Err(format!("her inventory {inv:#x} holds no single-player cash"));
+    }
+    Ok(inv)
 }
 
 /// Spendable cash (`0x96F2_DE61`) in `inv`. Script thread, under `RVA_NATIVES_LOCK`.

@@ -49,6 +49,8 @@ pub mod flag {
     pub const FREE: u32 = 1 << 10;
     /// [`FREE`], but VISF may still hold her clothes.
     pub const FREE_ANY_OUTFIT: u32 = 1 << 11;
+    /// The stand-in Lucia the core spawned for an add-on ([`super::standin_request`]).
+    pub const STAND_IN: u32 = 1 << 12;
 }
 
 /// The core has every world service this SDK uses (an older `bbc_mods` lacks them).
@@ -359,4 +361,272 @@ pub fn toast(title: &str, body: &str, secs: f32) {
     if let Some(f) = core_fn!("visf_addon_toast_v1", extern "C" fn(*const u8, usize, *const u8, usize, f32)) {
         f(title.as_ptr(), title.len(), body.as_ptr(), body.len(), secs);
     }
+}
+
+// ---- A phone app (a home screen tile and the game's classifieds screens) ---------------------
+
+/// The core can host an add-on phone app (`visf_addon_app_*_v1`).
+pub fn app_available() -> bool {
+    [
+        c"visf_addon_app_define_v1",
+        c"visf_addon_app_page_v1",
+        c"visf_addon_app_row_v1",
+        c"visf_addon_app_show_v1",
+        c"visf_addon_app_poll_v1",
+    ]
+    .iter()
+    .all(|n| crate::core::sym(n).is_some())
+}
+
+/// [`AppRow::target`]: the row opens its own article page (with its prompt).
+pub const APP_DETAIL: u32 = u32::MAX;
+
+/// [`app_poll`] event kinds.
+pub mod app_event {
+    /// A row was picked: `[PICKED, page, row]`.
+    pub const PICKED: u32 = 1;
+    /// An article page's prompt was accepted (the app has left): `[PROMPT, page, row]`.
+    pub const PROMPT: u32 = 2;
+}
+
+/// One row of an app page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppRow {
+    pub title: String,
+    pub sub: String,
+    /// Its article page's text (`~n~` = new line).
+    pub body: String,
+    /// Its article page's prompt (empty = none).
+    pub prompt: String,
+    /// A `ttdb_ui` tiled texture id.
+    pub image: u64,
+    /// The page it opens, or [`APP_DETAIL`].
+    pub target: u32,
+}
+
+#[repr(C)]
+struct RawAppRow {
+    title: *const u8,
+    title_len: usize,
+    sub: *const u8,
+    sub_len: usize,
+    body: *const u8,
+    body_len: usize,
+    prompt: *const u8,
+    prompt_len: usize,
+    image: u64,
+    target: u32,
+}
+
+/// Declares the app once, before the phone is first opened: its tile id (unique), tile icon,
+/// name and the rows of each page (1..=4 pages, 40 rows in all). Row counts are fixed from then on.
+pub fn app_define(app_id: u32, icon: u64, name: &str, rows_per_page: &[u8]) -> bool {
+    core_fn!(
+        "visf_addon_app_define_v1",
+        unsafe extern "C" fn(u32, u64, *const u8, usize, *const u8, usize) -> bool
+    )
+    .is_some_and(|f| unsafe { f(app_id, icon, name.as_ptr(), name.len(), rows_per_page.as_ptr(), rows_per_page.len()) })
+}
+
+/// Page `page`'s heading (over its list) and back path text.
+pub fn app_page(page: usize, heading: &str, crumb: &str) -> bool {
+    core_fn!("visf_addon_app_page_v1", unsafe extern "C" fn(u32, *const u8, usize, *const u8, usize) -> bool)
+        .is_some_and(|f| unsafe { f(page as u32, heading.as_ptr(), heading.len(), crumb.as_ptr(), crumb.len()) })
+}
+
+/// Sets row `row` of page `page`.
+pub fn app_row(page: usize, row: usize, r: &AppRow) -> bool {
+    let raw = RawAppRow {
+        title: r.title.as_ptr(),
+        title_len: r.title.len(),
+        sub: r.sub.as_ptr(),
+        sub_len: r.sub.len(),
+        body: r.body.as_ptr(),
+        body_len: r.body.len(),
+        prompt: r.prompt.as_ptr(),
+        prompt_len: r.prompt.len(),
+        image: r.image,
+        target: r.target,
+    };
+    core_fn!("visf_addon_app_row_v1", unsafe extern "C" fn(u32, u32, *const RawAppRow) -> bool)
+        .is_some_and(|f| unsafe { f(page as u32, row as u32, &raw) })
+}
+
+/// Shows or hides the tile; `home` = the page the app opens on.
+pub fn app_show(visible: bool, home: usize) {
+    if let Some(f) = core_fn!("visf_addon_app_show_v1", extern "C" fn(bool, u32)) {
+        f(visible, home as u32);
+    }
+}
+
+/// The next app event `[kind, page, row]` ([`app_event`]).
+pub fn app_poll() -> Option<[u32; 3]> {
+    let f = core_fn!("visf_addon_app_poll_v1", unsafe extern "C" fn(*mut [u32; 3]) -> bool)?;
+    let mut out = [0u32; 3];
+    unsafe { f(&mut out) }.then_some(out)
+}
+
+// ---- Lucia Shift (`lucia_shift.dll`) ---------------------------------------------------------
+
+/// The core has the Lucia Shift services (`visf_addon_stage_start_v1`, ...).
+pub fn shift_available() -> bool {
+    [
+        c"visf_addon_game_ms_v1",
+        c"visf_addon_club_at_v1",
+        c"visf_addon_club_name_v1",
+        c"visf_addon_hide_ped_v1",
+        c"visf_addon_set_ped_pos_v1",
+        c"visf_addon_in_player_group_v1",
+        c"visf_addon_set_player_group_v1",
+        c"visf_addon_restore_outfit_v1",
+        c"visf_addon_stage_start_v1",
+        c"visf_addon_stage_on_v1",
+        c"visf_addon_stage_stop_v1",
+        c"visf_addon_stage_tips_v1",
+        c"visf_addon_stage_end_reason_v1",
+    ]
+    .iter()
+    .all(|n| crate::core::sym(n).is_some())
+}
+
+/// The game clock in ms: stops while the game is paused, wraps at `u32::MAX`.
+pub fn game_ms() -> Option<u32> {
+    let f = core_fn!("visf_addon_game_ms_v1", unsafe extern "C" fn(*mut u32) -> bool)?;
+    let mut ms = 0u32;
+    unsafe { f(&mut ms) }.then_some(ms)
+}
+
+/// The supported strip club `pos` is inside (an index for [`club_name`]).
+pub fn club_at(pos: Vec3) -> Option<usize> {
+    let f = core_fn!("visf_addon_club_at_v1", unsafe extern "C" fn(*const [f32; 3]) -> i32)?;
+    let p = pos.arr();
+    let i = unsafe { f(&p) };
+    (i >= 0).then_some(i as usize)
+}
+
+/// The name of club `idx`, `None` past the last one.
+pub fn club_name(idx: usize) -> Option<String> {
+    let f = core_fn!("visf_addon_club_name_v1", unsafe extern "C" fn(u32, *mut u8, usize) -> usize)?;
+    let mut buf = vec![0u8; 64];
+    let n = unsafe { f(idx as u32, buf.as_mut_ptr(), buf.len()) };
+    if n == 0 {
+        return None;
+    }
+    if n > buf.len() {
+        buf.resize(n, 0);
+        if unsafe { f(idx as u32, buf.as_mut_ptr(), buf.len()) } != n {
+            return None;
+        }
+    }
+    buf.truncate(n);
+    String::from_utf8(buf).ok()
+}
+
+/// Hides a [`claim`]ed ped (invisible, frozen, no collision) or shows it again.
+pub fn hide_ped(ped: usize, hide: bool) -> bool {
+    core_fn!("visf_addon_hide_ped_v1", extern "C" fn(usize, bool) -> bool).is_some_and(|f| f(ped, hide))
+}
+
+/// Puts a [`claim`]ed ped at `pos` facing `yaw_rad`.
+pub fn set_ped_pos(ped: usize, pos: Vec3, yaw_rad: f32) -> bool {
+    type F = unsafe extern "C" fn(usize, *const [f32; 3], f32) -> bool;
+    let Some(f) = core_fn!("visf_addon_set_ped_pos_v1", F) else { return false };
+    let p = pos.arr();
+    unsafe { f(ped, &p, yaw_rad) }
+}
+
+/// `ped` is in the player's group (`None` = unknown).
+pub fn in_player_group(ped: usize) -> Option<bool> {
+    let v = core_fn!("visf_addon_in_player_group_v1", extern "C" fn(usize) -> i32).map_or(-1, |f| f(ped));
+    (v >= 0).then_some(v == 1)
+}
+
+/// A [`claim`]ed ped joins (`join`) or leaves the player's group.
+pub fn set_player_group(ped: usize, join: bool) -> bool {
+    core_fn!("visf_addon_set_player_group_v1", extern "C" fn(usize, bool) -> bool).is_some_and(|f| f(ped, join))
+}
+
+/// Puts a [`claim`]ed ped's own outfit back on.
+pub fn restore_outfit(ped: usize) -> bool {
+    core_fn!("visf_addon_restore_outfit_v1", extern "C" fn(usize) -> bool).is_some_and(|f| f(ped))
+}
+
+/// [`stage_start`] results.
+pub mod stage_start_result {
+    pub const STARTED: i32 = 1;
+    pub const NOT_YET: i32 = 0;
+    pub const REFUSED: i32 = -1;
+}
+
+/// [`stage_end_reason`] codes.
+pub mod stage_end {
+    pub const NONE: u32 = 0;
+    pub const LEFT_CLUB: u32 = 1;
+    pub const STOPPED: u32 = 2;
+    pub const OTHER: u32 = 3;
+}
+
+/// Starts Lucia's stage show in shift mode (a [`claim`]ed, shown `lucia`; club `venue`; Jason in
+/// it). [`stage_start_result`].
+pub fn stage_start(lucia: usize, venue: usize) -> i32 {
+    core_fn!("visf_addon_stage_start_v1", extern "C" fn(usize, u32) -> i32)
+        .map_or(stage_start_result::REFUSED, |f| f(lucia, venue as u32))
+}
+
+/// A shift stage show is on.
+pub fn stage_on() -> bool {
+    core_fn!("visf_addon_stage_on_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+}
+
+/// The core can spawn a stand-in Lucia (`visf_addon_standin_request_v1`).
+pub fn standin_available() -> bool {
+    [c"visf_addon_standin_request_v1", c"visf_addon_standin_release_v1"].iter().all(|n| crate::core::sym(n).is_some())
+}
+
+/// [`standin_request`] while she is not there yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandIn {
+    /// Her ped: claimed for this add-on, [`flag::STAND_IN`].
+    Ready(usize),
+    /// Her model or look is still loading: ask again next frame.
+    Loading,
+    /// Failed, or not allowed now (not Jason, the game's own Lucia is loaded): ask again later.
+    Failed,
+}
+
+/// Asks the core for a stand-in Lucia at `pos` facing `yaw_rad`, when the game has none of its
+/// own loaded. Call each frame until [`StandIn::Ready`]; after that it gives the same ped.
+pub fn standin_request(pos: Vec3, yaw_rad: f32) -> StandIn {
+    type F = unsafe extern "C" fn(*const [f32; 3], f32) -> i64;
+    let Some(f) = core_fn!("visf_addon_standin_request_v1", F) else { return StandIn::Failed };
+    let p = pos.arr();
+    match unsafe { f(&p, yaw_rad) } {
+        0 => StandIn::Loading,
+        v if v > 0 => StandIn::Ready(v as usize),
+        _ => StandIn::Failed,
+    }
+}
+
+/// Deletes the stand-in Lucia (stops loading one).
+pub fn standin_release() {
+    if let Some(f) = core_fn!("visf_addon_standin_release_v1", extern "C" fn()) {
+        f();
+    }
+}
+
+/// Ends the shift stage show now (Lucia stays where she is).
+pub fn stage_stop() {
+    if let Some(f) = core_fn!("visf_addon_stage_stop_v1", extern "C" fn()) {
+        f();
+    }
+}
+
+/// Tip dollars from the shift show since the last call.
+pub fn stage_tips() -> u32 {
+    core_fn!("visf_addon_stage_tips_v1", extern "C" fn() -> u32).map_or(0, |f| f())
+}
+
+/// Why the last shift show ended ([`stage_end`]); reading clears it.
+pub fn stage_end_reason() -> u32 {
+    core_fn!("visf_addon_stage_end_reason_v1", extern "C" fn() -> u32).map_or(stage_end::NONE, |f| f())
 }

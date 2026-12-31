@@ -307,6 +307,229 @@ pub extern "C" fn visf_addon_menu_capture_v1(on: bool) {
     intimacy::addon_api::menu_capture(on);
 }
 
+// ---- Lucia Shift (`lucia_shift.dll`); script frame only. ---------------------------------------
+
+/// The game clock in ms (stops while paused; wraps at `u32::MAX`) to `out`.
+///
+/// # Safety
+/// `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_game_ms_v1(out: *mut u32) -> bool {
+    match intimacy::addon_api::game_ms() {
+        Some(ms) if !out.is_null() => {
+            unsafe { *out = ms };
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The strip club `pos` is inside (index for `visf_addon_club_name_v1`), or -1.
+///
+/// # Safety
+/// `pos` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_club_at_v1(pos: *const [f32; 3]) -> i32 {
+    addon_vec(pos).and_then(intimacy::addon_api::club_at).map_or(-1, |i| i as i32)
+}
+
+/// The name of club `idx` (UTF-8) to `buf`; its length (over `cap` = size query), 0 = no such club.
+/// Any thread.
+///
+/// # Safety
+/// `buf` null or writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_club_name_v1(idx: u32, buf: *mut u8, cap: usize) -> usize {
+    let Some(name) = intimacy::addon_api::club_name(idx as usize) else { return 0 };
+    if !buf.is_null() && name.len() <= cap {
+        unsafe { std::ptr::copy_nonoverlapping(name.as_ptr(), buf, name.len()) };
+    }
+    name.len()
+}
+
+/// Hides a claimed ped (invisible, frozen, no collision) or shows it again.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_hide_ped_v1(ped: usize, hide: bool) -> bool {
+    intimacy::addon_api::hide_ped(ped, hide)
+}
+
+/// Puts a claimed ped at `pos` facing `yaw_rad`.
+///
+/// # Safety
+/// `pos` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_set_ped_pos_v1(ped: usize, pos: *const [f32; 3], yaw_rad: f32) -> bool {
+    addon_vec(pos).is_some_and(|p| intimacy::addon_api::set_ped_pos(ped, p, yaw_rad))
+}
+
+/// 1 = `ped` is in the player's group, 0 = not, -1 = unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_in_player_group_v1(ped: usize) -> i32 {
+    intimacy::addon_api::in_player_group(ped)
+}
+
+/// A claimed ped joins (`join`) or leaves the player's group.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_set_player_group_v1(ped: usize, join: bool) -> bool {
+    intimacy::addon_api::set_player_group(ped, join)
+}
+
+/// Puts a claimed ped's own outfit back on.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_restore_outfit_v1(ped: usize) -> bool {
+    intimacy::addon_api::restore_outfit(ped)
+}
+
+/// Starts Lucia's stage show in shift mode (claimed `lucia`, club `venue`, Jason in it):
+/// 1 started, 0 not yet, -1 refused.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_start_v1(lucia: usize, venue: u32) -> i32 {
+    intimacy::addon_api::stage_start(lucia, venue as usize)
+}
+
+/// A shift stage show is on.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_on_v1() -> bool {
+    intimacy::addon_api::stage_on()
+}
+
+/// Asks for the stand-in Lucia at `pos` facing `yaw_rad` (call each frame until she is there): her
+/// ped, 0 = still loading, -1 = failed or not allowed now (ask again later).
+///
+/// # Safety
+/// `pos` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_standin_request_v1(pos: *const [f32; 3], yaw_rad: f32) -> i64 {
+    addon_vec(pos).map_or(-1, |p| intimacy::addon_api::standin_request(p, yaw_rad))
+}
+
+/// Deletes the stand-in Lucia (stops loading one).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_standin_release_v1() {
+    intimacy::addon_api::standin_release();
+}
+
+/// Ends the shift stage show now.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_stop_v1() {
+    intimacy::addon_api::stage_stop();
+}
+
+/// Tip dollars from the shift show since the last call.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_tips_v1() -> u32 {
+    intimacy::addon_api::stage_tips()
+}
+
+/// Why the last shift show ended (0 none yet, 1 Jason left the club, 2 Jason stopped her,
+/// 3 other); reading clears it.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_stage_end_reason_v1() -> u32 {
+    intimacy::addon_api::stage_end_reason()
+}
+
+// ---- An add-on's phone app (a home screen tile and the classifieds screens); any thread. ------
+
+/// One row for [`visf_addon_app_row_v1`]. Texts are UTF-8 (`ptr` null = empty).
+#[repr(C)]
+pub struct VisfAppRowV1 {
+    pub title: *const u8,
+    pub title_len: usize,
+    pub sub: *const u8,
+    pub sub_len: usize,
+    /// The text of the row's article page.
+    pub body: *const u8,
+    pub body_len: usize,
+    /// The article page's prompt (empty = none).
+    pub prompt: *const u8,
+    pub prompt_len: usize,
+    /// A `ttdb_ui` tiled texture id.
+    pub image: u64,
+    /// The page the row opens, or `u32::MAX` = its own article page.
+    pub target: u32,
+}
+
+/// Declares the app (once, before the phone is first opened): tile id, tile icon (a `ttdb_ui`
+/// tiled texture id), name, and `pages` row counts at `counts` (1..=4 pages, 40 rows in all).
+///
+/// # Safety
+/// `name` readable for `name_len` bytes, `counts` for `pages`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_app_define_v1(
+    app_id: u32,
+    icon: u64,
+    name: *const u8,
+    name_len: usize,
+    counts: *const u8,
+    pages: usize,
+) -> bool {
+    let Some(name) = addon_str(name, name_len) else { return false };
+    if counts.is_null() || pages == 0 || pages > 16 {
+        return false;
+    }
+    let counts = unsafe { std::slice::from_raw_parts(counts, pages) };
+    intimacy::addon_api::app_define(app_id, icon, name, counts)
+}
+
+/// Page `page`'s heading and back path text.
+///
+/// # Safety
+/// Each text readable for its length (or null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_app_page_v1(
+    page: u32,
+    heading: *const u8,
+    heading_len: usize,
+    crumb: *const u8,
+    crumb_len: usize,
+) -> bool {
+    let h = addon_str(heading, heading_len).unwrap_or("");
+    let c = addon_str(crumb, crumb_len).unwrap_or("");
+    intimacy::addon_api::app_page(page as usize, h, c)
+}
+
+/// Row `row` of page `page`.
+///
+/// # Safety
+/// `r` readable; each of its texts readable for its length (or null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_app_row_v1(page: u32, row: u32, r: *const VisfAppRowV1) -> bool {
+    let Some(r) = (unsafe { r.as_ref() }) else { return false };
+    let s = |p, n| addon_str(p, n).unwrap_or("");
+    intimacy::addon_api::app_row(
+        page as usize,
+        row as usize,
+        s(r.title, r.title_len),
+        s(r.sub, r.sub_len),
+        s(r.body, r.body_len),
+        s(r.prompt, r.prompt_len),
+        r.image,
+        r.target,
+    )
+}
+
+/// Shows (`visible`) or hides the tile; `home` = the page the app opens on.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_app_show_v1(visible: bool, home: u32) {
+    intimacy::addon_api::app_show(visible, home as usize);
+}
+
+/// The next app event to `out`: `[kind, page, row]` (1 = row picked, 2 = prompt accepted, the
+/// app has left). `false` = none.
+///
+/// # Safety
+/// `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_app_poll_v1(out: *mut [u32; 3]) -> bool {
+    match intimacy::addon_api::app_poll() {
+        Some(e) if !out.is_null() => {
+            unsafe { *out = e };
+            true
+        }
+        _ => false,
+    }
+}
+
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`), UTF-8, to `buf`.
 /// Returns its length (over `cap` = size query, nothing written). Any thread.
 ///

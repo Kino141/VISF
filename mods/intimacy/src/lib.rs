@@ -160,6 +160,8 @@ mod rewards;
 mod fork_settings;
 // KINOS: Lucia's stage show while playing Jason. See `lucia_stage.rs`.
 mod lucia_stage;
+// KINOS: a stand-in Lucia an add-on can have spawned (Lucia Shift). See `lucia_standin.rs`.
+mod lucia_standin;
 // KINOS: services for the fork's add-on DLLs (`mods\ragdoll.dll`). See `addon_api.rs`.
 pub mod addon_api;
 // KINOS: hold LT and look at a thing (stage pole, the other lead). See `look_target.rs`.
@@ -1971,7 +1973,7 @@ fn tick_frame() {
     }
     if fappages_book_visible || pester_match_visible {
         let prompt_fired = prompt::poll_phone_book_triggered();
-        let any_held = phone_held || (fappages::siren::open() && keys.held(0x01));
+        let any_held = phone_held || ((fappages::siren::open() || fappages::addon_app::open()) && keys.held(0x01));
         let any_pressed = pad.pressed(gamepad::BTN_A)
             || pad.pressed(gamepad::BTN_Y)
             || keys.pressed(VK_RETURN as i32)
