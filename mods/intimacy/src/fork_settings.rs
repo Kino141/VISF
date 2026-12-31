@@ -205,28 +205,6 @@ pub(super) fn register_ini_pickers() {
     });
 }
 
-/// The Lucia Shift add-on's open bind (`lucia_shift.dll`); its panel uses the Cash Menu panel buttons.
-pub(super) fn register_shift_menu() {
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.pad_shift_menu",
-        label: "Pad: Lucia Shift Menu",
-        help: "Controller button for the Lucia Shift panel (lucia_shift.dll): playing Jason with Lucia close by, hold it to send her to work a strip club shift (pick the club and hours with the Pad: Cash Menu buttons). While she works, hold it anywhere to see her shift or call her back. Opens only with no LB/RB/LT/RT held (numbers: Mod Settings > Lucia Shift).",
-        values: || keybinds::pad_choice_values(keybinds::PadAction::ShiftMenu),
-        get: || keybinds::pad_choice_get(keybinds::PadAction::ShiftMenu),
-        set: |i| keybinds::pad_choice_set(keybinds::PadAction::ShiftMenu, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_shift_menu",
-        label: "KB+M: Lucia Shift Menu",
-        help: "KB+M key for the Lucia Shift panel (lucia_shift.dll): send Lucia to work a strip club shift, or see her shift and call her back (numbers: Mod Settings > Lucia Shift).",
-        values: || keybinds::choice_values(keybinds::Action::ShiftMenu),
-        get: || keybinds::choice_get(keybinds::Action::ShiftMenu),
-        set: |i| keybinds::choice_set(keybinds::Action::ShiftMenu, i),
-    });
-}
-
 /// The Cash Menu add-on's panel buttons (`cash_menu.dll`; read only while its panel is open).
 pub(super) fn register_cash_menu_buttons() {
     use keybinds::{Action, PadAction};

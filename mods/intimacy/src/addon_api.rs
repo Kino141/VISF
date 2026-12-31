@@ -576,17 +576,6 @@ pub fn menu_capture(on: bool) {
     crate::addon_menu::set_capture(on);
 }
 
-/// Add-on `who` (`addon_menu::owner`) opens (`on`) or keeps open its panel, or closes it.
-/// `false` = another add-on's panel is open (opening refused).
-pub fn menu_capture_as(who: u32, on: bool) -> bool {
-    crate::addon_menu::set_capture_as(who, on)
-}
-
-/// Whose panel is open now (`addon_menu::owner`, 0 = none).
-pub fn menu_captured_by() -> u32 {
-    crate::addon_menu::captured_by()
-}
-
 // ---------------------------------------------------------------------------------------------
 // Lucia Shift (`lucia_shift.dll`). Script frame only (natives lock held).
 
@@ -713,6 +702,35 @@ pub fn stage_tips() -> u32 {
 /// Why the last shift show ended (`lucia_stage::shift_end`; 0 = it has not); reading clears it.
 pub fn stage_end_reason() -> u32 {
     crate::lucia_stage::shift_end_reason()
+}
+
+// ---------------------------------------------------------------------------------------------
+// An add-on's phone app (`fappages/addon_app.rs`). Any thread.
+
+/// Declares the app: tile id, tile icon, name, rows per page (see `addon_app::define`).
+pub fn app_define(app_id: u32, icon: u64, name: &str, counts: &[u8]) -> bool {
+    crate::fappages::addon_app::define(app_id, icon, name, counts)
+}
+
+/// A page's heading and back path text.
+pub fn app_page(page: usize, heading: &str, crumb: &str) -> bool {
+    crate::fappages::addon_app::set_page(page, heading, crumb)
+}
+
+/// A row's texts, prompt, image and target (a page, or `u32::MAX` = its article page).
+#[allow(clippy::too_many_arguments)]
+pub fn app_row(page: usize, row: usize, title: &str, sub: &str, body: &str, prompt: &str, image: u64, target: u32) -> bool {
+    crate::fappages::addon_app::set_row(page, row, title, sub, body, prompt, image, target)
+}
+
+/// Shows or hides the tile, and the page the app opens on.
+pub fn app_show(visible: bool, home: usize) {
+    crate::fappages::addon_app::show(visible, home);
+}
+
+/// The next app event `[kind, page, row]` (1 = row picked, 2 = prompt accepted).
+pub fn app_poll() -> Option<[u32; 3]> {
+    crate::fappages::addon_app::poll()
 }
 
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`). Any thread.

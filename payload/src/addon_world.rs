@@ -307,19 +307,6 @@ pub extern "C" fn visf_addon_menu_capture_v1(on: bool) {
     intimacy::addon_api::menu_capture(on);
 }
 
-/// Add-on `who` (1 = Cash Menu, 2 = Lucia Shift) opens (`on`) or keeps open its panel, or closes
-/// it. `false` = another add-on's panel is open (opening refused). Any thread.
-#[unsafe(no_mangle)]
-pub extern "C" fn visf_addon_menu_capture_as_v1(who: u32, on: bool) -> bool {
-    intimacy::addon_api::menu_capture_as(who, on)
-}
-
-/// Whose panel is open now (0 = none, 1 = Cash Menu, 2 = Lucia Shift). Any thread.
-#[unsafe(no_mangle)]
-pub extern "C" fn visf_addon_menu_captured_by_v1() -> u32 {
-    intimacy::addon_api::menu_captured_by()
-}
-
 // ---- Lucia Shift (`lucia_shift.dll`); script frame only. ---------------------------------------
 
 /// The game clock in ms (stops while paused; wraps at `u32::MAX`) to `out`.
@@ -423,6 +410,108 @@ pub extern "C" fn visf_addon_stage_tips_v1() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn visf_addon_stage_end_reason_v1() -> u32 {
     intimacy::addon_api::stage_end_reason()
+}
+
+// ---- An add-on's phone app (a home screen tile and the classifieds screens); any thread. ------
+
+/// One row for [`visf_addon_app_row_v1`]. Texts are UTF-8 (`ptr` null = empty).
+#[repr(C)]
+pub struct VisfAppRowV1 {
+    pub title: *const u8,
+    pub title_len: usize,
+    pub sub: *const u8,
+    pub sub_len: usize,
+    /// The text of the row's article page.
+    pub body: *const u8,
+    pub body_len: usize,
+    /// The article page's prompt (empty = none).
+    pub prompt: *const u8,
+    pub prompt_len: usize,
+    /// A `ttdb_ui` tiled texture id.
+    pub image: u64,
+    /// The page the row opens, or `u32::MAX` = its own article page.
+    pub target: u32,
+}
+
+/// Declares the app (once, before the phone is first opened): tile id, tile icon (a `ttdb_ui`
+/// tiled texture id), name, and `pages` row counts at `counts` (1..=4 pages, 40 rows in all).
+///
+/// # Safety
+/// `name` readable for `name_len` bytes, `counts` for `pages`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_app_define_v1(
+    app_id: u32,
+    icon: u64,
+    name: *const u8,
+    name_len: usize,
+    counts: *const u8,
+    pages: usize,
+) -> bool {
+    let Some(name) = addon_str(name, name_len) else { return false };
+    if counts.is_null() || pages == 0 || pages > 16 {
+        return false;
+    }
+    let counts = unsafe { std::slice::from_raw_parts(counts, pages) };
+    intimacy::addon_api::app_define(app_id, icon, name, counts)
+}
+
+/// Page `page`'s heading and back path text.
+///
+/// # Safety
+/// Each text readable for its length (or null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_app_page_v1(
+    page: u32,
+    heading: *const u8,
+    heading_len: usize,
+    crumb: *const u8,
+    crumb_len: usize,
+) -> bool {
+    let h = addon_str(heading, heading_len).unwrap_or("");
+    let c = addon_str(crumb, crumb_len).unwrap_or("");
+    intimacy::addon_api::app_page(page as usize, h, c)
+}
+
+/// Row `row` of page `page`.
+///
+/// # Safety
+/// `r` readable; each of its texts readable for its length (or null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_app_row_v1(page: u32, row: u32, r: *const VisfAppRowV1) -> bool {
+    let Some(r) = (unsafe { r.as_ref() }) else { return false };
+    let s = |p, n| addon_str(p, n).unwrap_or("");
+    intimacy::addon_api::app_row(
+        page as usize,
+        row as usize,
+        s(r.title, r.title_len),
+        s(r.sub, r.sub_len),
+        s(r.body, r.body_len),
+        s(r.prompt, r.prompt_len),
+        r.image,
+        r.target,
+    )
+}
+
+/// Shows (`visible`) or hides the tile; `home` = the page the app opens on.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_app_show_v1(visible: bool, home: u32) {
+    intimacy::addon_api::app_show(visible, home as usize);
+}
+
+/// The next app event to `out`: `[kind, page, row]` (1 = row picked, 2 = prompt accepted, the
+/// app has left). `false` = none.
+///
+/// # Safety
+/// `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_app_poll_v1(out: *mut [u32; 3]) -> bool {
+    match intimacy::addon_api::app_poll() {
+        Some(e) if !out.is_null() => {
+            unsafe { *out = e };
+            true
+        }
+        _ => false,
+    }
 }
 
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`), UTF-8, to `buf`.

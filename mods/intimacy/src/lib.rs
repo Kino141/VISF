@@ -1971,7 +1971,7 @@ fn tick_frame() {
     }
     if fappages_book_visible || pester_match_visible {
         let prompt_fired = prompt::poll_phone_book_triggered();
-        let any_held = phone_held || (fappages::siren::open() && keys.held(0x01));
+        let any_held = phone_held || ((fappages::siren::open() || fappages::addon_app::open()) && keys.held(0x01));
         let any_pressed = pad.pressed(gamepad::BTN_A)
             || pad.pressed(gamepad::BTN_Y)
             || keys.pressed(VK_RETURN as i32)
@@ -2280,8 +2280,7 @@ fn tick_frame() {
             return;
         }
 
-        // An add-on menu (the Cash Menu, `cash_menu.dll`; Lucia Shift, `lucia_shift.dll`): its binds
-        // reach only it while open.
+        // An add-on menu (the Cash Menu, `cash_menu.dll`): its binds reach only it while open.
         if addon_menu::frame(now, &binds, &pad, &keys, foreground, game_paused, freeroam_mods, &freeroam_kb_mods) {
             mute_dualsense_outputs();
             return;
@@ -3460,7 +3459,6 @@ fn register_switches() {
     });
     fork_settings::register_kb_arrange_cash();
     fork_settings::register_cash_menu_buttons();
-    fork_settings::register_shift_menu();
     fork_settings::register_ini_pickers(); // KINOS
     register_choice(Choice {
         group: "Intimacy",

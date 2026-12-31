@@ -1,13 +1,15 @@
 //! `lucia_shift.dll` / `liblucia_shift.so` (Kino141 fork): playing Jason, send Lucia to work a
-//! strip club shift for a set number of in-game hours.
+//! strip club shift for a set number of in-game hours, from his phone.
 //!
-//! - **Sending her:** with Lucia close by, hold `pad_shift_menu` (D-pad Left) for "Hold to Open",
-//!   or tap `shift_menu` (Ctrl+F11). The bottom-centre panel picks the club (The Jack of Hearts,
-//!   Delights Cabaret, NINE1NINE), then the hours. The panel uses the Cash Menu panel binds:
-//!   `pad_cash_give` / `pad_cash_take` (RT / LT) change, `pad_cash_give_all` (A) next / send,
-//!   `pad_cash_close` (B) back / close.
-//! - **She leaves:** she jogs away from Jason and is hidden (invisible, frozen, no collision) once
-//!   out of sight. Sent from inside her club, she goes straight to the stage.
+//! - **The app:** a *Lucia Shift* tile on Jason's phone home screen (core: `fappages/addon_app.rs`,
+//!   the game's own classifieds screens). Pick the club (The Jack of Hearts, Delights Cabaret,
+//!   NINE1NINE), then the hours; the hours page opens a page with the expected pay and the
+//!   **Send Lucia** prompt. While she works, the app opens on her shift (hours done, earned) with
+//!   a **Call Lucia back** prompt. The phone's own buttons; no binds of its own.
+//! - **She leaves:** from anywhere. Close by (*Walk-Out Radius*), she jogs away from Jason and is
+//!   hidden (invisible, frozen, no collision) once out of sight; anywhere else she is hidden where
+//!   she is. When the game has not loaded her at all, her shift runs without her and she is
+//!   hidden as soon as she shows up.
 //! - **While she works:** in-game hours are counted from the game clock (*Real Minutes per Hour*,
 //!   stops while paused; sleeping or skipping time does not count). Each finished hour pays *Pay
 //!   per Hour* with a random *Pay Deviation* into her own wallet, up to *Wallet Cap*. Reaching the
@@ -17,18 +19,17 @@
 //!   Delights Cabaret when its dancer is in, the sky stage at NINE1NINE) in her stage lingerie,
 //!   through intimacy's stage show in shift mode: its tips go to her wallet too. When Jason
 //!   leaves she is hidden there again; *Stop Lucia* on the stage ends her shift.
-//! - **Coming back:** when the hours are done (or Jason calls her back from the panel) she is
-//!   shown out of Jason's sight behind him, dressed in her own clothes, and runs to him.
+//! - **Coming back:** when the hours are done (or Jason calls her back) she is shown out of
+//!   Jason's sight behind him, dressed in her own clothes, and runs to him.
 //!
-//! Every button is a bind in `intimacy-keys.ini` (Mod Settings > Controls). Settings: Mod Settings
-//! > Lucia Shift, `lucia-shift.ini` beside `mods.ini`. Delete the library and nothing of it is left.
+//! Settings: Mod Settings > Lucia Shift, `lucia-shift.ini` beside `mods.ini`. Delete the library
+//! and nothing of it is left.
 
-use std::ffi::CString;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use addon_sdk::settings::{self, Kind, Row, Table};
-use addon_sdk::world::{self, flag, menu_bit, menu_owner, stage_end, stage_start_result};
+use addon_sdk::world::{self, APP_DETAIL, AppRow, app_event, flag, stage_end, stage_start_result};
 use addon_sdk::{Vec3, core, now_ms};
 
 // ---- Settings --------------------------------------------------------------------------------
@@ -36,26 +37,23 @@ use addon_sdk::{Vec3, core, now_ms};
 const ENABLED: usize = 0;
 const PAY_PER_HOUR: usize = 1;
 const DEVIATION_PCT: usize = 2;
-const DEFAULT_HOURS: usize = 3;
-const MAX_HOURS: usize = 4;
-const MINUTES_PER_HOUR: usize = 5;
-const WALLET_CAP: usize = 6;
-const OPEN_HOLD_MS: usize = 7;
-const RADIUS_M: usize = 8;
-const HIDE_M: usize = 9;
-const CLOSE_S: usize = 10;
+const MAX_HOURS: usize = 3;
+const MINUTES_PER_HOUR: usize = 4;
+const WALLET_CAP: usize = 5;
+const RADIUS_M: usize = 6;
+const HIDE_M: usize = 7;
 
 static TABLE: Table = Table {
     tab: "Lucia Shift",
     file: "lucia-shift.ini",
     section: "lucia_shift",
-    title: "Lucia Shift (lucia_shift.dll): Jason sends Lucia to work a strip club shift.",
+    title: "Lucia Shift (lucia_shift.dll): Jason sends Lucia to work a strip club shift from his phone.",
     rows: &[
         Row {
             key: "enabled",
             mods_ini_key: "visf.lucia_shift.enabled",
             label: "Lucia Shift",
-            help: "Playing Jason, hold D-pad Left (Ctrl+F11) near Lucia to send her to work a strip club shift. Buttons: Mod Settings > Controls.",
+            help: "Playing Jason, open the Lucia Shift app on his phone to send Lucia to work a strip club shift, see her shift, or call her back.",
             kind: Kind::Switch { default: true },
         },
         Row {
@@ -73,17 +71,10 @@ static TABLE: Table = Table {
             kind: Kind::Slider { min: 0, max: 50, step: 1, suffix: " %", default: 15 },
         },
         Row {
-            key: "default_hours",
-            mods_ini_key: "visf.lucia_shift.default_hours",
-            label: "Default Shift Hours",
-            help: "The hours the panel starts at.",
-            kind: Kind::Slider { min: 1, max: 24, step: 1, suffix: " h", default: 3 },
-        },
-        Row {
             key: "max_hours",
             mods_ini_key: "visf.lucia_shift.max_hours",
             label: "Longest Shift",
-            help: "The most hours the panel offers.",
+            help: "The most hours the app offers (1 to this). A change shows in the app after the game is restarted.",
             kind: Kind::Slider { min: 1, max: 24, step: 1, suffix: " h", default: 8 },
         },
         Row {
@@ -101,32 +92,18 @@ static TABLE: Table = Table {
             kind: Kind::Slider { min: 1_000, max: 200_000, step: 500, suffix: " $", default: 20_000 },
         },
         Row {
-            key: "open_hold_ms",
-            mods_ini_key: "visf.lucia_shift.open_hold_ms",
-            label: "Hold to Open",
-            help: "Hold the pad open button this long to open the panel; a tap is left to the game (the keyboard key opens on a tap).",
-            kind: Kind::Slider { min: 200, max: 2_000, step: 50, suffix: " ms", default: 500 },
-        },
-        Row {
             key: "radius_meters",
             mods_ini_key: "visf.lucia_shift.radius_meters",
-            label: "Send Radius",
-            help: "Lucia must be this close to send her.",
-            kind: Kind::Slider { min: 2, max: 25, step: 1, suffix: " m", default: 6 },
+            label: "Walk-Out Radius",
+            help: "Sent while she is this close to Jason, she walks out of sight first; farther away she just goes.",
+            kind: Kind::Slider { min: 2, max: 50, step: 1, suffix: " m", default: 15 },
         },
         Row {
             key: "hide_meters",
             mods_ini_key: "visf.lucia_shift.hide_meters",
             label: "Hide Distance",
-            help: "Leaving, she is hidden this far from Jason (sooner once a wall is between them).",
+            help: "Walking out, she is hidden this far from Jason (sooner once a wall is between them).",
             kind: Kind::Slider { min: 10, max: 100, step: 1, suffix: " m", default: 30 },
-        },
-        Row {
-            key: "close_seconds",
-            mods_ini_key: "visf.lucia_shift.close_seconds",
-            label: "Close After",
-            help: "The panel closes by itself after this long without input.",
-            kind: Kind::Slider { min: 3, max: 600, step: 1, suffix: " s", default: 30 },
         },
     ],
 };
@@ -136,30 +113,23 @@ struct Tuning {
     enabled: bool,
     pay_per_hour: u32,
     deviation: f32,
-    default_hours: u32,
     max_hours: u32,
     hour_ms: u64,
     wallet_cap: i64,
-    open_hold_ms: u64,
     radius_m: f32,
     hide_m: f32,
-    close_ms: u64,
 }
 
 fn tuning() -> Tuning {
-    let max_hours = settings::get(MAX_HOURS).max(1) as u32;
     Tuning {
         enabled: settings::on(ENABLED),
         pay_per_hour: settings::get(PAY_PER_HOUR).max(0) as u32,
         deviation: settings::get(DEVIATION_PCT).clamp(0, 100) as f32 / 100.0,
-        default_hours: (settings::get(DEFAULT_HOURS).max(1) as u32).min(max_hours),
-        max_hours,
+        max_hours: settings::get(MAX_HOURS).clamp(1, 24) as u32,
         hour_ms: settings::get(MINUTES_PER_HOUR).max(1) as u64 * 60_000,
         wallet_cap: i64::from(settings::get(WALLET_CAP).max(0)),
-        open_hold_ms: settings::get(OPEN_HOLD_MS).max(0) as u64,
         radius_m: settings::get(RADIUS_M) as f32,
         hide_m: settings::get(HIDE_M) as f32,
-        close_ms: settings::get(CLOSE_S).max(1) as u64 * 1_000,
     }
 }
 
@@ -261,263 +231,151 @@ fn behind(jason: Vec3, fwd: Vec3, dist: f32) -> Vec3 {
     Vec3::new(jason.x - fx * dist, jason.y - fy * dist, jason.z + 0.5)
 }
 
-// ---- Menu ------------------------------------------------------------------------------------
+// ---- The phone app -----------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    Club,
-    Hours,
-    /// A shift is on: what she is doing; A calls her back.
-    Status,
+/// The tile id (`LSFT`), apart from the game's and the other apps'.
+const APP_ID: u32 = 0x4C53_4654;
+/// Lucia's contact picture (`CONTACT_LUCIA`, stock `ttdb_ui`): the tile icon until it gets its own.
+const ICON_LUCIA: u64 = 0x36EE_9397_EF89_C669;
+/// A stage dancer card from each club (`GRID_SML_P_CARD_DANCE_J/D/N_*`, stock `ttdb_ui`), in
+/// the core's club order (The Jack of Hearts, Delights Cabaret, NINE1NINE).
+const CLUB_CARDS: [u64; 3] = [0xB709_8AE7_3F56_FB6C, 0x4A07_524D_4663_AD30, 0xFA7F_8EFC_38EA_66C0];
+
+const PAGE_CLUBS: usize = 0;
+const PAGE_HOURS: usize = 1;
+const PAGE_STATUS: usize = 2;
+const APP_REFRESH_MS: u64 = 500;
+
+fn club_card(i: usize) -> u64 {
+    CLUB_CARDS.get(i).copied().unwrap_or(ICON_LUCIA)
 }
 
-/// One frame of panel input.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Input {
-    toggle: bool,
-    next: bool,
-    prev: bool,
-    confirm: bool,
-    back: bool,
+fn plural(n: u32) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
-impl Input {
-    fn any(&self) -> bool {
-        self.toggle || self.next || self.prev || self.confirm || self.back
-    }
-}
-
-/// What the panel asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Order {
-    Send { club: usize, hours: u32 },
-    CallBack,
-}
-
-#[derive(Debug)]
-struct Menu {
-    open: bool,
-    step: Step,
-    club: usize,
-    hours: u32,
-    last_input_ms: u64,
-    open_hold_since: u64,
-    dirty: bool,
-    shown: bool,
-    last_display_ms: u64,
-}
-
-const HOLD_FIRED: u64 = u64::MAX;
-const DISPLAY_REFRESH_MS: u64 = 1_000;
-const DISPLAY_SHOW_MS: u32 = 4_000;
-
-impl Menu {
-    const fn new() -> Self {
-        Self {
-            open: false,
-            step: Step::Club,
-            club: 0,
-            hours: 3,
-            last_input_ms: 0,
-            open_hold_since: 0,
-            dirty: false,
-            shown: false,
-            last_display_ms: 0,
-        }
-    }
-
-    fn close(&mut self, why: &str) {
-        if self.open {
-            self.open = false;
-            self.dirty = true;
-            core::log(&format!("panel closed ({why})"));
-        }
+/// The rows on the club page.
+fn club_row(t: &Tuning, i: usize, name: &str) -> AppRow {
+    AppRow {
+        title: name.to_owned(),
+        sub: format!("About {} per hour  |  Pick the hours next", dollars(i64::from(t.pay_per_hour))),
+        body: String::new(),
+        prompt: String::new(),
+        image: club_card(i),
+        target: PAGE_HOURS as u32,
     }
 }
 
-/// Hold-to-open for the pad button while the panel is shut: the new `since` and whether to open
-/// now. A press made while blocked never counts; a hold that fired must be let go first.
-fn open_hold(since: u64, now: u64, pressed: bool, held: bool, allowed: bool, hold_ms: u64) -> (u64, bool) {
-    match since {
-        HOLD_FIRED if held => (HOLD_FIRED, false),
-        HOLD_FIRED => (0, false),
-        0 if pressed && allowed => (now.max(1), false),
-        0 => (0, false),
-        _ if !held || !allowed => (0, false),
-        t if now.saturating_sub(t) >= hold_ms => (HOLD_FIRED, true),
-        t => (t, false),
+/// Row `h - 1` on the hours page, for `club`.
+fn hours_row(t: &Tuning, h: u32, club: usize, club_name: &str) -> AppRow {
+    let pay = dollars(i64::from(t.pay_per_hour) * i64::from(h));
+    let dev = (t.deviation * 100.0).round() as u32;
+    AppRow {
+        title: format!("{h} hour{}", plural(h)),
+        sub: format!("About {pay}"),
+        body: format!(
+            "Lucia works {h} in-game hour{} at {club_name}.~n~~n~Pay: about {pay} ({dev}% more or less each hour), into her own wallet, which stops at {}.~n~~n~Tips when Jason watches her on the pole come on top.",
+            plural(h),
+            dollars(t.wallet_cap)
+        ),
+        prompt: format!("Send Lucia ({h} h)"),
+        image: club_card(club),
+        target: APP_DETAIL,
     }
 }
 
-fn read_input(m: &mut Menu, t: &Tuning, now: u64, held: u32, pressed: u32, allowed: bool) -> Input {
-    let pad_held = held & menu_bit::SHIFT_PAD != 0;
-    let pad_pressed = pressed & menu_bit::SHIFT_PAD != 0;
-    let pad_toggle = if m.open {
-        pad_pressed
-    } else {
-        let (next, fire) = open_hold(m.open_hold_since, now, pad_pressed, pad_held, allowed, t.open_hold_ms);
-        m.open_hold_since = next;
-        fire
-    };
-    if m.open && !pad_held {
-        m.open_hold_since = 0;
-    }
-    Input {
-        toggle: pad_toggle || pressed & menu_bit::SHIFT_KEY != 0,
-        next: m.open && pressed & menu_bit::GIVE != 0,
-        prev: m.open && pressed & menu_bit::TAKE != 0,
-        confirm: m.open && pressed & menu_bit::GIVE_ALL != 0,
-        back: m.open && pressed & menu_bit::CLOSE != 0,
-    }
-}
-
-/// What the panel may open on now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Can {
-    /// Nothing (not Jason, blocked, no Lucia close by, switched off).
-    No,
-    /// Lucia is close by and free: pick a club.
-    Send,
-    /// A shift is on: show it.
-    Status,
-}
-
-/// Runs the panel for one frame; returns an order for the shift.
-fn step_menu(m: &mut Menu, t: &Tuning, now: u64, input: Input, can: Can, clubs: usize) -> Option<Order> {
-    if !m.open {
-        if input.toggle && can != Can::No {
-            m.open = true;
-            m.step = if can == Can::Status { Step::Status } else { Step::Club };
-            m.hours = t.default_hours;
-            m.club = m.club.min(clubs.saturating_sub(1));
-            m.last_input_ms = now;
-            m.dirty = true;
-            core::log(&format!("panel opened ({:?})", m.step));
-        }
-        return None;
-    }
-    let lost = match m.step {
-        Step::Club | Step::Hours => can != Can::Send,
-        Step::Status => can != Can::Status,
-    };
-    if lost {
-        m.close("no longer possible");
-        return None;
-    }
-    if input.toggle {
-        m.close("closed");
-        return None;
-    }
-    if now.saturating_sub(m.last_input_ms) >= t.close_ms {
-        m.close("timed out");
-        return None;
-    }
-    if input.any() {
-        m.last_input_ms = now;
-        m.dirty = true;
-    }
-    match m.step {
-        Step::Club => {
-            let n = clubs.max(1);
-            if input.next {
-                m.club = (m.club + 1) % n;
-            }
-            if input.prev {
-                m.club = (m.club + n - 1) % n;
-            }
-            if input.confirm {
-                m.step = Step::Hours;
-            } else if input.back {
-                m.close("closed");
-            }
-            None
-        }
-        Step::Hours => {
-            if input.next {
-                m.hours = if m.hours >= t.max_hours { 1 } else { m.hours + 1 };
-            }
-            if input.prev {
-                m.hours = if m.hours <= 1 { t.max_hours } else { m.hours - 1 };
-            }
-            if input.confirm {
-                let order = Order::Send { club: m.club, hours: m.hours };
-                m.close("sent");
-                Some(order)
-            } else {
-                if input.back {
-                    m.step = Step::Club;
-                }
-                None
-            }
-        }
-        Step::Status => {
-            if input.confirm {
-                m.close("called back");
-                Some(Order::CallBack)
-            } else {
-                if input.back {
-                    m.close("closed");
-                }
-                None
-            }
-        }
-    }
-}
-
-/// The labels shown for next, previous, confirm and back (the Cash Menu panel binds).
-struct Labels([String; 4]);
-
-impl Labels {
-    fn read() -> Self {
-        let one = |pad: &std::ffi::CStr, key: &std::ffi::CStr| {
-            let p = world::bind_label(pad).filter(|s| s != "None");
-            let k = world::bind_label(key).filter(|s| s != "None");
-            match (p, k) {
-                (Some(p), Some(k)) => format!("{p} / {k}"),
-                (Some(x), None) | (None, Some(x)) => x,
-                (None, None) => "unbound".to_owned(),
-            }
+/// The one row on the status page.
+fn status_row(t: &Tuning, s: Option<&Shift>, club_names: &[String]) -> AppRow {
+    let Some(s) = s else {
+        return AppRow {
+            title: "Lucia is not working".to_owned(),
+            sub: "Send her from the club list".to_owned(),
+            body: "Lucia is not on a shift.".to_owned(),
+            prompt: String::new(),
+            image: ICON_LUCIA,
+            target: APP_DETAIL,
         };
-        Self([
-            one(c"pad_cash_give", c"cash_give"),
-            one(c"pad_cash_take", c"cash_take"),
-            one(c"pad_cash_give_all", c"cash_give_all"),
-            one(c"pad_cash_close", c"cash_close"),
-        ])
+    };
+    let club = club_names.get(s.venue).map_or("the club", |c| c.as_str());
+    let done = hours_done(s.worked_ms, t.hour_ms, s.hours);
+    let returning = matches!(s.phase, Phase::Returning { .. });
+    let title = match s.phase {
+        Phase::Leaving { .. } => format!("Lucia is heading to {club}"),
+        Phase::Returning { .. } => "Lucia is on her way back".to_owned(),
+        _ => format!("Lucia is working at {club}"),
+    };
+    let mut body = format!(
+        "{done} of {} in-game hour{} done at {club}.~n~Earned: {}.",
+        s.hours,
+        plural(s.hours),
+        dollars(s.earned)
+    );
+    if s.pending > 0 {
+        body.push_str(&format!(" {} of it is not in her wallet yet.", dollars(s.pending)));
+    }
+    if !returning && s.over.is_none() {
+        body.push_str("~n~~n~Calling her back ends her shift; she keeps what she made.");
+    }
+    AppRow {
+        title,
+        sub: format!("{done} of {} h  |  {} earned", s.hours, dollars(s.earned)),
+        body,
+        prompt: if returning || s.over.is_some() { String::new() } else { "Call Lucia back".to_owned() },
+        image: club_card(s.venue),
+        target: APP_DETAIL,
     }
 }
 
-fn panel_text(m: &Menu, t: &Tuning, club_names: &[String], shift: Option<&Shift>, l: &Labels) -> String {
-    let club = |i: usize| club_names.get(i).cloned().unwrap_or_else(|| format!("Club {}", i + 1));
-    let [next, prev, ok, back] = &l.0;
-    match m.step {
-        Step::Club => format!(
-            "Send Lucia to work: < {} > ({}/{})   [{next} / {prev}] Club   [{ok}] Next   [{back}] Close",
-            club(m.club),
-            m.club + 1,
-            club_names.len().max(1)
-        ),
-        Step::Hours => format!(
-            "{}: < {} h > about {}   [{next} / {prev}] Hours   [{ok}] Send Her   [{back}] Back",
-            club(m.club),
-            m.hours,
-            dollars(i64::from(t.pay_per_hour) * i64::from(m.hours))
-        ),
-        Step::Status => match shift {
-            Some(s) if matches!(s.phase, Phase::Returning { .. }) => {
-                format!("Lucia is on her way back ({} earned)   [{back}] Close", dollars(s.earned))
-            }
-            Some(s) => format!(
-                "Lucia at {}: {} of {} h, {} earned   [{ok}] Call Her Back   [{back}] Close",
-                club(s.venue),
-                hours_done(s.worked_ms, t.hour_ms, s.hours),
-                s.hours,
-                dollars(s.earned)
-            ),
-            None => format!("Lucia is not working   [{back}] Close"),
-        },
+/// What the app shows; only changes are sent to the core.
+struct App {
+    hours_rows: usize,
+    club: usize,
+    sent: Vec<Vec<Option<AppRow>>>,
+    headings: [Option<(String, String)>; 3],
+    last_ms: u64,
+}
+
+impl App {
+    fn new(clubs: usize, hours_rows: usize) -> Self {
+        Self {
+            hours_rows,
+            club: 0,
+            sent: vec![vec![None; clubs], vec![None; hours_rows], vec![None; 1]],
+            headings: [None, None, None],
+            last_ms: 0,
+        }
+    }
+
+    fn row(&mut self, page: usize, row: usize, r: AppRow) {
+        let Some(slot) = self.sent.get_mut(page).and_then(|p| p.get_mut(row)) else { return };
+        if slot.as_ref() != Some(&r) && world::app_row(page, row, &r) {
+            *slot = Some(r);
+        }
+    }
+
+    fn page(&mut self, page: usize, heading: String, crumb: &str) {
+        let want = (heading, crumb.to_owned());
+        if self.headings[page].as_ref() != Some(&want) && world::app_page(page, &want.0, &want.1) {
+            self.headings[page] = Some(want);
+        }
+    }
+
+    fn refresh(&mut self, t: &Tuning, club_names: &[String], s: Option<&Shift>) {
+        let club_name = club_names.get(self.club).cloned().unwrap_or_else(|| "the club".to_owned());
+        self.page(PAGE_CLUBS, "LUCIA SHIFT  |  PICK A CLUB".to_owned(), "Lucia Shift");
+        self.page(PAGE_HOURS, format!("LUCIA SHIFT  |  {}", club_name.to_uppercase()), "Lucia Shift > Hours");
+        self.page(PAGE_STATUS, "LUCIA SHIFT  |  HER SHIFT".to_owned(), "Lucia Shift");
+        for (i, name) in club_names.iter().enumerate() {
+            self.row(PAGE_CLUBS, i, club_row(t, i, name));
+        }
+        for h in 0..self.hours_rows {
+            self.row(PAGE_HOURS, h, hours_row(t, h as u32 + 1, self.club, &club_name));
+        }
+        self.row(PAGE_STATUS, 0, status_row(t, s, club_names));
     }
 }
+
+static APP: Mutex<Option<App>> = Mutex::new(None);
 
 // ---- Shift -----------------------------------------------------------------------------------
 
@@ -553,6 +411,8 @@ struct Shift {
     over: Option<&'static str>,
     next_stage_try_ms: u64,
     stage_refused_logged: bool,
+    /// When to look for her again while her ped is not loaded (or was replaced).
+    next_find_ms: u64,
     rng: Rng,
 }
 
@@ -566,11 +426,15 @@ const RETURN_TIMEOUT_MS: u64 = 45_000;
 const STAGE_RETRY_MS: u64 = 750;
 const STAGE_REFUSED_RETRY_MS: u64 = 10_000;
 const HEAD_UP_M: f32 = 0.7;
+const FIND_EVERY_MS: u64 = 1_000;
+const OWED_EVERY_MS: u64 = 2_000;
 
 static SHIFT: Mutex<Option<Shift>> = Mutex::new(None);
-static MENU: Mutex<Menu> = Mutex::new(Menu::new());
 static CLUBS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WORLD_OK: AtomicBool = AtomicBool::new(false);
+/// Pay from a finished shift that never reached her wallet (her ped was not loaded): paid in when
+/// she shows up. Memory only.
+static OWED: Mutex<(i64, u64)> = Mutex::new((0, 0));
 
 fn toast(title: &str, body: &str) {
     world::toast(title, body, 4.0);
@@ -582,7 +446,17 @@ fn is_live(ped: usize) -> bool {
 
 /// The same Lucia as when the shift started (her ped slot was not reused).
 fn same_lucia(s: &Shift) -> bool {
-    is_live(s.lucia) && world::entity_handle(s.lucia) == s.handle && world::ped_flags(s.lucia) & flag::LUCIA != 0
+    s.lucia != 0
+        && is_live(s.lucia) && world::entity_handle(s.lucia) == s.handle && world::ped_flags(s.lucia) & flag::LUCIA != 0
+}
+
+/// Lucia: Jason's partner ped when it is her, else Lucia anywhere in the world (not the player).
+fn find_lucia(center: Vec3) -> Option<usize> {
+    let p = world::partner_protag();
+    if p != 0 && world::ped_flags(p) & (flag::LUCIA | flag::PLAYER) == flag::LUCIA && is_live(p) {
+        return Some(p);
+    }
+    find_lucia_anywhere(center)
 }
 
 /// Lucia anywhere in the world (not the player), for when her ped was replaced.
@@ -657,41 +531,55 @@ fn tick_pay(s: &mut Shift, t: &Tuning) {
     }
 }
 
-/// Starts a shift for `lucia` at `club` for `hours`.
-fn start(t: &Tuning, player: usize, lucia: usize, club: usize, hours: u32, now: u64) -> Option<Shift> {
-    if let Some((_, bal)) = wallet_balance(lucia)
-        && bal >= t.wallet_cap
-    {
-        toast("LUCIA", &format!("Lucia already has {}: she does not need to work", dollars(bal)));
-        return None;
-    }
-    if !world::claim(lucia, true) {
-        toast("LUCIA", "Lucia can't go now");
-        core::log("could not claim Lucia");
-        return None;
-    }
-    let was_in_group = world::in_player_group(lucia).unwrap_or(false);
-    if was_in_group {
-        world::set_player_group(lucia, false);
-    }
+/// Starts a shift at `club` for `hours`, wherever she is. `None` = she can't go (a toast said why).
+fn start(t: &Tuning, player: usize, club: usize, hours: u32, now: u64) -> Option<Shift> {
     let jpos = world::entity_pos(player).unwrap_or(Vec3::ZERO);
-    let lpos = world::entity_pos(lucia).unwrap_or(jpos);
-    let fwd = world::entity_forward(player).unwrap_or(Vec3::new(0.0, 1.0, 0.0));
-    let in_club = world::club_at(jpos) == Some(club);
-    let phase = if in_club {
-        // Sent from inside her club: straight to the stage.
-        world::hide_ped(lucia, true);
-        Phase::Working
-    } else {
-        let to = leave_target(jpos, lpos, fwd, LEAVE_DIST_M);
-        world::task_go_to(lucia, to, 2.0, -1, 2.0);
-        Phase::Leaving { since_ms: now, tasked_ms: now, to }
+    let lucia = find_lucia(jpos);
+    if let Some(l) = lucia {
+        if let Some((_, bal)) = wallet_balance(l)
+            && bal >= t.wallet_cap
+        {
+            toast("LUCIA", &format!("Lucia already has {}: she does not need to work", dollars(bal)));
+            return None;
+        }
+        if !world::claim(l, true) {
+            toast("LUCIA", "Lucia can't go now");
+            core::log("could not claim Lucia");
+            return None;
+        }
+    }
+    let mut was_in_group = false;
+    let phase = match lucia {
+        None => Phase::Working,
+        Some(l) => {
+            was_in_group = world::in_player_group(l).unwrap_or(false);
+            if was_in_group {
+                world::set_player_group(l, false);
+            }
+            let lpos = world::entity_pos(l).unwrap_or(jpos);
+            let near = lpos.dist(jpos) <= t.radius_m;
+            if near && world::club_at(jpos) != Some(club) {
+                let fwd = world::entity_forward(player).unwrap_or(Vec3::new(0.0, 1.0, 0.0));
+                let to = leave_target(jpos, lpos, fwd, LEAVE_DIST_M);
+                world::task_go_to(l, to, 2.0, -1, 2.0);
+                Phase::Leaving { since_ms: now, tasked_ms: now, to }
+            } else {
+                // Far away (or sent from inside her club, for the stage): gone at once.
+                world::hide_ped(l, true);
+                Phase::Working
+            }
+        }
     };
-    core::log(&format!("shift started: club {club}, {hours} h, lucia {lucia:#x}, in her club now: {in_club}, was in group: {was_in_group}"));
+    core::log(&format!(
+        "shift started: club {club}, {hours} h, lucia {:#x}, {:?}, was in group: {was_in_group}",
+        lucia.unwrap_or(0),
+        phase
+    ));
+    let l = lucia.unwrap_or(0);
     Some(Shift {
         phase,
-        lucia,
-        handle: world::entity_handle(lucia),
+        lucia: l,
+        handle: if l != 0 { world::entity_handle(l) } else { 0 },
         venue: club,
         hours,
         worked_ms: 0,
@@ -703,8 +591,39 @@ fn start(t: &Tuning, player: usize, lucia: usize, club: usize, hours: u32, now: 
         over: None,
         next_stage_try_ms: 0,
         stage_refused_logged: false,
-        rng: Rng::new(now ^ (lucia as u64).rotate_left(17)),
+        next_find_ms: 0,
+        rng: Rng::new(now ^ (l as u64).rotate_left(17) ^ u64::from(world::game_ms().unwrap_or(7))),
     })
+}
+
+/// Keeps what never reached her wallet for when she shows up.
+fn owe(s: &Shift) {
+    if s.pending > 0
+        && let Ok(mut o) = OWED.lock()
+    {
+        o.0 += s.pending;
+        core::log(&format!("owed to her wallet: ${} (in all ${})", s.pending, o.0));
+    }
+}
+
+/// Pays what is owed into her wallet once she can be found (every few seconds, no shift on).
+fn flush_owed(player: usize, cap: i64, now: u64) {
+    let Ok(mut o) = OWED.lock() else { return };
+    if o.0 <= 0 || now < o.1 {
+        return;
+    }
+    o.1 = now + OWED_EVERY_MS;
+    let Some(jpos) = world::entity_pos(player) else { return };
+    let Some((inv, bal)) = find_lucia(jpos).and_then(wallet_balance) else { return };
+    let usd = o.0.min((cap - bal.max(0)).max(0));
+    if usd > 0
+        && let Some((before, after)) = world::wallet_change(inv, usd)
+        && after > before
+    {
+        core::log(&format!("paid owed ${} into her wallet", after - before));
+    }
+    // What would pass the cap is dropped, like any pay.
+    o.0 = 0;
 }
 
 /// Lets her go: shown, her own clothes, back in Jason's group if she was.
@@ -732,6 +651,7 @@ fn summary(s: &Shift, club_names: &[String], why: &str) {
         body.push_str(&format!(", {} not in her wallet yet", dollars(s.pending)));
     }
     toast("SHIFT OVER", &body);
+    owe(s);
     core::log(&format!("shift over ({why}): earned ${}, pending ${}", s.earned, s.pending));
 }
 
@@ -753,11 +673,17 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
     let jflags = world::ped_flags(player);
     let jason_on_foot = jflags & flag::IN_VEHICLE == 0;
 
-    // Her ped was replaced (the game respawned her): take the new one and hide it too.
-    if !same_lucia(s) {
-        if let Some(p) = find_lucia_anywhere(jpos)
+    // Her ped is not loaded, or was replaced (the game respawned her): take the new one and hide
+    // it too. Looked for once a second.
+    if !same_lucia(s) && now >= s.next_find_ms {
+        s.next_find_ms = now + FIND_EVERY_MS;
+        if let Some(p) = find_lucia(jpos)
             && world::claim(p, true)
         {
+            if s.was_in_group || world::in_player_group(p).unwrap_or(false) {
+                s.was_in_group = true;
+                world::set_player_group(p, false);
+            }
             core::log(&format!("Lucia's ped changed {:#x} -> {p:#x}", s.lucia));
             s.lucia = p;
             s.handle = world::entity_handle(p);
@@ -794,7 +720,12 @@ fn step_shift(s: &mut Shift, t: &Tuning, player: usize, now: u64, club_names: &[
         }
         Phase::Working => {
             if let Some(why) = s.over {
-                if jason_on_foot && same_lucia(s) {
+                if !same_lucia(s) {
+                    // Not loaded: she meets him later; what she made goes in when she shows up.
+                    summary(s, club_names, why);
+                    return false;
+                }
+                if jason_on_foot {
                     let fwd = world::entity_forward(player).unwrap_or(Vec3::new(0.0, 1.0, 0.0));
                     let spot = return_spot(jpos, fwd);
                     world::hide_ped(s.lucia, false);
@@ -901,6 +832,45 @@ fn club_names() -> Vec<String> {
     c.clone()
 }
 
+/// Acts on what Jason did in the app.
+fn app_events(app: &mut App, shift: &mut Option<Shift>, t: &Tuning, player: usize, now: u64, clubs: &[String]) {
+    while let Some([kind, page, row]) = world::app_poll() {
+        let (page, row) = (page as usize, row as usize);
+        match (kind, page) {
+            (app_event::PICKED, PAGE_CLUBS) if row < clubs.len() => {
+                app.club = row;
+                core::log(&format!("app: picked {}", clubs[row]));
+            }
+            (app_event::PROMPT, PAGE_HOURS) => {
+                let hours = row as u32 + 1;
+                if shift.is_some() {
+                    toast("LUCIA", "Lucia is already on a shift");
+                } else if let Some(s) = start(t, player, app.club, hours, now) {
+                    let name = clubs.get(app.club).map_or("the club", |c| c.as_str());
+                    toast("LUCIA", &format!("Lucia is off to work at {name} for {hours} h"));
+                    *shift = Some(s);
+                }
+            }
+            (app_event::PROMPT, PAGE_STATUS) => {
+                if let Some(s) = shift.as_mut()
+                    && s.over.is_none()
+                {
+                    s.over = Some("called back");
+                    core::log("app: called her back");
+                    if matches!(s.phase, Phase::Leaving { .. })
+                        && let Some(jpos) = world::entity_pos(player)
+                    {
+                        // Not gone yet: she turns around and comes back.
+                        world::task_go_to(s.lucia, jpos, 3.0, -1, RETURN_NEAR_M * 0.6);
+                        s.phase = Phase::Returning { since_ms: now, tasked_ms: now };
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 extern "C" fn frame() {
     if !WORLD_OK.load(Ordering::Relaxed) {
         return;
@@ -912,7 +882,7 @@ extern "C" fn frame() {
     let is_jason = player != 0 && world::ped_flags(player) & flag::JASON != 0;
 
     let Ok(mut shift) = SHIFT.lock() else { return };
-    let Ok(mut m) = MENU.lock() else { return };
+    let Ok(mut app) = APP.lock() else { return };
 
     // Not Jason any more (switched to Lucia, or no player): end it where she is.
     if let Some(s) = shift.as_ref()
@@ -922,56 +892,8 @@ extern "C" fn frame() {
         *shift = None;
     }
 
-    let (held, pressed) = world::menu_input();
-    let holder = world::menu_captured_by();
-    let allowed = world::menu_free() && is_jason && t.enabled && (holder == menu_owner::NONE || holder == menu_owner::SHIFT);
-    let lucia_near = (allowed && shift.is_none())
-        .then(world::partner_protag)
-        .filter(|&p| p != 0 && world::ped_flags(p) & flag::LUCIA != 0)
-        .filter(|&p| match (world::entity_pos(player), world::entity_pos(p)) {
-            (Some(a), Some(b)) => a.dist(b) <= t.radius_m,
-            _ => false,
-        });
-    let can = if !allowed {
-        Can::No
-    } else if shift.is_some() {
-        Can::Status
-    } else if lucia_near.is_some() {
-        Can::Send
-    } else {
-        Can::No
-    };
-    let input = read_input(&mut m, &t, now, held, pressed, allowed);
-    let order = step_menu(&mut m, &t, now, input, can, clubs.len());
-    if !world::menu_capture_as(menu_owner::SHIFT, m.open) && m.open {
-        m.close("another panel is open");
-    }
-
-    match order {
-        Some(Order::Send { club, hours }) => {
-            if let Some(lucia) = lucia_near
-                && let Some(s) = start(&t, player, lucia, club, hours, now)
-            {
-                let name = clubs.get(club).map_or("the club", |c| c.as_str());
-                toast("LUCIA", &format!("Lucia is off to work at {name} for {hours} h"));
-                *shift = Some(s);
-            }
-        }
-        Some(Order::CallBack) => {
-            if let Some(s) = shift.as_mut()
-                && s.over.is_none()
-            {
-                s.over = Some("called back");
-                if matches!(s.phase, Phase::Leaving { .. })
-                    && let Some(jpos) = world::entity_pos(player)
-                {
-                    // Not gone yet: she turns around and comes back.
-                    world::task_go_to(s.lucia, jpos, 3.0, -1, RETURN_NEAR_M * 0.6);
-                    s.phase = Phase::Returning { since_ms: now, tasked_ms: now };
-                }
-            }
-        }
-        None => {}
+    if let Some(app) = app.as_mut() {
+        app_events(app, &mut shift, &t, player, now, &clubs);
     }
 
     if let Some(s) = shift.as_mut()
@@ -980,21 +902,16 @@ extern "C" fn frame() {
     {
         *shift = None;
     }
+    if shift.is_none() && is_jason {
+        flush_owed(player, t.wallet_cap, now);
+    }
 
-    // The panel line.
-    let dirty = std::mem::take(&mut m.dirty);
-    if m.open {
-        if dirty || now.saturating_sub(m.last_display_ms) >= DISPLAY_REFRESH_MS {
-            let text = panel_text(&m, &t, &clubs, shift.as_ref(), &Labels::read());
-            if let Ok(c) = CString::new(text)
-                && world::objective_text(Some(&c), DISPLAY_SHOW_MS)
-            {
-                m.shown = true;
-            }
-            m.last_display_ms = now;
+    if let Some(app) = app.as_mut() {
+        world::app_show(is_jason && t.enabled, if shift.is_some() { PAGE_STATUS } else { PAGE_CLUBS });
+        if now.saturating_sub(app.last_ms) >= APP_REFRESH_MS {
+            app.last_ms = now;
+            app.refresh(&t, &clubs, shift.as_ref());
         }
-    } else if std::mem::take(&mut m.shown) {
-        world::objective_text(None, 0);
     }
 }
 
@@ -1004,13 +921,31 @@ fn init(_base: usize) {
         return;
     }
     settings::install(&TABLE);
-    if !world::available() || !world::cash_available() || !world::scene_available() || !world::shift_available() {
+    if !world::available()
+        || !world::cash_available()
+        || !world::scene_available()
+        || !world::shift_available()
+        || !world::app_available()
+    {
         core::log("this BBC Mods core lacks the visf_addon Lucia Shift services (update bbc_mods): Lucia Shift stays off");
         return;
     }
+    let clubs = club_names();
+    let t = tuning();
+    let hours_rows = t.max_hours as usize;
+    if clubs.is_empty() || !world::app_define(APP_ID, ICON_LUCIA, "Lucia Shift", &[clubs.len() as u8, hours_rows as u8, 1]) {
+        core::log("the core would not take the Lucia Shift phone app (another add-on app?): Lucia Shift stays off");
+        return;
+    }
+    let mut app = App::new(clubs.len(), hours_rows);
+    app.refresh(&t, &clubs, None);
+    app.last_ms = now_ms();
+    if let Ok(mut a) = APP.lock() {
+        *a = Some(app);
+    }
     WORLD_OK.store(true, Ordering::Relaxed);
     core::join_script_frame(frame);
-    core::log(&format!("loaded v{} (Lucia Shift)", env!("CARGO_PKG_VERSION")));
+    core::log(&format!("loaded v{} (Lucia Shift, phone app: {} clubs, 1-{hours_rows} h)", env!("CARGO_PKG_VERSION"), clubs.len()));
 }
 
 addon_sdk::addon_entry!("lucia-shift", init);
@@ -1024,14 +959,11 @@ mod tests {
             enabled: true,
             pay_per_hour: 1_167,
             deviation: 0.15,
-            default_hours: 3,
             max_hours: 8,
             hour_ms: 120_000,
             wallet_cap: 20_000,
-            open_hold_ms: 500,
-            radius_m: 6.0,
+            radius_m: 15.0,
             hide_m: 30.0,
-            close_ms: 30_000,
         }
     }
 
@@ -1096,89 +1028,81 @@ mod tests {
         assert_eq!(dollars(0), "$0");
     }
 
-    fn press(bits: u32) -> (u32, u32) {
-        (0, bits)
+
+    fn shift(phase: Phase) -> Shift {
+        Shift {
+            phase,
+            lucia: 0,
+            handle: 0,
+            venue: 1,
+            hours: 3,
+            worked_ms: 250_000,
+            last_clock: None,
+            hours_paid: 2,
+            earned: 2_300,
+            pending: 0,
+            was_in_group: false,
+            over: None,
+            next_stage_try_ms: 0,
+            stage_refused_logged: false,
+            next_find_ms: 0,
+            rng: Rng::new(1),
+        }
     }
 
     #[test]
-    fn the_panel_picks_a_club_then_hours_then_sends() {
+    fn club_rows_open_the_hours_and_hours_rows_send_her() {
         let t = t();
-        let mut m = Menu::new();
-        let (h, p) = press(menu_bit::SHIFT_KEY);
-        let i = read_input(&mut m, &t, 1_000, h, p, true);
-        assert_eq!(step_menu(&mut m, &t, 1_000, i, Can::Send, 3), None);
-        assert!(m.open && m.step == Step::Club && m.hours == 3);
-        let i = read_input(&mut m, &t, 1_100, 0, menu_bit::GIVE, true);
-        step_menu(&mut m, &t, 1_100, i, Can::Send, 3);
-        assert_eq!(m.club, 1);
-        let i = read_input(&mut m, &t, 1_200, 0, menu_bit::TAKE, true);
-        step_menu(&mut m, &t, 1_200, i, Can::Send, 3);
-        let i = read_input(&mut m, &t, 1_250, 0, menu_bit::TAKE, true);
-        step_menu(&mut m, &t, 1_250, i, Can::Send, 3);
-        assert_eq!(m.club, 2, "wraps backwards");
-        let i = read_input(&mut m, &t, 1_300, 0, menu_bit::GIVE_ALL, true);
-        step_menu(&mut m, &t, 1_300, i, Can::Send, 3);
-        assert_eq!(m.step, Step::Hours);
-        let i = read_input(&mut m, &t, 1_400, 0, menu_bit::GIVE, true);
-        step_menu(&mut m, &t, 1_400, i, Can::Send, 3);
-        assert_eq!(m.hours, 4);
-        let i = read_input(&mut m, &t, 1_500, 0, menu_bit::CLOSE, true);
-        step_menu(&mut m, &t, 1_500, i, Can::Send, 3);
-        assert_eq!(m.step, Step::Club, "B goes back a step");
-        let i = read_input(&mut m, &t, 1_600, 0, menu_bit::GIVE_ALL, true);
-        step_menu(&mut m, &t, 1_600, i, Can::Send, 3);
-        let i = read_input(&mut m, &t, 1_700, 0, menu_bit::GIVE_ALL, true);
-        assert_eq!(step_menu(&mut m, &t, 1_700, i, Can::Send, 3), Some(Order::Send { club: 2, hours: 4 }));
-        assert!(!m.open);
+        let c = club_row(&t, 2, "NINE1NINE");
+        assert_eq!(c.target, PAGE_HOURS as u32);
+        assert_eq!(c.image, CLUB_CARDS[2]);
+        assert!(c.prompt.is_empty());
+        let h = hours_row(&t, 3, 0, "The Jack of Hearts");
+        assert_eq!(h.title, "3 hours");
+        assert_eq!(h.sub, "About $3,501");
+        assert_eq!(h.prompt, "Send Lucia (3 h)");
+        assert_eq!(h.target, APP_DETAIL);
+        assert_eq!(h.image, CLUB_CARDS[0]);
+        assert!(h.body.contains("The Jack of Hearts") && h.body.contains("$20,000"));
+        assert_eq!(hours_row(&t, 1, 0, "x").title, "1 hour");
     }
 
     #[test]
-    fn hours_wrap_between_one_and_the_longest_shift() {
+    fn every_text_fits_the_cores_255_byte_label() {
+        let mut t = t();
+        t.pay_per_hour = 20_000;
+        t.wallet_cap = 200_000;
+        t.deviation = 0.5;
+        let long = "The Longest Club Name In Vice City";
+        for h in 1..=24 {
+            let r = hours_row(&t, h, 0, long);
+            assert!(r.body.len() < 255 && r.sub.len() < 255 && r.title.len() < 255, "{}", r.body.len());
+        }
+        let mut s = shift(Phase::Working);
+        s.hours = 24;
+        s.earned = 199_999;
+        s.pending = 199_999;
+        let names = vec![long.to_owned(); 3];
+        assert!(status_row(&t, Some(&s), &names).body.len() < 255);
+    }
+
+    #[test]
+    fn the_status_row_calls_her_back_until_the_shift_is_over() {
         let t = t();
-        let mut m = Menu::new();
-        let i = read_input(&mut m, &t, 0, 0, menu_bit::SHIFT_KEY, true);
-        step_menu(&mut m, &t, 0, i, Can::Send, 3);
-        m.step = Step::Hours;
-        m.hours = 8;
-        let i = read_input(&mut m, &t, 10, 0, menu_bit::GIVE, true);
-        step_menu(&mut m, &t, 10, i, Can::Send, 3);
-        assert_eq!(m.hours, 1);
-        let i = read_input(&mut m, &t, 20, 0, menu_bit::TAKE, true);
-        step_menu(&mut m, &t, 20, i, Can::Send, 3);
-        assert_eq!(m.hours, 8);
-    }
-
-    #[test]
-    fn while_she_works_the_panel_shows_her_shift_and_calls_her_back() {
-        let t = t();
-        let mut m = Menu::new();
-        let i = read_input(&mut m, &t, 0, 0, menu_bit::SHIFT_KEY, true);
-        step_menu(&mut m, &t, 0, i, Can::Status, 3);
-        assert_eq!(m.step, Step::Status);
-        let i = read_input(&mut m, &t, 10, 0, menu_bit::GIVE_ALL, true);
-        assert_eq!(step_menu(&mut m, &t, 10, i, Can::Status, 3), Some(Order::CallBack));
-    }
-
-    #[test]
-    fn the_panel_never_opens_when_it_may_not_and_closes_when_lucia_walks_off() {
-        let t = t();
-        let mut m = Menu::new();
-        let i = read_input(&mut m, &t, 0, 0, menu_bit::SHIFT_KEY, false);
-        step_menu(&mut m, &t, 0, i, Can::No, 3);
-        assert!(!m.open);
-        let i = read_input(&mut m, &t, 10, 0, menu_bit::SHIFT_KEY, true);
-        step_menu(&mut m, &t, 10, i, Can::Send, 3);
-        assert!(m.open);
-        step_menu(&mut m, &t, 20, Input::default(), Can::No, 3);
-        assert!(!m.open);
-    }
-
-    #[test]
-    fn a_pad_tap_does_nothing_a_hold_opens() {
-        assert_eq!(open_hold(0, 1_000, true, true, true, 500), (1_000, false));
-        assert_eq!(open_hold(1_000, 1_200, false, false, true, 500), (0, false));
-        assert_eq!(open_hold(1_000, 1_500, false, true, true, 500), (HOLD_FIRED, true));
-        assert_eq!(open_hold(HOLD_FIRED, 1_600, false, true, true, 500), (HOLD_FIRED, false));
-        assert_eq!(open_hold(0, 1_000, true, true, false, 500), (0, false), "blocked");
+        let names = vec!["The Jack of Hearts".to_owned(), "Delights Cabaret".to_owned(), "NINE1NINE".to_owned()];
+        let idle = status_row(&t, None, &names);
+        assert!(idle.prompt.is_empty() && idle.title == "Lucia is not working");
+        let mut s = shift(Phase::Working);
+        let r = status_row(&t, Some(&s), &names);
+        assert_eq!(r.title, "Lucia is working at Delights Cabaret");
+        assert_eq!(r.sub, "2 of 3 h  |  $2,300 earned");
+        assert_eq!(r.prompt, "Call Lucia back");
+        assert_eq!(r.image, CLUB_CARDS[1]);
+        s.over = Some("hours done");
+        assert!(status_row(&t, Some(&s), &names).prompt.is_empty());
+        let back = shift(Phase::Returning { since_ms: 0, tasked_ms: 0 });
+        let r = status_row(&t, Some(&back), &names);
+        assert_eq!(r.title, "Lucia is on her way back");
+        assert!(r.prompt.is_empty());
     }
 }

@@ -3024,6 +3024,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
                 crate::pester::inject_homescreen_tile(b, creator, container);
                 crate::pester::script_tiles(b, creator, container);
                 siren::inject(b, creator, container);
+                crate::fappages::addon_app::inject(b, creator, container);
             }
             IN_REFRESH_HOOK.with(|c| c.set(false));
         }
@@ -3364,11 +3365,13 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
     if contact_input(ev.event_hash,ev.hash_param) {return;}
     // Route home screen Fappages & Pester tile + app events cleanly before Mandy's classifier.
     let chat_open = MANDY_CHAT_OPEN.load(Ordering::Acquire);
-    if !chat_open || siren::open() || crate::fappages::is_open() || crate::pester::is_open() {
+    let app_open = crate::fappages::addon_app::open();
+    if !chat_open || siren::open() || app_open || crate::fappages::is_open() || crate::pester::is_open() {
         IN_EVENT_HOOK.with(|c| c.set(true));
-        let script_handled = !siren::open() && crate::pester::script_input(ev.event_hash,ev.hash_param);
+        let script_handled = !siren::open() && !app_open && crate::pester::script_input(ev.event_hash,ev.hash_param);
         if script_handled { siren::blur(); }
         let handled = script_handled || siren::handle(ev.event_hash, ev.hash_param)
+            || crate::fappages::addon_app::handle(ev.event_hash, ev.hash_param)
             || crate::fappages::handle_cellphone_event(ev.event_hash, ev.hash_param)
             || crate::pester::handle_cellphone_event(ev.event_hash, ev.hash_param);
         IN_EVENT_HOOK.with(|c| c.set(false));
@@ -3531,6 +3534,7 @@ pub fn tick() {
         reset_siren();
     }
     siren::tick();
+    crate::fappages::addon_app::tick();
     if siren::is_chat(ACTIVE_ESCORT_IDX.load(Ordering::Acquire))
         && !SIREN_MOUNTED.load(Ordering::Acquire)
         && now >= SIREN_CHAT_DEADLINE.load(Ordering::Acquire)

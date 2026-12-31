@@ -68,7 +68,7 @@ Tier-B features leave intimacy one at a time, each as its own library that links
 |---|---|---|---|---|
 | Witness (Bystanders Notice Nudity) | `mods\witness.dll` | `<title.mods>/witness/libwitness.so` | `witness.ini` + Mod Settings > Witness | `witness.rs` runtime, `intimacy.nude_witness`, `visf.witness.*` |
 | Sex Crowd | `mods\sex_crowd.dll` | `<title.mods>/sex-crowd/libsex_crowd.so` | `sex-crowd.ini` + Mod Settings > Sex Crowd | `cheer.rs`, `intimacy.sex_crowd`, `visf.sex_crowd.*` (`watch_meters` is `watch_cm` now; new: cheer clip length, walk give-up time) |
-| Lucia Shift (new, see `Docs/lucia-shift.md`) | `mods\lucia_shift.dll` | `<title.mods>/lucia-shift/liblucia_shift.so` | `lucia-shift.ini` + Mod Settings > Lucia Shift; open bind `shift_menu` / `pad_shift_menu`, panel uses the Cash Menu panel binds | new feature (not split out): drives `lucia_stage.rs` in shift mode |
+| Lucia Shift (new, see `Docs/lucia-shift.md`) | `mods\lucia_shift.dll` | `<title.mods>/lucia-shift/liblucia_shift.so` | `lucia-shift.ini` + Mod Settings > Lucia Shift; no binds (the **Lucia Shift** phone app, the core's add-on app) | new feature (not split out): drives `lucia_stage.rs` in shift mode |
 | Cash Menu (Relationship menu) | `mods\cash_menu.dll` | not yet | `cash-menu.ini` + Mod Settings > Cash Menu; buttons in `intimacy-keys.ini` | `cash_menu.rs`, `visf.cash_menu.*`; purses still in `intimacy-purses.ini` beside `intimacy-keys.ini`. Its panel buttons were fixed (RT / LT / A / B, PageUp / PageDown / Home / Backspace); now binds `cash_give`, `cash_take`, `cash_give_all`, `cash_close` and their `pad_` ones |
 
 `mods/addon-sdk`:
@@ -101,8 +101,10 @@ Tier-B features leave intimacy one at a time, each as its own library that links
   not paused), `_menu_capture_v1` (while the add-on's panel is open, refreshed every frame: the core
   skips its other free-roam hotkeys and `mandy_sink::hook_control_update` switches the game's actions
   on those pad buttons off; lapses after 500 ms without a refresh, and at once when a scene or the
-  name box starts). Captures have owners (`_menu_capture_as_v1(who, on)`, `_menu_captured_by_v1`;
-  1 = Cash Menu, 2 = Lucia Shift): while one panel is open the other's open bind is not reported.
+  name box starts).
+- `world` phone app (`intimacy/src/fappages/addon_app.rs`): one add-on's home screen tile on the
+  game's classifieds screens (lists, an article page with a prompt): `visf_addon_app_define_v1`,
+  `_app_page_v1`, `_app_row_v1`, `_app_show_v1`, `_app_poll_v1` (see `Docs/lucia-shift.md`).
 - `world` Lucia Shift services: `visf_addon_game_ms_v1`, `_club_at_v1`, `_club_name_v1`,
   `_hide_ped_v1`, `_set_ped_pos_v1`, `_in_player_group_v1`, `_set_player_group_v1`,
   `_restore_outfit_v1`, `_stage_start_v1` / `_stage_on_v1` / `_stage_stop_v1` / `_stage_tips_v1` /

@@ -313,16 +313,6 @@ pub mod menu_bit {
     pub const TAKE: u32 = 1 << 3;
     pub const GIVE_ALL: u32 = 1 << 4;
     pub const CLOSE: u32 = 1 << 5;
-    /// Lucia Shift's open binds (`pad_shift_menu` / `shift_menu`).
-    pub const SHIFT_PAD: u32 = 1 << 6;
-    pub const SHIFT_KEY: u32 = 1 << 7;
-}
-
-/// [`menu_capture_as`] owners (the same as `intimacy::addon_menu::owner`).
-pub mod menu_owner {
-    pub const NONE: u32 = 0;
-    pub const CASH: u32 = 1;
-    pub const SHIFT: u32 = 2;
 }
 
 /// `(held, pressed since the last call)` of the menu binds ([`menu_bit`]).
@@ -344,17 +334,6 @@ pub fn menu_capture(on: bool) {
     if let Some(f) = core_fn!("visf_addon_menu_capture_v1", extern "C" fn(bool)) {
         f(on);
     }
-}
-
-/// Add-on `who` ([`menu_owner`]) opens (`on`) or keeps open its panel, or closes it. `false` =
-/// another add-on's panel is open, so this one may not open.
-pub fn menu_capture_as(who: u32, on: bool) -> bool {
-    core_fn!("visf_addon_menu_capture_as_v1", extern "C" fn(u32, bool) -> bool).is_some_and(|f| f(who, on))
-}
-
-/// Whose panel is open now ([`menu_owner`]).
-pub fn menu_captured_by() -> u32 {
-    core_fn!("visf_addon_menu_captured_by_v1", extern "C" fn() -> u32).map_or(menu_owner::NONE, |f| f())
 }
 
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`).
@@ -382,13 +361,114 @@ pub fn toast(title: &str, body: &str, secs: f32) {
     }
 }
 
+// ---- A phone app (a home screen tile and the game's classifieds screens) ---------------------
+
+/// The core can host an add-on phone app (`visf_addon_app_*_v1`).
+pub fn app_available() -> bool {
+    [
+        c"visf_addon_app_define_v1",
+        c"visf_addon_app_page_v1",
+        c"visf_addon_app_row_v1",
+        c"visf_addon_app_show_v1",
+        c"visf_addon_app_poll_v1",
+    ]
+    .iter()
+    .all(|n| crate::core::sym(n).is_some())
+}
+
+/// [`AppRow::target`]: the row opens its own article page (with its prompt).
+pub const APP_DETAIL: u32 = u32::MAX;
+
+/// [`app_poll`] event kinds.
+pub mod app_event {
+    /// A row was picked: `[PICKED, page, row]`.
+    pub const PICKED: u32 = 1;
+    /// An article page's prompt was accepted (the app has left): `[PROMPT, page, row]`.
+    pub const PROMPT: u32 = 2;
+}
+
+/// One row of an app page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppRow {
+    pub title: String,
+    pub sub: String,
+    /// Its article page's text (`~n~` = new line).
+    pub body: String,
+    /// Its article page's prompt (empty = none).
+    pub prompt: String,
+    /// A `ttdb_ui` tiled texture id.
+    pub image: u64,
+    /// The page it opens, or [`APP_DETAIL`].
+    pub target: u32,
+}
+
+#[repr(C)]
+struct RawAppRow {
+    title: *const u8,
+    title_len: usize,
+    sub: *const u8,
+    sub_len: usize,
+    body: *const u8,
+    body_len: usize,
+    prompt: *const u8,
+    prompt_len: usize,
+    image: u64,
+    target: u32,
+}
+
+/// Declares the app once, before the phone is first opened: its tile id (unique), tile icon,
+/// name and the rows of each page (1..=4 pages, 40 rows in all). Row counts are fixed from then on.
+pub fn app_define(app_id: u32, icon: u64, name: &str, rows_per_page: &[u8]) -> bool {
+    core_fn!(
+        "visf_addon_app_define_v1",
+        unsafe extern "C" fn(u32, u64, *const u8, usize, *const u8, usize) -> bool
+    )
+    .is_some_and(|f| unsafe { f(app_id, icon, name.as_ptr(), name.len(), rows_per_page.as_ptr(), rows_per_page.len()) })
+}
+
+/// Page `page`'s heading (over its list) and back path text.
+pub fn app_page(page: usize, heading: &str, crumb: &str) -> bool {
+    core_fn!("visf_addon_app_page_v1", unsafe extern "C" fn(u32, *const u8, usize, *const u8, usize) -> bool)
+        .is_some_and(|f| unsafe { f(page as u32, heading.as_ptr(), heading.len(), crumb.as_ptr(), crumb.len()) })
+}
+
+/// Sets row `row` of page `page`.
+pub fn app_row(page: usize, row: usize, r: &AppRow) -> bool {
+    let raw = RawAppRow {
+        title: r.title.as_ptr(),
+        title_len: r.title.len(),
+        sub: r.sub.as_ptr(),
+        sub_len: r.sub.len(),
+        body: r.body.as_ptr(),
+        body_len: r.body.len(),
+        prompt: r.prompt.as_ptr(),
+        prompt_len: r.prompt.len(),
+        image: r.image,
+        target: r.target,
+    };
+    core_fn!("visf_addon_app_row_v1", unsafe extern "C" fn(u32, u32, *const RawAppRow) -> bool)
+        .is_some_and(|f| unsafe { f(page as u32, row as u32, &raw) })
+}
+
+/// Shows or hides the tile; `home` = the page the app opens on.
+pub fn app_show(visible: bool, home: usize) {
+    if let Some(f) = core_fn!("visf_addon_app_show_v1", extern "C" fn(bool, u32)) {
+        f(visible, home as u32);
+    }
+}
+
+/// The next app event `[kind, page, row]` ([`app_event`]).
+pub fn app_poll() -> Option<[u32; 3]> {
+    let f = core_fn!("visf_addon_app_poll_v1", unsafe extern "C" fn(*mut [u32; 3]) -> bool)?;
+    let mut out = [0u32; 3];
+    unsafe { f(&mut out) }.then_some(out)
+}
+
 // ---- Lucia Shift (`lucia_shift.dll`) ---------------------------------------------------------
 
 /// The core has the Lucia Shift services (`visf_addon_stage_start_v1`, ...).
 pub fn shift_available() -> bool {
     [
-        c"visf_addon_menu_capture_as_v1",
-        c"visf_addon_menu_captured_by_v1",
         c"visf_addon_game_ms_v1",
         c"visf_addon_club_at_v1",
         c"visf_addon_club_name_v1",
