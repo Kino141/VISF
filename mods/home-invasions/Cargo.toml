@@ -1,0 +1,26 @@
+# Kino141 fork: Home Invasions, its own mod (`mods\home_invasions.dll`). A Rust port of the logic of the C++
+# Home Invasions (MIT) on VISF's game access. Settings: `home-invasions.ini` beside `mods.ini`. Needs VI Interiors.
+[workspace]
+
+[package]
+name = "home_invasions"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "VISF add-on: break into the homes of VI Interiors"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+visf-addon-sdk = { path = "../addon-sdk" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

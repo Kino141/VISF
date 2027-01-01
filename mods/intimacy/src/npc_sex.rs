@@ -530,7 +530,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let t = crate::extra_switches::get();
     st.men.retain(|c| now_ms < c.until_ms);
     st.women.retain(|c| now_ms < c.until_ms);
-    let off = !enabled() || !crate::is_enabled();
+    // KINOS: Ransom holds a hostage: no NPC Sex at all meanwhile (a running one ends as if switched off).
+    let off = !enabled() || !crate::is_enabled() || crate::addon_api::npc_scenes_quiet();
     // SAFETY: same thread and lock as this function requires.
     unsafe {
         send_off_locked(&mut st, now_ms, &t);

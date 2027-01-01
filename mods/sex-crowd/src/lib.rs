@@ -274,7 +274,8 @@ extern "C" fn frame() {
         }
         alive
     });
-    let scene = (settings::on(ENABLED) && t.max_people > 0)
+    // No crowd while Ransom holds a hostage (`visf_addon_npc_scenes_quiet_v1`).
+    let scene = (settings::on(ENABLED) && t.max_people > 0 && !world::npc_scenes_quiet())
         .then(world::scene)
         .flatten()
         .filter(|&(kind, _, _)| wanted(kind, &t));

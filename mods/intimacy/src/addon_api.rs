@@ -13,8 +13,20 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 /// An add-on's prompt not refreshed for this long is taken down (the DLL stopped calling).
 const STALE_MS: u64 = 500;
 
+/// The add-on row (VISF's escort row, `[Y]` + `[X]`) was last written by us: while it is, no VISF
+/// feature has it.
 static OWNS: AtomicBool = AtomicBool::new(false);
-static LAST_CALL_MS: AtomicU64 = AtomicU64::new(0);
+/// What each add-on wants on the row: `[Y]` (Ragdoll's Knock Down) and `[X]` (Ransom's Take
+/// Ransom), each with its last refresh.
+static ROW: Mutex<AddonRow> = Mutex::new(AddonRow { want: [None, None], call_ms: [0, 0], shown: [None, None] });
+
+struct AddonRow {
+    want: [Option<String>; 2],
+    call_ms: [u64; 2],
+    /// What we last wrote (to see whether the row is still just ours).
+    shown: [Option<String>; 2],
+}
+
 /// Why the add-on prompt is not shown ("" = shown or not asked).
 static WHY: Mutex<&'static str> = Mutex::new("");
 
@@ -98,54 +110,97 @@ pub fn lt_ped(reach_m: f32) -> usize {
 }
 
 /// Shows `label` on the `[Y]` escort row (`None` takes it down). `true` = it is ours and up.
-/// Gives way to every VISF feature: a gated call drops ours without clearing theirs.
+/// Gives way to every VISF feature. Shares the row with [`x_prompt`] (each add-on its own slot).
 pub fn y_prompt(label: Option<&str>) -> bool {
-    if !on_frame() {
-        return false;
-    }
-    LAST_CALL_MS.store(crate::now_ms(), Ordering::Release);
-    let Some(label) = label else {
-        release(true);
-        set_why("");
-        return false;
-    };
-    let Some((player, ppos)) = player_pos() else {
-        release(true);
-        set_why("no player");
-        return false;
-    };
-    let why = gate(player, ppos);
-    if !why.is_empty() {
-        release(false);
-        set_why(why);
-        return false;
-    }
-    if OWNS.load(Ordering::Acquire) {
-        set_why("");
-        return true;
-    }
-    if crate::prompt::has_escort_prompts() {
-        set_why("another prompt has the Y row");
-        return false;
-    }
-    if crate::prompt::set_escort_prompts(Some(label), None, None) {
-        crate::prompt::reset_escort_latches();
-        OWNS.store(true, Ordering::Release);
-        set_why("");
-        return true;
-    }
-    false
+    row_prompt(0, label)
 }
 
 /// Our `[Y]` prompt was pressed this frame.
 pub fn y_pressed() -> bool {
-    on_frame() && OWNS.load(Ordering::Acquire) && crate::prompt::poll_escort_triggered().0
+    row_pressed(0)
 }
 
-fn release(clear: bool) {
-    if OWNS.swap(false, Ordering::AcqRel) && clear {
+/// The same on the row's `[X]` (Ransom's Take Ransom), beside an add-on's `[Y]`.
+pub fn x_prompt(label: Option<&str>) -> bool {
+    row_prompt(1, label)
+}
+
+/// Our `[X]` prompt was pressed this frame.
+pub fn x_pressed() -> bool {
+    row_pressed(1)
+}
+
+fn row_prompt(slot: usize, label: Option<&str>) -> bool {
+    if !on_frame() {
+        return false;
+    }
+    let Ok(mut row) = ROW.lock() else { return false };
+    row.call_ms[slot] = crate::now_ms();
+    let Some(label) = label else {
+        row.want[slot] = None;
+        set_why("");
+        apply_row(&mut row);
+        return false;
+    };
+    let why = match player_pos() {
+        None => "no player",
+        Some((player, ppos)) => gate(player, ppos),
+    };
+    if !why.is_empty() {
+        // A VISF feature comes first: take the whole add-on row down (only if it still shows just
+        // ours, so theirs is never wiped).
+        row.want = [None, None];
+        drop_row(&mut row);
+        set_why(why);
+        return false;
+    }
+    if !OWNS.load(Ordering::Acquire) && crate::prompt::has_escort_prompts() {
+        row.want[slot] = None;
+        set_why("another prompt has the Y row");
+        return false;
+    }
+    row.want[slot] = Some(label.to_owned());
+    set_why("");
+    apply_row(&mut row)
+}
+
+fn row_pressed(slot: usize) -> bool {
+    on_frame()
+        && OWNS.load(Ordering::Acquire)
+        && ROW.lock().is_ok_and(|r| r.shown[slot].is_some())
+        && crate::prompt::poll_escort_slot(slot)
+}
+
+/// Writes what the add-ons want to the row (only when it changed). `true` = it is ours and up.
+fn apply_row(row: &mut AddonRow) -> bool {
+    if row.want.iter().all(Option::is_none) {
+        drop_row(row);
+        return false;
+    }
+    if OWNS.load(Ordering::Acquire) && row.shown == row.want {
+        return true;
+    }
+    if !crate::prompt::set_escort_prompts(row.want[0].as_deref(), row.want[1].as_deref(), None) {
+        return false;
+    }
+    for i in 0..2 {
+        if row.want[i].is_some() && row.shown[i].is_none() {
+            crate::prompt::reset_escort_latch(i);
+        }
+    }
+    row.shown = row.want.clone();
+    OWNS.store(true, Ordering::Release);
+    true
+}
+
+/// Takes the add-on row down if it still shows just what we wrote.
+fn drop_row(row: &mut AddonRow) {
+    if OWNS.swap(false, Ordering::AcqRel)
+        && crate::prompt::escort_row_shows(row.shown[0].as_deref(), row.shown[1].as_deref())
+    {
         let _ = crate::prompt::set_escort_prompts(None, None, None);
     }
+    row.shown = [None, None];
 }
 
 /// The 16-byte entity ref natives take (BBCVIHook's mode 0, as `ambient/guard.rs`), if `ped` is a
@@ -160,6 +215,67 @@ pub fn ped_ref(ped: usize) -> Option<EntityRef16> {
     (id.0[0] != 0 || id.0[1] != 0).then_some(id)
 }
 
+/// The 16-byte entity ref natives take, of any live ped, vehicle or object (mode 0, as [`ped_ref`]).
+pub fn entity_ref(ent: usize) -> Option<EntityRef16> {
+    if !on_frame() || !(rva::is_ped_live(ent) || rva::is_vehicle_live(ent) || rva::is_object_live(ent)) {
+        return None;
+    }
+    let convert: unsafe extern "win64" fn(usize, *mut EntityRef16, u32) = unsafe { std::mem::transmute(rva::base() + rva::RVA_ENTITY_TO_REF16) };
+    let mut id = EntityRef16::default();
+    unsafe { convert(ent, &mut id, 0) };
+    (id.0[0] != 0 || id.0[1] != 0).then_some(id)
+}
+
+/// Calls the script native `hash` with `args` (8-byte cells); its return cells go to `ret`. False:
+/// an unknown hash, too many args, or off the script frame. See `natives.rs` for the cells.
+///
+/// # Safety
+/// The args must be what that native takes.
+pub unsafe fn native(hash: u64, args: &[u64], ret: &mut [u64; crate::natives::RET_CELLS]) -> bool {
+    on_frame() && unsafe { crate::natives::call(hash, args, ret) }
+}
+
+/// Starts making a prop (the game's 64-bit model key) at `pos`: a ticket for [`spawn_poll`], 0 if refused (the log says why).
+pub fn object_spawn(model_key: u64, pos: Vec3) -> u32 {
+    if !on_frame() {
+        return 0;
+    }
+    // SAFETY: on the script frame, under the natives lock of the frame bus.
+    match unsafe { crate::spawn::spawn_object(model_key, pos) } {
+        Ok(t) => t,
+        Err(why) => {
+            tracing::info!("add-on spawn of {model_key:#018x} refused: {why}");
+            0
+        }
+    }
+}
+
+/// 0 pending, 1 done (the entity ref in `out`), -1 failed or unknown.
+pub fn spawn_poll(ticket: u32, out: &mut [u64; 2]) -> i32 {
+    match crate::spawn::poll(ticket) {
+        crate::spawn::Outcome::Pending => 0,
+        crate::spawn::Outcome::Done(r) => {
+            *out = r;
+            1
+        }
+        crate::spawn::Outcome::Failed(_) => -1,
+    }
+}
+
+pub fn spawn_forget(ticket: u32) {
+    crate::spawn::forget(ticket);
+}
+
+/// Deletes an entity by its ref (made no longer the script's first). Script frame.
+pub fn entity_delete(r: [u64; 2]) -> bool {
+    if !on_frame() {
+        return false;
+    }
+    // SAFETY: script frame.
+    unsafe { crate::spawn::delete(r) };
+    true
+}
+
 /// A VISF toast. Any thread.
 pub fn toast(title: &str, body: &str, secs: f32) {
     crate::undress::request_toast(title, body, secs);
@@ -167,18 +283,27 @@ pub fn toast(title: &str, body: &str, secs: f32) {
 
 /// An add-on's prompt is up but its DLL stopped refreshing it.
 pub(crate) fn has_script_work() -> bool {
-    OWNS.load(Ordering::Acquire) && crate::now_ms().saturating_sub(LAST_CALL_MS.load(Ordering::Acquire)) > STALE_MS
+    let now = crate::now_ms();
+    OWNS.load(Ordering::Acquire)
+        && ROW.try_lock().is_ok_and(|r| (0..2).any(|i| r.want[i].is_some() && now.saturating_sub(r.call_ms[i]) > STALE_MS))
 }
 
 /// Takes a stale add-on prompt down.
 ///
 /// # Safety
 /// Script thread, with the natives lock held (`undress::fork_pump`).
-pub(crate) unsafe fn pump_script_thread_locked(_now: u64) {
-    if has_script_work() {
-        tracing::info!("intimacy[addon]: an add-on's prompt went stale; taken down");
-        release(true);
+pub(crate) unsafe fn pump_script_thread_locked(now: u64) {
+    if !has_script_work() {
+        return;
     }
+    let Ok(mut row) = ROW.lock() else { return };
+    for i in 0..2 {
+        if row.want[i].is_some() && now.saturating_sub(row.call_ms[i]) > STALE_MS {
+            tracing::info!("intimacy[addon]: an add-on's prompt went stale; taken down");
+            row.want[i] = None;
+        }
+    }
+    apply_row(&mut row);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -832,4 +957,164 @@ pub fn app_poll() -> Option<[u32; 3]> {
 /// The folder that holds `intimacy-keys.ini` (and `intimacy-purses.ini`). Any thread.
 pub fn keys_dir() -> Option<std::path::PathBuf> {
     crate::keybinds::ini_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
+}
+
+// ---- Companions and hostages (Ransom, `ransom.dll`) ------------------------------------------
+
+/// A claimed ped made the player's companion by [`companion`]: its group and the relationship
+/// group it had before, put back by `companion(ped, false)`.
+#[derive(Clone, Copy)]
+struct Companion {
+    ped: usize,
+    handle: u32,
+    group: Option<rva::GroupId16>,
+    rel_before: u32,
+}
+
+static COMPANIONS: Mutex<Vec<Companion>> = Mutex::new(Vec::new());
+
+/// A [`claim`]ed ped becomes the player's companion (`on`) the way a flirt pickup does
+/// (`bootycall::join_player_group_locked`: player ally, no ambient reactions, the player's group,
+/// never leaves it), so the game walks them after the player and into and out of the car. `off`
+/// undoes all of it (`release_ped_from_player_group_locked`) and gives back their old relationship
+/// group. `true` = in the group now (on) / out of it (off).
+pub fn companion(ped: usize, on: bool) -> bool {
+    if !on_frame() || !rva::is_ped_live(ped) {
+        return false;
+    }
+    let Some(player) = rva::local_player_ped() else { return false };
+    let handle = unsafe { rva::rd::<u32>(ped + rva::ENT_HANDLE_OFF) }.unwrap_or(0);
+    let mut list = COMPANIONS.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|c| rva::is_ped_live(c.ped) && unsafe { rva::rd::<u32>(c.ped + rva::ENT_HANDLE_OFF) } == Some(c.handle));
+    if on {
+        if !is_claimed(ped) {
+            return false;
+        }
+        // SAFETY: on the script frame, which holds the natives lock.
+        let (group, rel) = unsafe { crate::bootycall::join_player_group_locked(player, ped, "addon_companion") };
+        let in_group = group.is_some_and(|g| unsafe { rva::is_ped_in_group_of_locked(ped, &g, false) });
+        match list.iter_mut().find(|c| c.ped == ped) {
+            // A rejoin keeps the relationship group from the first join (now it is the ally one).
+            Some(c) => c.group = group,
+            None => list.push(Companion { ped, handle, group, rel_before: rel }),
+        }
+        in_group
+    } else {
+        let Some(i) = list.iter().position(|c| c.ped == ped) else { return true };
+        let c = list.swap_remove(i);
+        let orig = (c.rel_before != 0).then_some(c.rel_before);
+        // SAFETY: on the script frame, which holds the natives lock.
+        unsafe { crate::bootycall::release_ped_from_player_group_locked(ped, c.group, Some(orig), true, "addon_companion") }
+    }
+}
+
+/// NPC Sex and Sex Crowd stay off until this time (refreshed by [`quiet_npc_scenes`]).
+static NPC_SCENES_QUIET_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// A quiet request lapses after this long without a refresh (the add-on stopped calling).
+const QUIET_STALE_MS: u64 = 2_000;
+
+/// No NPC Sex scene starts and Sex Crowd gathers no one while `on` is refreshed (Ransom, while a
+/// hostage is held). Any thread.
+pub fn quiet_npc_scenes(on: bool) {
+    let until = if on { crate::now_ms().saturating_add(QUIET_STALE_MS) } else { 0 };
+    NPC_SCENES_QUIET_UNTIL_MS.store(until, Ordering::Release);
+}
+
+/// [`quiet_npc_scenes`] holds now.
+pub fn npc_scenes_quiet() -> bool {
+    crate::now_ms() < NPC_SCENES_QUIET_UNTIL_MS.load(Ordering::Acquire)
+}
+
+/// The wanted component of a ped: `(entity id) -> *component` (VIper's `WANTED_COMPONENT`).
+const RVA_WANTED_COMPONENT: usize = 0x00D0_1E10;
+const ENTRY_WANTED_COMPONENT: &[u8] = &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+/// Sets the wanted level: `(ped, level, 1, 1, 1)` (VIper's `WANTED_SET_LEVEL`).
+const RVA_WANTED_SET_LEVEL: usize = 0x0236_7480;
+const ENTRY_WANTED_SET_LEVEL: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+/// The current level (i32) in the wanted component.
+const WANTED_CURRENT_LEVEL: usize = 0x5F2C;
+const WANTED_MAX_LEVEL: u32 = 6;
+
+fn entry_ok(rva_off: usize, entry: &[u8]) -> bool {
+    let b = rva::base();
+    b != 0 && entry.iter().enumerate().all(|(i, &e)| unsafe { rva::rd::<u8>(b + rva_off + i) } == Some(e))
+}
+
+/// Raises the player's wanted level to at least `level` (never lowers it). The level now, or -1
+/// (off the script frame, or this game's functions are not the expected ones).
+pub fn wanted_at_least(level: u32) -> i32 {
+    if !on_frame() || !entry_ok(RVA_WANTED_COMPONENT, ENTRY_WANTED_COMPONENT) || !entry_ok(RVA_WANTED_SET_LEVEL, ENTRY_WANTED_SET_LEVEL) {
+        return -1;
+    }
+    let Some(player) = rva::local_player_ped() else { return -1 };
+    let Some(id) = (unsafe { rva::rd::<u32>(player + rva::ENT_HANDLE_OFF) }) else { return -1 };
+    let b = rva::base();
+    // SAFETY: checked entries, VIper's verified signatures; on the script frame.
+    unsafe {
+        let comp: unsafe extern "win64" fn(u32) -> usize = std::mem::transmute(b + RVA_WANTED_COMPONENT);
+        let w = comp(id);
+        if !rva::is_valid_ptr(w) {
+            return -1;
+        }
+        let now = rva::rd::<i32>(w + WANTED_CURRENT_LEVEL).unwrap_or(0).max(0) as u32;
+        let level = level.min(WANTED_MAX_LEVEL);
+        if now < level {
+            let set: unsafe extern "win64" fn(usize, i32, u8, u8, u8) = std::mem::transmute(b + RVA_WANTED_SET_LEVEL);
+            set(player, level as i32, 1, 1, 1);
+        }
+        rva::rd::<i32>(w + WANTED_CURRENT_LEVEL).unwrap_or(-1)
+    }
+}
+
+// ---- Blips (Ransom's drop point) -------------------------------------------------------------
+
+const BLIP_STYLE_OBJECTIVE: u32 = 0x1857_A152;
+const BLIP_MODIFIER_GPS_WAYPOINT: u32 = 0x17A6_64B2;
+/// The one sprite seen to draw in VI so far.
+const BLIP_SPRITE_DEFAULT: &str = "blip_ambient_partner";
+
+/// Add-on blips (to remove only ours), and which one holds the GPS route.
+static BLIPS: Mutex<(Vec<i32>, i32)> = Mutex::new((Vec::new(), 0));
+
+/// An objective blip at `pos` named `label` (`sprite` "" = the default), with the GPS route on it
+/// if `route`. The blip id, or 0.
+pub fn blip(pos: Vec3, sprite: &str, label: &str, route: bool) -> i32 {
+    if !on_frame() {
+        return 0;
+    }
+    let sprite = if sprite.is_empty() { BLIP_SPRITE_DEFAULT } else { sprite };
+    let sprite_hash = crate::math::joaat32(&sprite.to_ascii_lowercase());
+    let id = unsafe { rva::create_native_blip_at_coords_locked(pos, BLIP_STYLE_OBJECTIVE, sprite_hash, label) };
+    let Ok(mut b) = BLIPS.lock() else { return id };
+    if id != 0 {
+        b.0.push(id);
+        if route {
+            unsafe {
+                rva::add_native_blip_modifier_locked(id, BLIP_MODIFIER_GPS_WAYPOINT);
+                rva::set_native_gps_blip_locked(id);
+                let _ = rva::set_native_blip_route_locked(id);
+            }
+            b.1 = id;
+        }
+    }
+    id
+}
+
+/// Removes an add-on blip (its GPS route too). False: not one of ours.
+pub fn blip_remove(id: i32) -> bool {
+    if !on_frame() || id == 0 {
+        return false;
+    }
+    let Ok(mut b) = BLIPS.lock() else { return false };
+    let Some(i) = b.0.iter().position(|&x| x == id) else { return false };
+    b.0.swap_remove(i);
+    if b.1 == id {
+        b.1 = 0;
+        unsafe {
+            rva::clear_native_blip_route_locked();
+            rva::set_native_gps_blip_locked(0);
+        }
+    }
+    unsafe { rva::remove_native_blip_locked(id) };
+    true
 }

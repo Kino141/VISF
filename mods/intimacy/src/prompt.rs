@@ -1163,6 +1163,45 @@ pub fn poll_escort_triggered() -> (bool, bool, bool) {
     (p, s, c)
 }
 
+/// KINOS: polls one escort-row slot only (0 = `[Y]`, 1 = `[X]`, 2 = `[B]`), leaving the others'
+/// presses for their owners (the add-on row: Ragdoll on `[Y]`, Ransom on `[X]`).
+pub fn poll_escort_slot(row: usize) -> bool {
+    if row > 2 || !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let Ok(mut mgr) = PROMPTS.try_lock() else {
+        return false;
+    };
+    const NAMES: [&str; 3] = ["Escort Primary", "Escort Secondary", "Escort Cancel"];
+    poll_slot_triggered(&mut mgr.slots[6 + row], NAMES[row], false)
+}
+
+/// KINOS: clears one escort-row slot's trigger latch (see [`poll_escort_slot`]).
+pub fn reset_escort_latch(row: usize) {
+    if row > 2 || !READY.load(Ordering::Acquire) {
+        return;
+    }
+    if let Ok(mut mgr) = PROMPTS.try_lock() {
+        let slot = &mut mgr.slots[6 + row];
+        slot.prev_pressed = false;
+        slot.armed_release = false;
+    }
+}
+
+/// KINOS: the escort row shows just `primary` on `[Y]` and `secondary` on `[X]` (what the add-on row
+/// last wrote), so clearing it wipes no VISF feature's prompt. `None` = that slot is down.
+pub fn escort_row_shows(primary: Option<&str>, secondary: Option<&str>) -> bool {
+    let Ok(mgr) = PROMPTS.try_lock() else {
+        return false;
+    };
+    let x = &mgr.slots[7];
+    let x_ok = match secondary {
+        None => !x.visible,
+        Some(l) => x.visible && x.last_text == bbc_mods::lang::tr(l).as_ref(),
+    };
+    mgr.escort_primary_label.as_deref() == primary && x_ok && !mgr.slots[8].visible
+}
+
 /// Clears trigger latches on all Escort / Dance prompt slots (`slot[6..9]`).
 pub fn reset_escort_latches() {
     if !READY.load(Ordering::Acquire) {

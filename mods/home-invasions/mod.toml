@@ -1,0 +1,8 @@
+name = "VISF Home Invasions"
+version = "0.1.0"
+author = "Kino141"
+description = "Break into the homes of VI Interiors: listen at the door, get in, and whoever lives there notices. Needs BBC Mods (VISF) and VI Interiors. Settings: Mod Settings > Home Invasions, home-invasions.ini."
+library = "libhome_invasions.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"

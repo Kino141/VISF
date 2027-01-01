@@ -1,0 +1,8 @@
+name = "VISF Ransom"
+version = "0.1.0"
+author = "Kino141"
+description = "Aim at someone and take them hostage: they follow you and ride in your car like a flirt pickup. Letting them go or their death calls it off (their death brings 3 stars). Needs BBC Mods (VISF). Settings: Mod Settings > Ransom, ransom.ini."
+library = "libransom.so"
+requires = ["bbc-mods"]
+enabled = true
+abi = "1.4"

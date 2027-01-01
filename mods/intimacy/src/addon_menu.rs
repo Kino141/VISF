@@ -12,7 +12,7 @@
 //! buttons off (`mandy_sink::hook_control_update`). A scene starting, the name box opening, or the
 //! add-on not refreshing for [`STALE_MS`] ends that at once.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::{gamepad, keybinds};
 
@@ -39,6 +39,17 @@ static HELD: AtomicU32 = AtomicU32::new(0);
 static PRESSED: AtomicU32 = AtomicU32::new(0);
 static FREE_AT_MS: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// Ransom's binds (`ransom.dll`), by the index the add-on asks with: 0 = release the hostage,
+/// 1 = save a drop spot. Read on foot or in a car.
+const RANSOM_BINDS: [(keybinds::PadAction, keybinds::Action); 2] =
+    [(keybinds::PadAction::RansomRelease, keybinds::Action::RansomRelease), (keybinds::PadAction::RansomMarkSpot, keybinds::Action::RansomMarkSpot)];
+/// Each pressed since Ransom last read it (their own latches: the Cash Menu's reads empty [`PRESSED`]).
+static RANSOM_PRESSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+/// Ransom's bind `which` ([`RANSOM_BINDS`]) was pressed since the last call.
+pub fn take_ransom_bind(which: usize) -> bool {
+    RANSOM_PRESSED.get(which).is_some_and(|b| b.swap(false, Ordering::AcqRel))
+}
 
 fn blocked_now() -> bool {
     crate::is_scene_active() || crate::name_entry::is_open()
@@ -147,6 +158,16 @@ pub(crate) fn frame(
             }
             if pad.bind_pressed_ex(p.modifier, p.button, 0) || keys.action_pressed_ex(binds, a, &[]) {
                 pressed |= b;
+            }
+        }
+    }
+    // Ransom (`ransom.dll`): let the hostage go, on foot or in a car. Read always; the add-on acts
+    // on it only while it holds a hostage.
+    if foreground && !game_paused && !crate::native_ui::is_modal_open() && !crate::rva::is_cellphone_active() {
+        for (i, &(pa, a)) in RANSOM_BINDS.iter().enumerate() {
+            let p = binds.get_pad(pa);
+            if pad.bind_pressed_ex(p.modifier, p.button, 0) || keys.action_pressed_ex(binds, a, &[]) {
+                RANSOM_PRESSED[i].store(true, Ordering::Release);
             }
         }
     }

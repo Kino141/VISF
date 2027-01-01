@@ -374,6 +374,70 @@ pub extern "C" fn visf_addon_set_player_group_v1(ped: usize, join: bool) -> bool
     intimacy::addon_api::set_player_group(ped, join)
 }
 
+/// A claimed ped becomes the player's companion the way a flirt pickup does (`on`), or stops being
+/// one. True = in the group now (on) / out of it (off). (Ransom, `ransom.dll`.)
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_companion_v1(ped: usize, on: bool) -> bool {
+    intimacy::addon_api::companion(ped, on)
+}
+
+/// No NPC Sex and no Sex Crowd while this is refreshed with `on` (lapses after 2 s without).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_quiet_npc_scenes_v1(on: bool) {
+    intimacy::addon_api::quiet_npc_scenes(on);
+}
+
+/// [`visf_addon_quiet_npc_scenes_v1`] holds now.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_npc_scenes_quiet_v1() -> bool {
+    intimacy::addon_api::npc_scenes_quiet()
+}
+
+/// Raises the player's wanted level to at least `level`: the level now, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_wanted_at_least_v1(level: u32) -> i32 {
+    intimacy::addon_api::wanted_at_least(level)
+}
+
+/// The add-on row's `[X]` (beside an add-on's `[Y]`): `label` null = take it down. True = it is
+/// ours and up. (Ransom's Take Ransom.)
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_x_prompt_v1(label: *const u8, len: usize) -> bool {
+    intimacy::addon_api::x_prompt(addon_str(label, len))
+}
+
+/// Our `[X]` prompt was pressed this frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_x_pressed_v1() -> bool {
+    intimacy::addon_api::x_pressed()
+}
+
+/// `ransom_release` / `pad_ransom_release` (intimacy-keys.ini) was pressed since the last call.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_ransom_release_v1() -> bool {
+    intimacy::addon_menu::take_ransom_bind(0)
+}
+
+/// Ransom's bind `which` (0 = release, 1 = save a drop spot) was pressed since the last call.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_ransom_bind_v1(which: u32) -> bool {
+    intimacy::addon_menu::take_ransom_bind(which as usize)
+}
+
+/// An objective blip at `pos` named `label` (`sprite` empty = the default), with the GPS route if
+/// `route`: its id, or 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_blip_v1(pos: *const [f32; 3], sprite: *const u8, sprite_len: usize, label: *const u8, label_len: usize, route: bool) -> i32 {
+    let Some(v) = addon_vec(pos) else { return 0 };
+    intimacy::addon_api::blip(v, addon_str(sprite, sprite_len).unwrap_or(""), addon_str(label, label_len).unwrap_or(""), route)
+}
+
+/// Removes a blip [`visf_addon_blip_v1`] made (and its GPS route).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_blip_remove_v1(id: i32) -> bool {
+    intimacy::addon_api::blip_remove(id)
+}
+
 /// Puts a claimed ped's own outfit back on.
 #[unsafe(no_mangle)]
 pub extern "C" fn visf_addon_restore_outfit_v1(ped: usize) -> bool {
@@ -558,4 +622,90 @@ pub unsafe extern "C" fn visf_addon_keys_dir_v1(buf: *mut u8, cap: usize) -> usi
         unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len()) };
     }
     s.len()
+}
+
+// ---- Natives by hash (Home Invasions and later add-ons). Script frame only. -----------------
+
+/// Calls the script native `hash` with `argc` 8-byte cells from `args`; up to `ret_cells` of its
+/// return cells go to `ret`. False: an unknown hash, too many args (48), or off the script frame.
+/// Cells: see `intimacy/src/natives.rs` (an entity is its two-cell ref from
+/// `visf_addon_entity_ref_v1`, a Vector3 is x,y packed in one cell and z in the next).
+///
+/// # Safety
+/// `args` readable for `argc` cells (or null with 0); `ret` null or writable for `ret_cells`. The
+/// cells must be what that native takes: wrong ones can crash the game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_native_v1(hash: u64, args: *const u64, argc: u32, ret: *mut u64, ret_cells: u32) -> bool {
+    let args: &[u64] = if argc == 0 || args.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(args, argc as usize) } };
+    let mut out = [0u64; intimacy::natives::RET_CELLS];
+    if !unsafe { intimacy::addon_api::native(hash, args, &mut out) } {
+        return false;
+    }
+    if !ret.is_null() {
+        let n = (ret_cells as usize).min(out.len());
+        unsafe { std::ptr::copy_nonoverlapping(out.as_ptr(), ret, n) };
+    }
+    true
+}
+
+/// The title has a native with this hash (reads the table if it was not yet). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_native_exists_v1(hash: u64) -> bool {
+    intimacy::natives::exists(hash)
+}
+
+/// How many natives are known by hash (0 until the table is read). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_native_count_v1() -> u32 {
+    intimacy::natives::count() as u32
+}
+
+/// Writes the 16-byte entity ref natives take of a live ped, vehicle or object to `out`.
+///
+/// # Safety
+/// `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_entity_ref_v1(ent: usize, out: *mut [u64; 2]) -> bool {
+    match intimacy::addon_api::entity_ref(ent) {
+        Some(r) if !out.is_null() => {
+            unsafe { *out = r.0 };
+            true
+        }
+        _ => false,
+    }
+}
+
+// ---- Props made by ticket (`intimacy/src/spawn.rs`). Script frame only. --------------------------
+
+/// Starts making the prop `model_key` (the low 64 bits of MurmurHash3 x64 128 of its lowercase name) at x, y, z. A ticket
+/// for `visf_addon_spawn_poll_v1`, 0 if refused (the log says why).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_object_spawn_v1(model_key: u64, x: f32, y: f32, z: f32) -> u32 {
+    intimacy::addon_api::object_spawn(model_key, intimacy::math::Vec3 { x, y, z })
+}
+
+/// 0 still coming, 1 there (its entity ref to `out`), -1 it failed or no such ticket. A final answer comes once.
+///
+/// # Safety
+/// `out` null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_spawn_poll_v1(ticket: u32, out: *mut [u64; 2]) -> i32 {
+    let mut r = [0u64; 2];
+    let v = intimacy::addon_api::spawn_poll(ticket, &mut r);
+    if v == 1 && !out.is_null() {
+        unsafe { *out = r };
+    }
+    v
+}
+
+/// Not waited for any more: a prop that still comes is deleted.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_spawn_forget_v1(ticket: u32) {
+    intimacy::addon_api::spawn_forget(ticket)
+}
+
+/// Deletes an entity by its 16-byte ref (made no longer a script's first).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_entity_delete_v1(a: u64, b: u64) -> bool {
+    intimacy::addon_api::entity_delete([a, b])
 }

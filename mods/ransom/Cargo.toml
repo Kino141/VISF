@@ -1,0 +1,23 @@
+# Kino141 fork: Ransom, its own mod (`mods\ransom.dll`). Take someone hostage at gunpoint; they follow you like a
+# flirt pickup (VISF's own companion code). Settings: `ransom.ini` beside `mods.ini`.
+[workspace]
+
+[package]
+name = "ransom"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "VISF add-on: take someone hostage for ransom"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+visf-addon-sdk = { path = "../addon-sdk" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
