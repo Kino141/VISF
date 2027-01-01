@@ -22,7 +22,13 @@ the stage.
    - Within *Walk-Out Radius* of Jason (and not in that club): she jogs away (on the side she
      stands) and is hidden once she is *Hide Distance* away, or 10 m away with a wall between
      them, or after 25 s.
-   - Farther away, or sent from inside her club: hidden at once where she is.
+   - Sent while she is with Jason inside that club (he on foot): straight onto the pole, never
+     hidden. If she is already dancing there in Jason's own Lucia Stage Show, that show becomes the
+     shift show as it is (same pole, move and outfit; `lucia_stage::start_shift_locked`); her tips
+     are hers from then on, and she rejoins his group when the shift is over if she was in it.
+     (Fourth test, 2027-01-01: the running show refused a second one, so she stayed hidden.)
+     When no pole can be used she is hidden as below.
+   - Farther away: hidden at once where she is.
    - Not loaded by the game at all: the shift runs without her; she is looked for once a second
      and hidden as soon as she shows up.
    - Hidden = invisible, frozen, no collision, ignores events; she is not deleted, so her wallet
@@ -45,7 +51,9 @@ the stage.
      *Lucia is getting ready backstage...* shows while her model loads. The stand-in is deleted when
      Jason leaves the club, when the shift ends (she does not walk back with him: the shift ends with
      the summary toast, as when no Lucia is loaded), when Jason is no longer the player, and when the
-     game loads its own Lucia (who then takes over, hidden). Pay never goes into the stand-in's
+     game loads its own Lucia (who then takes over, hidden). The game's own Lucia loaded but more
+     than 100 m away and not yet claimable (in a car, say: fourth test) does not stop the stand-in.
+     Pay never goes into the stand-in's
      wallet. Her model or look not loading in 20 s: asked again every 10 s.
 8. **Coming back** (hours done, wallet full, called back): once Jason is on foot she is shown about
    10 m behind him (6 m, then 2 m, when a wall is in the way), in her own clothes, and runs to him.

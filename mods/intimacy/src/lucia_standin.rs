@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Model + look streaming gives up after this long (the add-on may ask again).
 const STREAM_TIMEOUT_MS: u64 = 20_000;
+/// The game's own Lucia this close to where the stand-in would be: no stand-in (use her).
+pub(crate) const OWN_LUCIA_NEAR_M: f32 = 100.0;
 
 /// [`request_locked`] results other than a ped.
 pub mod status {

@@ -591,7 +591,17 @@ fn start(t: &Tuning, player: usize, club: usize, hours: u32, now: u64) -> Option
             }
             let lpos = world::entity_pos(l).unwrap_or(jpos);
             let near = lpos.dist(jpos) <= t.radius_m;
-            if near && world::club_at(jpos) != Some(club) {
+            let in_that_club = world::club_at(jpos) == Some(club);
+            if near
+                && in_that_club
+                && world::ped_flags(player) & flag::IN_VEHICLE == 0
+                && world::stage_start(l, club) == stage_start_result::STARTED
+            {
+                // With him in that club (maybe already dancing in his own show): straight onto the
+                // pole, never hidden (his show, if one runs, just becomes her shift show).
+                let _ = world::stage_end_reason();
+                Phase::OnStage
+            } else if near && !in_that_club {
                 let fwd = world::entity_forward(player).unwrap_or(Vec3::new(0.0, 1.0, 0.0));
                 let to = leave_target(jpos, lpos, fwd, LEAVE_DIST_M);
                 world::task_go_to(l, to, 2.0, -1, 2.0);
