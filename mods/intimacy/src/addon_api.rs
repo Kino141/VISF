@@ -766,6 +766,17 @@ pub fn stage_start(lucia: usize, venue: usize) -> i32 {
     unsafe { crate::lucia_stage::start_shift_locked(lucia, venue, crate::now_ms()) }
 }
 
+/// What Lucia is busy with (`lucia_stage::LuciaBusy`: 0 free, 1 Jason's stage show, 2 a shift).
+pub fn lucia_busy() -> i32 {
+    crate::lucia_stage::lucia_busy() as i32
+}
+
+/// Marks a Lucia Shift on (`on`) or over; not marked while Jason's stage show runs. Returns what
+/// she was busy with before (as [`lucia_busy`]).
+pub fn shift_busy(on: bool) -> i32 {
+    crate::lucia_stage::set_shift_busy(on) as i32
+}
+
 /// A shift stage show is on.
 pub fn stage_on() -> bool {
     crate::lucia_stage::shift_show_on()

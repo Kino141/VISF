@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use addon_sdk::settings::{self, Kind, Row, Table};
-use addon_sdk::world::{self, APP_DETAIL, AppRow, app_event, flag, stage_end, stage_start_result};
+use addon_sdk::world::{self, APP_DETAIL, AppRow, app_event, busy, flag, stage_end, stage_start_result};
 use addon_sdk::{Vec3, core, now_ms};
 
 // ---- Settings --------------------------------------------------------------------------------
@@ -450,6 +450,8 @@ static OWED: Mutex<(i64, u64)> = Mutex::new((0, 0));
 /// The core can spawn a stand-in Lucia (older cores cannot: she is then only seen when the game
 /// has her loaded).
 static STANDIN_OK: AtomicBool = AtomicBool::new(false);
+/// The core was last told a shift is on ([`world::shift_busy`]).
+static BUSY_SENT: AtomicBool = AtomicBool::new(false);
 
 fn toast(title: &str, body: &str) {
     world::toast(title, body, 4.0);
@@ -566,9 +568,21 @@ fn tick_pay(s: &mut Shift, t: &Tuning) {
 
 /// Starts a shift at `club` for `hours`, wherever she is. `None` = she can't go (a toast said why).
 fn start(t: &Tuning, player: usize, club: usize, hours: u32, now: u64) -> Option<Shift> {
+    // One thing at a time: not while she dances in Jason's own stage show.
+    if world::lucia_busy() == busy::STAGE_SHOW {
+        toast("LUCIA", "Lucia is dancing for Jason: end the stage show first");
+        core::log("not sent: Jason's stage show runs");
+        return None;
+    }
     let jpos = world::entity_pos(player).unwrap_or(Vec3::ZERO);
     let lucia = find_lucia(jpos);
     if let Some(l) = lucia {
+        // Sent while his partner, the game keeps bringing her to him (hidden): split up first.
+        if world::in_player_group(l) == Some(true) {
+            toast("LUCIA", "Split up with Lucia before sending her to work");
+            core::log("not sent: Lucia is in Jason's group (split up first)");
+            return None;
+        }
         if let Some((_, bal)) = wallet_balance(l)
             && bal >= t.wallet_cap
         {
@@ -581,14 +595,10 @@ fn start(t: &Tuning, player: usize, club: usize, hours: u32, now: u64) -> Option
             return None;
         }
     }
-    let mut was_in_group = false;
+    let was_in_group = false;
     let phase = match lucia {
         None => Phase::Working,
         Some(l) => {
-            was_in_group = world::in_player_group(l).unwrap_or(false);
-            if was_in_group {
-                world::set_player_group(l, false);
-            }
             let lpos = world::entity_pos(l).unwrap_or(jpos);
             let near = lpos.dist(jpos) <= t.radius_m;
             let in_that_club = world::club_at(jpos) == Some(club);
@@ -597,8 +607,7 @@ fn start(t: &Tuning, player: usize, club: usize, hours: u32, now: u64) -> Option
                 && world::ped_flags(player) & flag::IN_VEHICLE == 0
                 && world::stage_start(l, club) == stage_start_result::STARTED
             {
-                // With him in that club (maybe already dancing in his own show): straight onto the
-                // pole, never hidden (his show, if one runs, just becomes her shift show).
+                // With him in that club: straight onto the pole, never hidden.
                 let _ = world::stage_end_reason();
                 Phase::OnStage
             } else if near && !in_that_club {
@@ -1048,6 +1057,12 @@ extern "C" fn frame() {
     let is_lucia = player != 0 && world::ped_flags(player) & (flag::LUCIA | flag::PLAYER) == (flag::LUCIA | flag::PLAYER);
     if shift.is_none() && (is_jason || is_lucia) {
         flush_owed(player, is_lucia, t.wallet_cap, now);
+    }
+
+    // The core knows a shift is on, so Jason's stage show waits for it.
+    let on = shift.is_some();
+    if BUSY_SENT.swap(on, Ordering::Relaxed) != on {
+        world::shift_busy(on);
     }
 
     if let Some(app) = app.as_mut() {

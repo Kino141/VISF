@@ -387,6 +387,19 @@ pub extern "C" fn visf_addon_stage_start_v1(lucia: usize, venue: u32) -> i32 {
     intimacy::addon_api::stage_start(lucia, venue as usize)
 }
 
+/// What Lucia is busy with: 0 free, 1 Jason's stage show, 2 a Lucia Shift.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_lucia_busy_v1() -> i32 {
+    intimacy::addon_api::lucia_busy()
+}
+
+/// Marks a Lucia Shift on (`on`) or over (not while Jason's stage show runs); returns what she
+/// was busy with before.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_lucia_shift_busy_v1(on: bool) -> i32 {
+    intimacy::addon_api::shift_busy(on)
+}
+
 /// A shift stage show is on.
 #[unsafe(no_mangle)]
 pub extern "C" fn visf_addon_stage_on_v1() -> bool {

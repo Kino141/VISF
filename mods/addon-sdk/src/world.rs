@@ -573,6 +573,29 @@ pub fn stage_start(lucia: usize, venue: usize) -> i32 {
         .map_or(stage_start_result::REFUSED, |f| f(lucia, venue as u32))
 }
 
+/// What Lucia is busy with ([`lucia_busy`], [`shift_busy`]). Jason's stage show and a Lucia
+/// Shift never run together.
+pub mod busy {
+    /// Unknown (a core without it).
+    pub const UNKNOWN: i32 = -1;
+    pub const FREE: i32 = 0;
+    /// Jason's own stage show.
+    pub const STAGE_SHOW: i32 = 1;
+    /// A Lucia Shift.
+    pub const SHIFT: i32 = 2;
+}
+
+/// What Lucia is busy with now ([`busy`]).
+pub fn lucia_busy() -> i32 {
+    core_fn!("visf_addon_lucia_busy_v1", extern "C" fn() -> i32).map_or(busy::UNKNOWN, |f| f())
+}
+
+/// Marks a Lucia Shift on (`on`) or over. The core does not mark it while Jason's stage show runs.
+/// Returns what she was busy with before ([`busy`]).
+pub fn shift_busy(on: bool) -> i32 {
+    core_fn!("visf_addon_lucia_shift_busy_v1", extern "C" fn(bool) -> i32).map_or(busy::UNKNOWN, |f| f(on))
+}
+
 /// A shift stage show is on.
 pub fn stage_on() -> bool {
     core_fn!("visf_addon_stage_on_v1", extern "C" fn() -> bool).is_some_and(|f| f())

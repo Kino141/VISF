@@ -18,16 +18,18 @@ the stage.
 3. **Pick the hours**: one row per shift length, 1 to *Longest Shift*, each with its expected pay.
    Picking one opens a page with the club, the hours and the pay, and the **Send Lucia (N h)**
    prompt. Back returns to the hours, then to the clubs, then leaves the app.
-4. **She leaves, from anywhere**:
+4. **She leaves, from anywhere**. Not sent (a toast says why) while:
+   - she is Jason's partner (in his group): *Split up with Lucia before sending her to work*.
+     Sent as his partner, the game kept bringing her to him, still hidden (fifth test, 2027-01-01).
+   - she dances in Jason's own Lucia Stage Show: *end the stage show first*. One thing at a time:
+     `lucia_stage::LuciaBusy` is `Free`, `StageShow` (Jason's show, from its clock-in modal) or
+     `Shift` (the whole Lucia Shift, marked by the add-on through `visf_addon_lucia_shift_busy_v1`).
+     While a shift is on, Jason's stage show prompt is not offered (*Lucia is at work*, once).
    - Within *Walk-Out Radius* of Jason (and not in that club): she jogs away (on the side she
      stands) and is hidden once she is *Hide Distance* away, or 10 m away with a wall between
      them, or after 25 s.
    - Sent while she is with Jason inside that club (he on foot): straight onto the pole, never
-     hidden. If she is already dancing there in Jason's own Lucia Stage Show, that show becomes the
-     shift show as it is (same pole, move and outfit; `lucia_stage::start_shift_locked`); her tips
-     are hers from then on, and she rejoins his group when the shift is over if she was in it.
-     (Fourth test, 2027-01-01: the running show refused a second one, so she stayed hidden.)
-     When no pole can be used she is hidden as below.
+     hidden. When no pole can be used she is hidden as below.
    - Farther away: hidden at once where she is.
    - Not loaded by the game at all: the shift runs without her; she is looked for once a second
      and hidden as soon as she shows up.
@@ -57,7 +59,7 @@ the stage.
      wallet. Her model or look not loading in 20 s: asked again every 10 s.
 8. **Coming back** (hours done, wallet full, called back): once Jason is on foot she is shown about
    10 m behind him (6 m, then 2 m, when a wall is in the way), in her own clothes, and runs to him.
-   She rejoins his group if she was in it. A summary toast shows what she made. When the game has
+   A summary toast shows what she made. When the game has
    no Lucia loaded at that moment, the shift just ends (summary toast) and she meets him later.
 
 ## Money
@@ -85,6 +87,8 @@ the stage.
 - `lucia-shift: Jason is in her club, her ped is not loaded yet`.
 - `lucia-shift: her ped ... is loaded but the core finds no game wallet for her`.
 - `lucia-shift: paid owed $N into Lucia's wallet (playing Lucia; ...)`.
+- `lucia-shift: not sent: Lucia is in Jason's group (split up first)` / `not sent: Jason's stage show runs`.
+- `intimacy[lucia_stage]: Lucia busy: Shift` / `Lucia busy: Free` (the shift marked on / over).
 
 ## Ends at once
 
@@ -136,6 +140,7 @@ pages opened; from the first page it leaves the app. SDK: `world::app_define` / 
 | `visf_addon_in_player_group_v1` / `_set_player_group_v1` | Jason's group |
 | `visf_addon_restore_outfit_v1` | `undress::request_restore_ped` |
 | `visf_addon_stage_start_v1` / `_stage_on_v1` / `_stage_stop_v1` / `_stage_tips_v1` / `_stage_end_reason_v1` | `lucia_stage` shift mode |
+| `visf_addon_lucia_busy_v1` / `_lucia_shift_busy_v1` | `lucia_stage::LuciaBusy` (0 free, 1 Jason's stage show, 2 a shift); marking the shift on is refused while Jason's show runs |
 
 | `visf_addon_standin_request_v1` / `_standin_release_v1` | `lucia_standin` (stand-in Lucia: model request, look stream, `spawn_world_ped_stock_locked`, `queue_destroy_entity_locked`); `ped_flags` bit `STAND_IN` (1 << 12) marks her |
 

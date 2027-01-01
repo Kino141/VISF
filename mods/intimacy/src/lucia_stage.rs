@@ -309,6 +309,55 @@ static SHIFT_TIPS: AtomicU32 = AtomicU32::new(0);
 static SHIFT_END: AtomicU32 = AtomicU32::new(shift_end::NONE);
 /// A shift show is on (starting, walking or dancing).
 static SHIFT_ON: AtomicBool = AtomicBool::new(false);
+/// Lucia Shift (`lucia_shift.dll`) has her on a shift, from the send until it is over
+/// ([`set_shift_busy`]).
+static ADDON_SHIFT: AtomicBool = AtomicBool::new(false);
+/// Jason was told this shift that Lucia is at work, not free for his stage show.
+static AT_WORK_TOLD: AtomicBool = AtomicBool::new(false);
+
+/// What Lucia is busy with. Jason's own stage show and a Lucia Shift never run together: each
+/// refuses to start while the other is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(i32)]
+pub(crate) enum LuciaBusy {
+    Free = 0,
+    /// Jason's own stage show (from the clock-in modal until it is over).
+    StageShow = 1,
+    /// A Lucia Shift, the whole shift (on the pole, hidden away, coming back).
+    Shift = 2,
+}
+
+fn busy_of(st: &Show, addon_shift: bool) -> LuciaBusy {
+    if addon_shift {
+        LuciaBusy::Shift
+    } else if st.phase != Phase::Idle && !st.shift {
+        LuciaBusy::StageShow
+    } else {
+        LuciaBusy::Free
+    }
+}
+
+/// What Lucia is busy with now.
+pub(crate) fn lucia_busy() -> LuciaBusy {
+    let addon_shift = ADDON_SHIFT.load(Ordering::Acquire);
+    SHOW.try_lock().map_or(if addon_shift { LuciaBusy::Shift } else { LuciaBusy::Free }, |st| busy_of(&st, addon_shift))
+}
+
+/// Lucia Shift marks her shift on (`on`) or over. A shift is not marked while Jason's stage show
+/// runs. Returns what she was busy with before.
+pub(crate) fn set_shift_busy(on: bool) -> LuciaBusy {
+    let before = lucia_busy();
+    if on && before == LuciaBusy::StageShow {
+        return before;
+    }
+    if ADDON_SHIFT.swap(on, Ordering::AcqRel) != on {
+        tracing::info!("intimacy[lucia_stage]: Lucia busy: {:?}", if on { LuciaBusy::Shift } else { LuciaBusy::Free });
+    }
+    if !on {
+        AT_WORK_TOLD.store(false, Ordering::Release);
+    }
+    before
+}
 
 /// [`shift_end_reason`] codes.
 pub mod shift_end {
@@ -603,7 +652,13 @@ unsafe fn idle(st: &mut Show, t: &Tuning, player: usize, ppos: Vec3, now: u64) {
     }
     let venue = strip_club::detect_current_club_venue(ppos);
     let lucia = find_lucia(player, ppos);
-    let reason = if rva::ped_current_vehicle(player).is_some() {
+    let at_work = ADDON_SHIFT.load(Ordering::Acquire);
+    if at_work && venue.is_some() && !AT_WORK_TOLD.swap(true, Ordering::AcqRel) {
+        toast("STAGE SHOW", "Lucia is at work");
+    }
+    let reason = if at_work {
+        "Lucia is at work (Lucia Shift)"
+    } else if rva::ped_current_vehicle(player).is_some() {
         "Jason is in a vehicle"
     } else if crate::is_scene_active() {
         "a scene is running"
@@ -787,27 +842,7 @@ unsafe fn clock_in(st: &mut Show, player: usize, ppos: Vec3, pole: Pole, outfit:
 pub(crate) unsafe fn start_shift_locked(lucia: usize, venue: usize, now: u64) -> i32 {
     let Ok(mut st) = SHOW.lock() else { return shift_start::NOT_YET };
     let t = extra_switches::get();
-    // Jason's own show with this Lucia in this club already runs (he sent her from the pole):
-    // it becomes the shift show as it is (same pole, move and outfit); her tips are hers from now.
-    if !st.shift
-        && st.lucia == lucia
-        && matches!(st.phase, Phase::Walking { .. } | Phase::Dancing { .. })
-        && st.pole.is_some_and(|p| p.venue == venue)
-    {
-        st.shift = true;
-        // Lucia Shift keeps her out of Jason's group now; it puts her back when the shift is over
-        // (it saw her as in his group: [`holds_out_of_group`]).
-        st.regroup = false;
-        SHIFT_END.store(shift_end::NONE, Ordering::Release);
-        SHIFT_ON.store(true, Ordering::Release);
-        tracing::info!(
-            "intimacy[lucia_stage]: Jason's show at {} becomes the shift show for lucia={lucia:#x} (${} from {} tips so far were Jason's)",
-            CLUB_VENUES[venue].name,
-            st.tips_usd,
-            st.tips
-        );
-        return shift_start::STARTED;
-    }
+    // Jason's own show runs ([`LuciaBusy::StageShow`]): Lucia Shift does not start then.
     if venue >= CLUB_VENUES.len() || !t.stage_enabled || st.phase != Phase::Idle {
         return shift_start::REFUSED;
     }
@@ -1390,6 +1425,20 @@ unsafe fn running(st: &mut Show, _player: usize, ppos: Vec3, since_ms: u64, task
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lucia_does_one_thing_at_a_time() {
+        let mut st = Show::new();
+        assert_eq!(busy_of(&st, false), LuciaBusy::Free);
+        assert_eq!(busy_of(&st, true), LuciaBusy::Shift);
+        // Jason's show, from the clock-in modal on.
+        st.phase = Phase::Modal { since_ms: 0 };
+        assert_eq!(busy_of(&st, false), LuciaBusy::StageShow);
+        // Her shift on the pole is the shift, not Jason's show.
+        st.shift = true;
+        assert_eq!(busy_of(&st, false), LuciaBusy::Free);
+        assert_eq!(busy_of(&st, true), LuciaBusy::Shift);
+    }
 
     #[test]
     fn the_top_tip_is_the_setting_and_lower_tips_scale_down_to_a_fifth() {
