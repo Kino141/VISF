@@ -1,5 +1,5 @@
 //! Face sculpting: head shape, chin, jaw, cheeks, ears, back of the head (with left / right and
-//! width / height / depth rows), left / right asymmetry, plus test rows for the nose and brow helper bones. Values are percent,
+//! width / height / depth rows), left / right asymmetry, eyes (size, spacing, height, depth), plus test rows for the nose and brow helper bones. Values are percent,
 //! -300 .. +300.
 //!
 //! After the skeleton is posed (own chained `crSkeleton` hooks, wrapping `bones.rs`'s), each edited bone's object transform is moved / scaled /
@@ -161,6 +161,14 @@ pub const FEATURES: &[Feature] = &[
         "Moves the chin and nose toward the left side (- toward the right).",
         &[mv("BM_Chin", -0.008, 0.0, 0.0), mv("FB_Retargeting_Nose", -0.006, 0.0, 0.0), mv("FB_Retargeting_NoseTip", -0.006, 0.0, 0.0)],
     ),
+    // Eyes (the eyeballs only: lids and sockets have no known bones, so large values push the
+    // eye through the lids)
+    f("eye_size", "Eye Size", "Bigger or smaller eyes.", &[sc("FB_L_Eyeball", 0.15), sc("FB_R_Eyeball", 0.15)]),
+    f("eye_size_l", "Eye Size Left", "Left eye only.", &[sc("FB_L_Eyeball", 0.15)]),
+    f("eye_size_r", "Eye Size Right", "Right eye only.", &[sc("FB_R_Eyeball", 0.15)]),
+    f("eye_spacing", "Eye Spacing", "Eyes further apart or closer together.", &[mv("FB_L_Eyeball", -0.004, 0.0, 0.0), mv("FB_R_Eyeball", 0.004, 0.0, 0.0)]),
+    f("eye_height", "Eye Height", "Eyes higher or lower.", &[mv("FB_L_Eyeball", 0.0, 0.004, 0.0), mv("FB_R_Eyeball", 0.0, 0.004, 0.0)]),
+    f("eye_depth", "Eye Depth", "Eyes further out or deeper set.", &[mv("FB_L_Eyeball", 0.0, 0.0, 0.004), mv("FB_R_Eyeball", 0.0, 0.0, 0.004)]),
     // Tests
     f(
         "nose_size",

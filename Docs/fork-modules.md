@@ -35,9 +35,10 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 
 - **`mods/vi-body`** (VI Body Studio 1.5.5, copied from bbc-mods; builds `vi_body.dll`). Fork additions live in
   `crates/vi-body/src/kino/`: `face_bones.rs` (logs head / face bone names once per character to `logs\vi-body.log`),
-  `face_sculpt.rs` + `face_settings.rs` (42 percent sliders, -300 .. +300 %: head shape (width / height / depth / size, `SKEL_Head` scaled from
+  `face_sculpt.rs` + `face_settings.rs` (48 percent sliders, -300 .. +300 %: head shape (width / height / depth / size, `SKEL_Head` scaled from
   the neck, listed first because it rebuilds every face bone), chin, jaw, cheek, ear, back-of-head with
-  left / right and width / height / depth rows, three left / right asymmetry rows, plus nose / brow test rows;
+  left / right and width / height / depth rows, three left / right asymmetry rows, eyes (size, L / R size, spacing, height, depth on
+  `FB_L_Eyeball` / `FB_R_Eyeball`; the lids don't follow), plus nose / brow test rows;
   edits of one bone merge into one rebuild, per character; child bones get the parent's full 3x3
   stretch (not its scale copied axis by axis), so a side squeeze of the head reaches the eyes and teeth,
   which hang off turned bones (`BM_Head` -> `FACIAL_C_FacialRoot`), on the right axis; values in
