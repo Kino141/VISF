@@ -287,6 +287,9 @@ impl Pose {
     fn obj(&self, bone: i32) -> Option<Xf> {
         Self::read(self.obj, self.slot(bone)?)
     }
+    fn local(&self, bone: i32) -> Option<Xf> {
+        Self::read(self.locals, self.slot(bone)?)
+    }
     fn write_obj(&self, bone: i32, x: Xf) {
         let Some(sl) = self.slot(bone) else { return };
         let p = self.obj + sl * 0x30;
@@ -298,16 +301,55 @@ impl Pose {
             std::ptr::write_unaligned((p + 0x20) as *mut [f32; 4], [x.s[0], x.s[1], x.s[2], s3]);
         }
     }
-    /// Rebuilds a bone's object transform from its parent's and its own local pose.
-    fn rebuild(&self, bone: i32, parent: i32) {
-        let (Some(sl), Some(p)) = (self.slot(bone), self.obj(parent)) else { return };
-        let Some(l) = Self::read(self.locals, sl) else { return };
-        let scaled = [p.s[0] * l.t[0], p.s[1] * l.t[1], p.s[2] * l.t[2]];
-        let r = p.q.rot(scaled);
-        self.write_obj(
-            bone,
-            Xf { q: p.q.mul(l.q), t: [p.t[0] + r[0], p.t[1] + r[1], p.t[2] + r[2]], s: [p.s[0] * l.s[0], p.s[1] * l.s[1], p.s[2] * l.s[2]] },
-        );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Full stretch down the chain
+//
+// A bone's object transform holds only a turn and a scale along its own three axes. Squeeze the
+// head along one axis and a child bone turned differently (BM_Head, the facial root, eyes, teeth)
+// would get that squeeze on the wrong axis if scales were copied axis by axis. So each rebuilt
+// bone carries its full 3x3 stretch (`m`, columns = its own axes in object space) to its
+// children: positions come out exact, and each bone's own scale is the nearest fit on its axes.
+
+/// 3x3 matrix as three columns.
+type M3 = [[f32; 3]; 3];
+
+const AXES: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+fn m_mul_v(m: &M3, v: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|r| m[0][r] * v[0] + m[1][r] * v[1] + m[2][r] * v[2])
+}
+
+#[derive(Clone, Copy)]
+struct Full {
+    q: Q,
+    t: [f32; 3],
+    m: M3,
+}
+
+impl Full {
+    fn of(x: Xf) -> Full {
+        Full { q: x.q, t: x.t, m: [0, 1, 2].map(|i| x.q.rot(AXES[i]).map(|c| c * x.s[i])) }
+    }
+    /// The object transform to write back: own-axis scale = the stretch of each column measured
+    /// along the bone's axis.
+    fn xf(&self) -> Xf {
+        let s = [0, 1, 2].map(|i| {
+            let c = self.m[i];
+            let len = dot(c, c).sqrt();
+            if dot(self.q.rot(AXES[i]), c) < 0.0 { -len } else { len }
+        });
+        Xf { q: self.q, t: self.t, s }
+    }
+    /// A child's full transform from this one and the child's local pose.
+    fn child(&self, l: Xf) -> Full {
+        let off = m_mul_v(&self.m, l.t);
+        Full {
+            q: self.q.mul(l.q),
+            t: [self.t[0] + off[0], self.t[1] + off[1], self.t[2] + off[2]],
+            m: [0, 1, 2].map(|i| m_mul_v(&self.m, l.q.rot(AXES[i]).map(|c| c * l.s[i]))),
+        }
     }
 }
 
@@ -495,20 +537,33 @@ unsafe fn apply(f: &FaceSkel) {
         return; // head bones not posed (far away / low detail)
     };
     let Some([right, up, fwd]) = head_frame(neck, head, el, er) else { return };
+    // Bones rebuilt this frame, with their full stretch (a later edit on a face bone keeps the
+    // head's squeeze instead of starting again from the written, nearest-fit scale).
+    let mut done: HashMap<i32, Full> = HashMap::new();
+    let full_of = |done: &HashMap<i32, Full>, b: i32| done.get(&b).copied().or_else(|| pose.obj(b).map(Full::of));
     for e in &f.edits {
-        let Some(mut x) = pose.obj(e.bone) else { continue };
+        let Some(mut x) = full_of(&done, e.bone) else { continue };
         for (i, axis) in [right, up, fwd].iter().enumerate() {
             for j in 0..3 {
                 x.t[j] += axis[j] * e.mv[i];
             }
         }
-        x.s = scaled_in_head_frame(x, [right, up, fwd], e.scale);
-        if e.turn_rad != 0.0 {
-            x.q = Q::axis_angle(up, e.turn_rad).mul(x.q);
+        let k = scaled_in_head_frame(Xf { q: x.q, t: x.t, s: [1.0; 3] }, [right, up, fwd], e.scale);
+        for i in 0..3 {
+            x.m[i] = x.m[i].map(|c| c * k[i]);
         }
-        pose.write_obj(e.bone, x);
+        if e.turn_rad != 0.0 {
+            let r = Q::axis_angle(up, e.turn_rad);
+            x.q = r.mul(x.q);
+            x.m = x.m.map(|c| r.rot(c));
+        }
+        pose.write_obj(e.bone, x.xf());
+        done.insert(e.bone, x);
         for &(b, p) in &e.children {
-            pose.rebuild(b, p);
+            let (Some(parent), Some(l)) = (full_of(&done, p), pose.local(b)) else { continue };
+            let c = parent.child(l);
+            pose.write_obj(b, c.xf());
+            done.insert(b, c);
         }
     }
 }
@@ -583,6 +638,32 @@ mod tests {
         let s = scaled_in_head_frame(x, frame, [2.0, 1.0, 1.0]);
         assert!((s[1] - 2.0).abs() < 1e-5 && (s[0] - 1.0).abs() < 1e-5 && (s[2] - 1.0).abs() < 1e-5);
         assert_eq!(scaled_in_head_frame(x, frame, [1.5; 3]), [1.5; 3]);
+    }
+
+    #[test]
+    fn side_squeeze_reaches_turned_children_on_the_right_axis() {
+        let close = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5);
+        // Head squeezed to half width (x), no turn.
+        let head = Full::of(Xf { q: Q([0.0, 0.0, 0.0, 1.0]), t: [0.0; 3], s: [0.5, 1.0, 1.0] });
+        // Child turned 90 degrees about z (its x = head's y, its y = head's -x), 0.1 to the side.
+        let turn = Q::axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_2);
+        let child = head.child(Xf { q: turn, t: [0.1, 0.0, 0.0], s: [1.0; 3] });
+        assert!(close(child.t, [0.05, 0.0, 0.0]), "moves in with the squeeze: {:?}", child.t);
+        // The squeeze lands on the child's own y (side to side), not on its x (front to back).
+        assert!(close(child.xf().s, [1.0, 0.5, 1.0]), "{:?}", child.xf().s);
+        // Grandchild 0.1 along the child's x (= forward): not pulled in at all.
+        let grand = child.child(Xf { q: Q([0.0, 0.0, 0.0, 1.0]), t: [0.1, 0.0, 0.0], s: [1.0; 3] });
+        assert!(close(grand.t, [0.05, 0.1, 0.0]), "{:?}", grand.t);
+    }
+
+    #[test]
+    fn unscaled_chain_matches_plain_pose() {
+        let turn = Q::axis_angle([0.0, 0.0, 1.0], 0.7);
+        let p = Full::of(Xf { q: turn, t: [1.0, 2.0, 3.0], s: [1.0; 3] });
+        let c = p.child(Xf { q: turn, t: [0.2, 0.0, 0.1], s: [1.0; 3] });
+        let r = turn.rot([0.2, 0.0, 0.1]);
+        assert!((0..3).all(|i| (c.t[i] - [1.0 + r[0], 2.0 + r[1], 3.0 + r[2]][i]).abs() < 1e-5));
+        assert!(c.xf().s.iter().all(|s| (s - 1.0).abs() < 1e-5));
     }
 
     #[test]
