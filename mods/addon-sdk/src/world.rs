@@ -630,3 +630,125 @@ pub fn stage_tips() -> u32 {
 pub fn stage_end_reason() -> u32 {
     core_fn!("visf_addon_stage_end_reason_v1", extern "C" fn() -> u32).map_or(stage_end::NONE, |f| f())
 }
+
+// ---- Natives by hash (`visf_addon_native_v1`) -----------------------------------------------
+
+/// The core can call natives by hash.
+pub fn natives_available() -> bool {
+    [c"visf_addon_native_v1", c"visf_addon_native_exists_v1", c"visf_addon_native_count_v1", c"visf_addon_entity_ref_v1"]
+        .iter()
+        .all(|n| crate::core::sym(n).is_some())
+}
+
+/// How many natives the core knows by hash (0 until it has read them, shortly after start).
+pub fn native_count() -> u32 {
+    core_fn!("visf_addon_native_count_v1", extern "C" fn() -> u32).map_or(0, |f| f())
+}
+
+pub fn native_exists(hash: u64) -> bool {
+    core_fn!("visf_addon_native_exists_v1", extern "C" fn(u64) -> bool).is_some_and(|f| f(hash))
+}
+
+/// The 16-byte ref natives take for a live ped, vehicle or object (two cells).
+pub fn entity_ref(ent: usize) -> Option<[u64; 2]> {
+    type F = unsafe extern "C" fn(usize, *mut [u64; 2]) -> bool;
+    let f = core_fn!("visf_addon_entity_ref_v1", F)?;
+    let mut r = [0u64; 2];
+    unsafe { f(ent, &mut r) }.then_some(r)
+}
+
+/// The argument cells of one native call.
+#[derive(Clone, Debug, Default)]
+pub struct Cells(pub Vec<u64>);
+
+impl Cells {
+    pub fn new() -> Self {
+        Self(Vec::with_capacity(8))
+    }
+    pub fn int(mut self, v: i64) -> Self {
+        self.0.push(v as u64);
+        self
+    }
+    pub fn uint(mut self, v: u64) -> Self {
+        self.0.push(v);
+        self
+    }
+    pub fn bool(mut self, v: bool) -> Self {
+        self.0.push(u64::from(v));
+        self
+    }
+    pub fn float(mut self, v: f32) -> Self {
+        self.0.push(u64::from(v.to_bits()));
+        self
+    }
+    /// Two cells: x and y packed, then z.
+    pub fn vec3(mut self, v: Vec3) -> Self {
+        self.0.push(u64::from(v.x.to_bits()) | (u64::from(v.y.to_bits()) << 32));
+        self.0.push(u64::from(v.z.to_bits()));
+        self
+    }
+    /// Two cells: the ref of [`entity_ref`] (or an all-zero ref for "none").
+    pub fn entity(mut self, r: [u64; 2]) -> Self {
+        self.0.extend_from_slice(&r);
+        self
+    }
+    /// A pointer cell (a NUL-terminated string must outlive the call).
+    pub fn ptr<T>(mut self, p: *const T) -> Self {
+        self.0.push(p as u64);
+        self
+    }
+}
+
+/// What a native returned: up to 8 cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ret(pub [u64; 8]);
+
+impl Ret {
+    pub fn int(&self) -> i32 {
+        self.0[0] as u32 as i32
+    }
+    pub fn bool(&self) -> bool {
+        self.0[0] & 0xFF != 0
+    }
+    pub fn float(&self) -> f32 {
+        f32::from_bits(self.0[0] as u32)
+    }
+    pub fn vec3(&self) -> Vec3 {
+        Vec3::new(f32::from_bits(self.0[0] as u32), f32::from_bits((self.0[0] >> 32) as u32), f32::from_bits(self.0[1] as u32))
+    }
+    pub fn entity(&self) -> [u64; 2] {
+        [self.0[0], self.0[1]]
+    }
+}
+
+/// Calls the native `hash`. `None`: an unknown hash, the core's table not read yet, or off the
+/// script frame.
+///
+/// # Safety
+/// The cells must be what that native takes: wrong ones can crash the game.
+pub unsafe fn native(hash: u64, args: &Cells) -> Option<Ret> {
+    type F = unsafe extern "C" fn(u64, *const u64, u32, *mut u64, u32) -> bool;
+    let f = core_fn!("visf_addon_native_v1", F)?;
+    let mut r = Ret::default();
+    unsafe { f(hash, args.0.as_ptr(), args.0.len() as u32, r.0.as_mut_ptr(), r.0.len() as u32) }.then_some(r)
+}
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+
+    #[test]
+    fn cells_pack_as_the_title_reads_them() {
+        let c = Cells::new().int(-1).bool(true).float(1.5).vec3(Vec3::new(1.0, 2.0, 3.0)).entity([7, 9]);
+        assert_eq!(c.0[0], u64::MAX);
+        assert_eq!(c.0[1], 1);
+        assert_eq!(c.0[2], u64::from(1.5f32.to_bits()));
+        assert_eq!(c.0[3], u64::from(1.0f32.to_bits()) | (u64::from(2.0f32.to_bits()) << 32));
+        assert_eq!(c.0[4], u64::from(3.0f32.to_bits()));
+        assert_eq!(&c.0[5..], &[7, 9]);
+        let mut r = Ret::default();
+        r.0[0] = c.0[3];
+        r.0[1] = c.0[4];
+        assert_eq!(r.vec3(), Vec3::new(1.0, 2.0, 3.0));
+    }
+}

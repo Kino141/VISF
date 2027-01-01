@@ -164,6 +164,8 @@ mod lucia_stage;
 mod lucia_standin;
 // KINOS: services for the fork's add-on DLLs (`mods\ragdoll.dll`). See `addon_api.rs`.
 pub mod addon_api;
+// KINOS: every script native by its hash, for the add-ons. See `natives.rs`.
+pub mod natives;
 // KINOS: hold LT and look at a thing (stage pole, the other lead). See `look_target.rs`.
 mod look_target;
 // KINOS: the context prompt row's buttons from intimacy-keys.ini. See `prompt_row.rs`.
@@ -3935,6 +3937,8 @@ pub fn install(base: usize) {
         );
         return;
     }
+    // KINOS: the natives by hash, for the add-ons (`visf_addon_native_v1`), read off this thread.
+    natives::warm();
 
     let mut placed = 0usize;
     for &(name, rva, entry, hook_fn, orig) in hooks {

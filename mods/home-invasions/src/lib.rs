@@ -134,6 +134,7 @@ struct State {
     speed: f32,
     ran_at: u64,
     visit: Option<Visit>,
+    natives_checked: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -327,6 +328,42 @@ fn scout(vis: &mut Visit, k: &Known, pos: At, speed: f32, now: u64) {
     }
 }
 
+/// GET_GAME_TIMER and GET_ENTITY_COORDS.
+const N_GET_GAME_TIMER: u64 = 0x582C_0998_B098_1713;
+const N_GET_ENTITY_COORDS: u64 = 0x6C66_0BB2_5792_A0F9;
+
+/// Once the core knows the natives: one call of each kind, checked against VISF's own answer, in the log.
+fn natives_check(s: &mut State) {
+    if s.natives_checked {
+        return;
+    }
+    if !world::natives_available() {
+        s.natives_checked = true;
+        core::log("this BBC Mods core cannot call natives by hash (visf_addon_native_v1): loot, residents and alarms will need it");
+        return;
+    }
+    let n = world::native_count();
+    if n == 0 {
+        return;
+    }
+    let me = world::player();
+    let (Some(r), Some(pos)) = (world::entity_ref(me), world::entity_pos(me)) else { return };
+    s.natives_checked = true;
+    // SAFETY: both take what is given: nothing, and (an entity ref, a bool).
+    let timer = unsafe { world::native(N_GET_GAME_TIMER, &world::Cells::new()) };
+    let coords = unsafe { world::native(N_GET_ENTITY_COORDS, &world::Cells::new().entity(r).bool(true)) };
+    let agrees = coords.is_some_and(|c| c.vec3().dist(pos) < 0.5);
+    core::log(&format!(
+        "natives: {n} by hash; GET_GAME_TIMER {:?}; GET_ENTITY_COORDS {:?} vs {:.2} {:.2} {:.2}: {}",
+        timer.map(|t| t.int()),
+        coords.map(|c| c.vec3()),
+        pos.x,
+        pos.y,
+        pos.z,
+        if agrees { "agrees" } else { "DIFFERS" }
+    ));
+}
+
 extern "C" fn frame() {
     if !WORLD_OK.load(Ordering::Relaxed) || !settings::on(ENABLED) {
         return;
@@ -338,6 +375,7 @@ extern "C" fn frame() {
         return;
     }
     s.next_tick = now + TICK_MS;
+    natives_check(s);
     find_homes(s, now);
     let (Some(found), Some(v)) = (FOUND.get(), s.vi) else { return };
     if found.homes.is_empty() {

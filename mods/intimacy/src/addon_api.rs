@@ -160,6 +160,26 @@ pub fn ped_ref(ped: usize) -> Option<EntityRef16> {
     (id.0[0] != 0 || id.0[1] != 0).then_some(id)
 }
 
+/// The 16-byte entity ref natives take, of any live ped, vehicle or object (mode 0, as [`ped_ref`]).
+pub fn entity_ref(ent: usize) -> Option<EntityRef16> {
+    if !on_frame() || !(rva::is_ped_live(ent) || rva::is_vehicle_live(ent) || rva::is_object_live(ent)) {
+        return None;
+    }
+    let convert: unsafe extern "win64" fn(usize, *mut EntityRef16, u32) = unsafe { std::mem::transmute(rva::base() + rva::RVA_ENTITY_TO_REF16) };
+    let mut id = EntityRef16::default();
+    unsafe { convert(ent, &mut id, 0) };
+    (id.0[0] != 0 || id.0[1] != 0).then_some(id)
+}
+
+/// Calls the script native `hash` with `args` (8-byte cells); its return cells go to `ret`. False:
+/// an unknown hash, too many args, or off the script frame. See `natives.rs` for the cells.
+///
+/// # Safety
+/// The args must be what that native takes.
+pub unsafe fn native(hash: u64, args: &[u64], ret: &mut [u64; crate::natives::RET_CELLS]) -> bool {
+    on_frame() && unsafe { crate::natives::call(hash, args, ret) }
+}
+
 /// A VISF toast. Any thread.
 pub fn toast(title: &str, body: &str, secs: f32) {
     crate::undress::request_toast(title, body, secs);

@@ -546,3 +546,54 @@ pub unsafe extern "C" fn visf_addon_keys_dir_v1(buf: *mut u8, cap: usize) -> usi
     }
     s.len()
 }
+
+// ---- Natives by hash (Home Invasions and later add-ons). Script frame only. -----------------
+
+/// Calls the script native `hash` with `argc` 8-byte cells from `args`; up to `ret_cells` of its
+/// return cells go to `ret`. False: an unknown hash, too many args (48), or off the script frame.
+/// Cells: see `intimacy/src/natives.rs` (an entity is its two-cell ref from
+/// `visf_addon_entity_ref_v1`, a Vector3 is x,y packed in one cell and z in the next).
+///
+/// # Safety
+/// `args` readable for `argc` cells (or null with 0); `ret` null or writable for `ret_cells`. The
+/// cells must be what that native takes: wrong ones can crash the game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_native_v1(hash: u64, args: *const u64, argc: u32, ret: *mut u64, ret_cells: u32) -> bool {
+    let args: &[u64] = if argc == 0 || args.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(args, argc as usize) } };
+    let mut out = [0u64; intimacy::natives::RET_CELLS];
+    if !unsafe { intimacy::addon_api::native(hash, args, &mut out) } {
+        return false;
+    }
+    if !ret.is_null() {
+        let n = (ret_cells as usize).min(out.len());
+        unsafe { std::ptr::copy_nonoverlapping(out.as_ptr(), ret, n) };
+    }
+    true
+}
+
+/// The title has a native with this hash (reads the table if it was not yet). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_native_exists_v1(hash: u64) -> bool {
+    intimacy::natives::exists(hash)
+}
+
+/// How many natives are known by hash (0 until the table is read). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_native_count_v1() -> u32 {
+    intimacy::natives::count() as u32
+}
+
+/// Writes the 16-byte entity ref natives take of a live ped, vehicle or object to `out`.
+///
+/// # Safety
+/// `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_entity_ref_v1(ent: usize, out: *mut [u64; 2]) -> bool {
+    match intimacy::addon_api::entity_ref(ent) {
+        Some(r) if !out.is_null() => {
+            unsafe { *out = r.0 };
+            true
+        }
+        _ => false,
+    }
+}
