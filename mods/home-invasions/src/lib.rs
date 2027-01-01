@@ -4,7 +4,7 @@
 //! Step 1 of `Docs/home-invasions.md`: the homes are matched to the tables, one home at a time is "visited" (the nearest within
 //! 35 m, left past 90 m or next door), breaking in is noticed, and standing still at a door tells what can be heard inside.
 //! Step 3: loot on the furniture (`loot.rs`), made by ticket through the core; what is taken is kept in `book.rs`.
-//! Residents, the call and the alarm follow.
+//! Step 4: the residents notice the burglar and act as what they are (`people.rs`). The call and the alarm follow.
 //!
 //! Rules of this port: no searches while playing, no file reads on the script frame, at most a few rays a frame.
 //!
@@ -14,9 +14,11 @@
 mod book;
 #[allow(dead_code)]
 mod data;
+mod game;
 #[allow(dead_code)]
 mod homes;
 mod loot;
+mod people;
 #[allow(dead_code)]
 mod rules;
 #[allow(dead_code)]
@@ -31,7 +33,7 @@ use addon_sdk::settings::{self, Kind, Row, Table};
 use addon_sdk::{core, world};
 
 use homes::{Found, Known};
-use vi::{Vi, ViPed};
+use vi::Vi;
 use ways::At;
 
 // ---- Settings --------------------------------------------------------------------------------
@@ -136,7 +138,8 @@ struct Visit {
     was_locked: bool,
     open: bool,
     trespass: bool,
-    people: Vec<ViPed>,
+    crowd: people::Crowd,
+    ticked_at: u64,
     at_door: u64,
     scouted: bool,
     loot: Option<loot::Loot>,
@@ -230,6 +233,9 @@ fn me_ref() -> [u64; 2] {
 fn leave(s: &mut State, homes: &[Known]) {
     if let Some(mut v) = s.visit.take() {
         let k = &homes[v.home];
+        if let Some(vi) = s.vi {
+            v.crowd.give_back(vi, k.vi);
+        }
         let mut tail = String::new();
         if let Some(l) = v.loot.as_mut() {
             let left = l.clear(&mut loot::Game { me: me_ref() });
@@ -362,7 +368,8 @@ fn tick(s: &mut State, v: Vi, homes: &[Known], now: u64) {
             was_locked,
             open: false,
             trespass: false,
-            people: Vec::new(),
+            crowd: people::Crowd::default(),
+            ticked_at: now,
             at_door: 0,
             scouted: false,
             loot: None,
@@ -375,15 +382,29 @@ fn tick(s: &mut State, v: Vi, homes: &[Known], now: u64) {
     vis.out = vis.out || inside != k.vi;
     vis.inside = vis.out && inside == k.vi;
 
-    if settings::on(RESIDENTS) {
+    let secs = ((now - vis.ticked_at) as f32 / 1000.0).clamp(0.0, 0.5);
+    vis.ticked_at = now;
+    let env = people::Env {
+        me: me_ref(),
+        me_at: pos,
+        me_speed: speed,
+        net: &k.net,
+        doors: k.door_points(),
+        inside: vis.inside,
+        kind: k.home.kind,
+        now,
+        secs,
+        debug: debug(),
+        vi: v,
+        vi_index: k.vi,
+    };
+    let residents = settings::on(RESIDENTS) && world::native_count() > 0 && env.me != [0, 0];
+    if residents {
         for p in v.people(k.vi) {
-            if !vis.people.contains(&p) {
-                let n = vis.people.len() as i32;
-                let who = rules::person_of(k.home, n);
-                if debug() {
-                    core::log(&format!("resident {n}: {:?}{}, nerve {:.2}", who.is, if who.calls { ", calls" } else { "" }, who.nerve));
-                }
-                vis.people.push(p);
+            let r = [p.a, p.b];
+            if !vis.crowd.knows(r) {
+                let who = rules::person_of(k.home, vis.crowd.people.len() as i32);
+                vis.crowd.add(people::Resident::new(r, who), &env);
             }
         }
     }
@@ -392,6 +413,13 @@ fn tick(s: &mut State, v: Vi, homes: &[Known], now: u64) {
         vis.open = true;
         vis.trespass = true;
         core::log(&format!("{}: {}", k.home.name, if ran { "door broken open" } else { "lock picked" }));
+        if ran {
+            vis.crowd.noise(&env, rules::Noise::DoorBroken, None);
+            vis.crowd.broke_at = now;
+        }
+    }
+    if residents {
+        vis.crowd.tick(&env, &mut vis.trespass);
     }
     scout(vis, k, pos, speed, now);
     do_loot(vis, k, now);
@@ -413,13 +441,13 @@ fn scout(vis: &mut Visit, k: &Known, pos: At, speed: f32, now: u64) {
     if now - vis.at_door < 2_500 || now - vis.began < 9_000 {
         return;
     }
-    if settings::on(RESIDENTS) && vis.people.is_empty() && now - vis.began < 25_000 {
+    if settings::on(RESIDENTS) && vis.crowd.people.is_empty() && now - vis.began < 25_000 {
         return;
     }
     vis.scouted = true;
     let mut t = String::new();
     if settings::on(RESIDENTS) {
-        t.push_str(match vis.people.len() {
+        t.push_str(match vis.crowd.people.len() {
             0 => "No sound from inside.",
             1 => "Somebody is moving around inside.",
             _ => "More than one voice inside.",
@@ -525,7 +553,7 @@ fn init(_base: usize) {
     WORLD_OK.store(true, Ordering::Relaxed);
     book::load();
     core::join_script_frame(frame);
-    core::log(&format!("loaded v{} (Home Invasions, step 3: homes, visits and loot)", env!("CARGO_PKG_VERSION")));
+    core::log(&format!("loaded v{} (Home Invasions, step 4: homes, visits, loot and residents)", env!("CARGO_PKG_VERSION")));
 }
 
 addon_sdk::addon_entry!("home-invasions", init);

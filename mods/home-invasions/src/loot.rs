@@ -179,7 +179,8 @@ impl Loot {
         match feel(w, &p) {
             Some(z) => {
                 self.pick = None;
-                let heading = self.dice.roll() * 360.0;
+                // Radians, as the original (the game's headings are).
+                let heading = self.dice.roll() * std::f32::consts::TAU;
                 let at = At::new(p.x, p.y, z + 0.05);
                 match w.spawn(item, at) {
                     Some(ticket) => self.coming = Some(Coming { ticket, item, at, heading }),
@@ -246,8 +247,6 @@ impl Loot {
 
 // ---- The game, through the core's natives ----------------------------------------------------
 
-const N_START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE: u64 = 0x5CE1_AA79_C886_F927;
-const N_GET_SHAPE_TEST_RESULT: u64 = 0xAEF7_04E2_1217_5383;
 const N_DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
 const N_SET_ENTITY_HEADING: u64 = 0xBA3B_9AE4_30D4_63F9;
 
@@ -256,10 +255,6 @@ pub struct Game {
     pub me: [u64; 2],
 }
 
-#[repr(C, align(16))]
-#[derive(Default)]
-struct Cell16([u32; 4]);
-
 fn v3(a: At) -> Vec3 {
     Vec3::new(a.x, a.y, a.z)
 }
@@ -267,29 +262,7 @@ fn v3(a: At) -> Vec3 {
 impl World for Game {
     fn ray(&mut self, from: At, to: At) -> Option<(At, At)> {
         // One synchronous ray: the original's looks, but one a tick at most.
-        // SAFETY: (Vector3, Vector3, flags, entity, int), then (handle, four pointers to 16-byte cells, bool).
-        let test = unsafe {
-            world::native(
-                N_START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE,
-                &Cells::new().vec3(v3(from)).vec3(v3(to)).int(1 | 16 | 256).entity(self.me).int(7),
-            )
-        }?
-        .int();
-        let (mut hit, mut end, mut normal, mut ent) = (Cell16::default(), Cell16::default(), Cell16::default(), Cell16::default());
-        unsafe {
-            world::native(
-                N_GET_SHAPE_TEST_RESULT,
-                &Cells::new()
-                    .int(i64::from(test))
-                    .ptr(&raw mut hit)
-                    .ptr(&raw mut end)
-                    .ptr(&raw mut normal)
-                    .ptr(&raw mut ent)
-                    .bool(false),
-            )
-        }?;
-        let f = |c: &Cell16, i: usize| f32::from_bits(c.0[i]);
-        (hit.0[0] != 0).then(|| (At::new(f(&end, 0), f(&end, 1), f(&end, 2)), At::new(f(&normal, 0), f(&normal, 1), f(&normal, 2))))
+        crate::game::ray(from, to, self.me)
     }
 
     fn spawn(&mut self, item: usize, at: At) -> Option<u32> {

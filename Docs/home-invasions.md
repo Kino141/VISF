@@ -50,7 +50,17 @@ rebuilt on VISF's own game access instead of ViceHook, because the original slow
    or one answer a tick. A thing gone 1.5 s after it was laid was taken (toast + log); all of several gone at once is a
    save loaded, not counted. Left: the rest deleted. `home-invasions-book.ini` (beside the ini) keeps play minutes, the seed
    and emptied homes for `empty_for` minutes (336 = a week of the game). Settings: `loot`, `empty_for`.
-4. **Residents**: perception, characters (flees, hides, gives up, fights, armed, shouts), flee or hide over the walk net, cower.
+4. **Residents** (done, untested in game): `people.rs`, `game.rs`. Each resident's "knows" grows by `rules::notice`:
+   seen in a cone before them (facing > 0.5 within 15 m, > 0.35 within 6 m) with a clear line (`HAS_ENTITY_CLEAR_LOS_TO_ENTITY`,
+   one ray a tick backing up "blocked", cached 250 ms a pair), heard from the player's speed (running < 12 m, walking < 4 m,
+   anything < 2 m); sleepers barely; a broken door and shots reach them (`wake`, `finds_out`). An open door by day: asked to
+   leave after 1.5 s, trespassing after the kind's time, a drawn gun or a shot. Acting, VI Interiors lets go of them
+   (`ViInteriorPeopleYours`, given back on leaving), and by character: flees out over the walk net (or hides), hides in the far
+   corner and cowers (found there: stays, bolts or lashes out), gives up (cowers), blusters (shouts, then fights when too close or
+   out of patience), fights with the game's own punches thrown by the mod (chases straight or over the net, gives up at gunpoint
+   below nerve 0.55). At gunpoint the game's hands-up takes over; knocked out stays out. After a shot or a death the shaken change
+   their minds. **Armed residents fight bare-handed**: the original's pistol came from VISE's own native, not on Suspect.
+   Every resident every tick (100 ms), with plain queries (no `CAN_PED_SEE`/`HEAR`); the phone waits for step 5.
 5. **The call**: phone scenario, stopped by aiming or a knock-down; wanted level after the delay.
 6. **Alarm**: keypad prop at a baked spot, button prompt, beep then siren, police.
 7. **Later**: dogs, safes and keypad code, fist fights.
@@ -100,6 +110,8 @@ worked the recipe out (`docs/SPAWNING.md` of 0x000NULL/vicehook, MIT); `mods/int
 | `mods/home-invasions/src/vi.rs` | VI Interiors exports |
 | `mods/home-invasions/src/ways.rs` | walk net: read, nearest, Dijkstra, ways out / to hide / to somebody |
 | `mods/home-invasions/src/loot.rs` | loot: stock, placing, taken, cleared (pure, tested with a fake world) |
+| `mods/home-invasions/src/people.rs` | residents: notice, act, flee / hide / give up / bluster / fight |
+| `mods/home-invasions/src/game.rs` | the natives this mod calls, by hash; the ray; pure facing geometry |
 | `mods/home-invasions/src/book.rs` | `home-invasions-book.ini`: play minutes, seed, emptied homes |
 | `mods/intimacy/src/natives.rs` | the core's table of natives by hash, and the call |
 | `mods/intimacy/src/spawn.rs` | the core's props by ticket (async create task, pin, follow, unpin) |
