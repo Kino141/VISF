@@ -166,7 +166,7 @@ row_fns!(
     g16 s16 16, g17 s17 17, g18 s18 18, g19 s19 19, g20 s20 20, g21 s21 21, g22 s22 22, g23 s23 23,
     g24 s24 24, g25 s25 25, g26 s26 26, g27 s27 27, g28 s28 28, g29 s29 29, g30 s30 30, g31 s31 31,
     g32 s32 32, g33 s33 33, g34 s34 34, g35 s35 35, g36 s36 36, g37 s37 37, g38 s38 38, g39 s39 39,
-    g40 s40 40, g41 s41 41,
+    g40 s40 40, g41 s41 41, g42 s42 42, g43 s43 43, g44 s44 44, g45 s45 45, g46 s46 46, g47 s47 47,
 );
 
 /// Keys for the host's row registry: built once and leaked (rows live for the whole session).

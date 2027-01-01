@@ -120,10 +120,32 @@ pub enum Protagonist {
 }
 
 
+/// Where VISF notifications show (`[toasts] style`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastStyle {
+    /// The game's small hint-text box, one line (the default).
+    #[default]
+    Hint,
+    /// The game's big feed card with a title (the old look).
+    Feed,
+}
+
+impl ToastStyle {
+    fn parse(v: &str) -> Result<Self, String> {
+        match v.trim().trim_matches('"').trim().to_ascii_lowercase().as_str() {
+            "hint" => Ok(Self::Hint),
+            "feed" => Ok(Self::Feed),
+            _ => Err(format!("'{v}' is not hint or feed")),
+        }
+    }
+}
+
 /// The text settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extras {
     pub names: Names,
+    /// `[toasts] style`.
+    pub toast_style: ToastStyle,
     pub hurt_female: GameAnim,
     pub hurt_male: GameAnim,
     /// `[lucia_stage] tip_usd`: the stage show's top tip past the Mod Settings slider's $250
@@ -136,6 +158,7 @@ impl Default for Extras {
         let d = crate::extra_switches::Tuning::DEFAULT;
         Self {
             names: Names::default(),
+            toast_style: ToastStyle::default(),
             hurt_female: d.hurt_female,
             hurt_male: d.hurt_male,
             stage_tip_usd: None,
@@ -190,6 +213,7 @@ impl Extras {
         let key = key.replacen("after_anim.", "hurt_anim.", 1);
         match key.as_str() {
             "names.jason" | "names.lucia" => self.names.set(&key, v)?,
+            "toasts.style" => self.toast_style = ToastStyle::parse(v)?,
             // The get-up is gone (the finisher's limp replaced it): old lines are not errors.
             "getup.female_dict" | "getup.female_clip" | "getup.female_reverse" | "getup.male_dict"
             | "getup.male_clip" | "getup.male_reverse" => {}
@@ -243,6 +267,11 @@ pub fn default_ini_text() -> String {
          ; What the two protagonists are called on every VISF screen (1-20 characters).\n\
          ; jason = Jason\n\
          ; lucia = Lucia\n\
+         \n\
+         [toasts]\n\
+         ; Where VISF notifications show: hint = the game's small hint text, one line (default);\n\
+         ; feed = the big notification card with a title (the old look).\n\
+         ; style = hint\n\
          \n\
          [hurt_anim]\n\
          ; A game animation each one plays after the scene, once up. dict = the animation dictionary,\n\
@@ -368,6 +397,14 @@ mod tests {
         let (e, p) = parse("", &default_ini_text());
         assert!(p.is_empty(), "{p:?}");
         assert_eq!(e, Extras::default());
+    }
+
+    #[test]
+    fn toast_style_reads_hint_or_feed() {
+        assert_eq!(parse("", "").0.toast_style, ToastStyle::Hint);
+        assert_eq!(parse("", "[toasts]\nstyle = Feed\n").0.toast_style, ToastStyle::Feed);
+        let (e, p) = parse("", "[toasts]\nstyle = big\n");
+        assert_eq!((e.toast_style, p.len()), (ToastStyle::Hint, 1));
     }
 
     #[test]

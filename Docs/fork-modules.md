@@ -35,10 +35,13 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
 
 - **`mods/vi-body`** (VI Body Studio 1.5.5, copied from bbc-mods; builds `vi_body.dll`). Fork additions live in
   `crates/vi-body/src/kino/`: `face_bones.rs` (logs head / face bone names once per character to `logs\vi-body.log`),
-  `face_sculpt.rs` + `face_settings.rs` (42 percent sliders, -300 .. +300 %: head shape (width / height / depth / size, `SKEL_Head` scaled from
+  `face_sculpt.rs` + `face_settings.rs` (48 percent sliders, -300 .. +300 %: head shape (width / height / depth / size, `SKEL_Head` scaled from
   the neck, listed first because it rebuilds every face bone), chin, jaw, cheek, ear, back-of-head with
-  left / right and width / height / depth rows, three left / right asymmetry rows, plus nose / brow test rows;
-  edits of one bone merge into one rebuild, per character; values in
+  left / right and width / height / depth rows, three left / right asymmetry rows, eyes (size, L / R size, spacing, height, depth on
+  `FB_L_Eyeball` / `FB_R_Eyeball`; the lids don't follow), plus nose / brow test rows;
+  edits of one bone merge into one rebuild, per character; child bones get the parent's full 3x3
+  stretch (not its scale copied axis by axis), so a side squeeze of the head reaches the eyes and teeth,
+  which hang off turned bones (`BM_Head` -> `FACIAL_C_FacialRoot`), on the right axis; values in
   `mods\body_studio\kino_face.ini`, a `; values: percent` line marks the format, older -5 .. +5 files load x 20),
   `ranges.rs` ("Extreme Slider Limits" switch: body morphs to +-400 %, lips to +-300 %; hook lines in `morphs.rs`,
   `wardrobe_studio.rs` `morph_bounds` and lip rows, `face_lips.rs` clamps; `mod_settings.rs` morph rows list -400 .. +400 %;
@@ -55,8 +58,16 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
   units (ms, %, m, cm, $); `extra_switches::get()` returns them as one `Tuning` in game units,
   clamped.
 - **`extra_ini.rs`** (`intimacy-extras.ini`, next to `intimacy-keys.ini`): the text settings only:
-  `[names]`, `[hurt_anim]` game animations, `[sounds]` files.
+  `[names]`, `[toasts] style`, `[hurt_anim]` game animations, `[sounds]` files.
   Written on first run with every line commented out; re-read when it changes.
+- **Toasts** (`undress::post_toast_locked`): every VISF toast (intimacy's and the add-ons' through
+  `visf_addon_toast_v1`) shows as one line `Title: body` in the game's small hint-text box
+  (`rva::post_hint_text_locked`: `UiMsgQueue_ShowTextTimed` `0x0225_CAA0` on the UI message queue
+  `0x078A_EF28`, the same object as the feed; addresses from VIper's `viper-layout`). A newer toast
+  replaces one still up (`UiMsgQueue_ClearKind` `0x0225_D2C0`, kind 4; this also takes down a game
+  hint showing then). `[toasts] style = feed` in `intimacy-extras.ini` brings back the big feed card
+  (`post_feed_toast_locked`); the feed is also used when the hint functions' prologues do not match
+  (logged once) or the queue is not up yet.
 - **Old `intimacy-tuning.ini`**: still read first for its text settings (`intimacy-extras.ini` wins).
   Its numbers are copied into Mod Settings once, when `intimacy-extras.ini` is first created.
 - `tuning.rs`, `ini_menu.rs` and the core's `Indexed` switch/choice kinds are gone; `src/switches.rs`
