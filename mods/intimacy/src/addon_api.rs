@@ -537,16 +537,24 @@ pub fn standin_request(pos: Vec3, yaw_rad: f32) -> i64 {
         return 0;
     }
     let jason = rva::local_player_ped().is_some_and(rva::is_jason_ped);
-    let own_lucia = {
+    // The game's own Lucia near `pos` (she can be put on the pole herself). Farther away (driving
+    // home, say, where an add-on cannot take her) the stand-in is allowed; the add-on hands over
+    // to the real one once it can claim her.
+    let own_lucia_near = {
         let mut found = false;
-        rva::for_each_live_ped(0, |ped, _, _| {
-            if !found && rva::is_lucia_ped(ped) && !crate::lucia_standin::is_standin(ped) && !rva::is_ped_dead_or_dying(ped) {
+        rva::for_each_live_ped(0, |ped, lpos, _| {
+            if !found
+                && lpos.dist(pos) <= crate::lucia_standin::OWN_LUCIA_NEAR_M
+                && rva::is_lucia_ped(ped)
+                && !crate::lucia_standin::is_standin(ped)
+                && !rva::is_ped_dead_or_dying(ped)
+            {
                 found = true;
             }
         });
         found
     };
-    if !jason || own_lucia {
+    if !jason || own_lucia_near {
         return -1;
     }
     // SAFETY: on the script frame, which holds the natives lock.
@@ -832,6 +840,9 @@ pub fn set_ped_pos(ped: usize, pos: Vec3, yaw_rad: f32) -> bool {
 pub fn in_player_group(ped: usize) -> i32 {
     if !on_frame() || !rva::is_ped_live(ped) {
         return -1;
+    }
+    if crate::lucia_stage::holds_out_of_group(ped) {
+        return 1;
     }
     let Some(player) = rva::local_player_ped() else { return -1 };
     // SAFETY: on the script frame, which holds the natives lock.

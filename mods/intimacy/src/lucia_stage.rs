@@ -344,6 +344,14 @@ pub(crate) fn owns_prompts() -> bool {
 }
 
 /// `ped` stands in the stage crowd.
+/// Jason's own (not shift) show has `ped` on the stage and took her out of his group for it (she
+/// goes back in when the show ends): to an add-on she is still in his group.
+pub(crate) fn holds_out_of_group(ped: usize) -> bool {
+    SHOW.try_lock().is_ok_and(|st| {
+        ped != 0 && st.lucia == ped && st.regroup && !st.shift && st.phase != Phase::Idle
+    })
+}
+
 pub(crate) fn is_in_crowd(ped: usize) -> bool {
     ped != 0 && CROWD.iter().any(|c| c.load(Ordering::Acquire) == ped)
 }
@@ -779,6 +787,27 @@ unsafe fn clock_in(st: &mut Show, player: usize, ppos: Vec3, pole: Pole, outfit:
 pub(crate) unsafe fn start_shift_locked(lucia: usize, venue: usize, now: u64) -> i32 {
     let Ok(mut st) = SHOW.lock() else { return shift_start::NOT_YET };
     let t = extra_switches::get();
+    // Jason's own show with this Lucia in this club already runs (he sent her from the pole):
+    // it becomes the shift show as it is (same pole, move and outfit); her tips are hers from now.
+    if !st.shift
+        && st.lucia == lucia
+        && matches!(st.phase, Phase::Walking { .. } | Phase::Dancing { .. })
+        && st.pole.is_some_and(|p| p.venue == venue)
+    {
+        st.shift = true;
+        // Lucia Shift keeps her out of Jason's group now; it puts her back when the shift is over
+        // (it saw her as in his group: [`holds_out_of_group`]).
+        st.regroup = false;
+        SHIFT_END.store(shift_end::NONE, Ordering::Release);
+        SHIFT_ON.store(true, Ordering::Release);
+        tracing::info!(
+            "intimacy[lucia_stage]: Jason's show at {} becomes the shift show for lucia={lucia:#x} (${} from {} tips so far were Jason's)",
+            CLUB_VENUES[venue].name,
+            st.tips_usd,
+            st.tips
+        );
+        return shift_start::STARTED;
+    }
     if venue >= CLUB_VENUES.len() || !t.stage_enabled || st.phase != Phase::Idle {
         return shift_start::REFUSED;
     }
