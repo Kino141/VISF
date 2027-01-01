@@ -1,7 +1,7 @@
 //! `ransom.dll` (Kino141 fork): Ransom. Take someone hostage at gunpoint and trade them for a bag of marked bills or jewelry.
 //!
 //! Step 1 (this version): the hostage.
-//! * Aim (LT) a gun at someone close by: VISF's `[Y]` prompt row shows **Take Ransom**.
+//! * Aim (LT) a gun at someone close by: VISF's prompt row shows **[X] Take Ransom** (beside Flirt's / Ragdoll's `[Y]`).
 //! * They become your companion the way a flirt pickup does (`visf_addon_companion_v1`, VISF's own `bootycall` group code):
 //!   the game walks them after you, into your car and out again. They are claimed, so no VISF feature tasks them meanwhile
 //!   (Witness, NPC Sex, Sex Crowd and the rest skip claimed peds), and NPC Sex and Sex Crowd stay off altogether while a
@@ -41,7 +41,7 @@ static TABLE: Table = Table {
             key: "enabled",
             mods_ini_key: "visf.ransom.enabled",
             label: "Ransom",
-            help: "Aim a gun at someone close and take them hostage (the [Y] prompt).",
+            help: "Aim a gun at someone close and take them hostage (the [X] prompt).",
             kind: Kind::Switch { default: true },
         },
         Row {
@@ -165,7 +165,7 @@ struct Leaving {
 struct State {
     hostage: Option<Hostage>,
     leaving: Vec<Leaving>,
-    /// Our `[Y]` prompt was put up last frame (to take it down once).
+    /// Our `[X]` prompt is up.
     prompt_up: bool,
 }
 
@@ -218,18 +218,18 @@ extern "C" fn frame() {
     }
 }
 
-/// No hostage: the `[Y]` Take Ransom prompt while aiming a gun at someone close.
+/// No hostage: the `[X]` Take Ransom prompt while aiming a gun at someone close (the row's `[X]`,
+/// so it sits beside Flirt's and Ragdoll's `[Y]`). Taken down every frame there is no target.
 fn offer(st: &mut State, now: u64, player: usize) {
     let target = if settings::on(ENABLED) && armed(player) { world::lt_ped(settings::get(REACH_M) as f32) } else { 0 };
     if target == 0 {
-        if std::mem::take(&mut st.prompt_up) {
-            world::y_prompt(None);
-        }
+        world::x_prompt(None);
+        st.prompt_up = false;
         return;
     }
-    st.prompt_up = world::y_prompt(Some("Take Ransom"));
-    if st.prompt_up && world::y_pressed() {
-        world::y_prompt(None);
+    st.prompt_up = world::x_prompt(Some("Take Ransom"));
+    if st.prompt_up && world::x_pressed() {
+        world::x_prompt(None);
         st.prompt_up = false;
         take(st, now, target);
     }
@@ -256,32 +256,33 @@ fn finish(st: &mut State, now: u64, player: usize, h: Hostage, end: End, ped_her
         world::companion(h.ped, false);
         world::claim(h.ped, false);
     }
+    if end == End::Died {
+        died();
+        return;
+    }
+    if ped_here {
+        let_go(st, now, player, h);
+    }
+    if let Some(body) = end_text(end) {
+        world::toast("Ransom", body, 5.0);
+    }
+}
+
+/// The hostage died: the wanted level, and word of it.
+fn died() {
+    let stars = settings::get(DEATH_STARS).max(0) as u32;
+    if stars > 0 {
+        core::log(&format!("hostage died: wanted level now {:?}", world::wanted_at_least(stars)));
+    }
+    world::toast("Ransom", "The hostage is dead. The ransom is off, and the police are on their way.", 6.0);
+}
+
+/// What the player is told when a hold ends alive (`None`: nothing).
+fn end_text(end: End) -> Option<&'static str> {
     match end {
-        End::Died => {
-            let stars = settings::get(DEATH_STARS).max(0) as u32;
-            if stars > 0 {
-                let now_level = world::wanted_at_least(stars);
-                core::log(&format!("hostage died: wanted level now {now_level:?}"));
-            }
-            world::toast("Ransom", "The hostage is dead. The ransom is off, and the police are on their way.", 6.0);
-        }
-        End::Released => {
-            if ped_here {
-                let_go(st, now, player, h);
-            }
-            world::toast("Ransom", "You let the hostage go. The ransom is off.", 5.0);
-        }
-        End::Lost => {
-            if ped_here {
-                let_go(st, now, player, h);
-            }
-            world::toast("Ransom", "You lost the hostage. The ransom is off.", 5.0);
-        }
-        End::PlayerDown => {
-            if ped_here {
-                let_go(st, now, player, h);
-            }
-        }
+        End::Released => Some("You let the hostage go. The ransom is off."),
+        End::Lost => Some("You lost the hostage. The ransom is off."),
+        End::Died | End::PlayerDown => None,
     }
 }
 

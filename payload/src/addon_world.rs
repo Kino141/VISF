@@ -399,6 +399,19 @@ pub extern "C" fn visf_addon_wanted_at_least_v1(level: u32) -> i32 {
     intimacy::addon_api::wanted_at_least(level)
 }
 
+/// The add-on row's `[X]` (beside an add-on's `[Y]`): `label` null = take it down. True = it is
+/// ours and up. (Ransom's Take Ransom.)
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_x_prompt_v1(label: *const u8, len: usize) -> bool {
+    intimacy::addon_api::x_prompt(addon_str(label, len))
+}
+
+/// Our `[X]` prompt was pressed this frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_x_pressed_v1() -> bool {
+    intimacy::addon_api::x_pressed()
+}
+
 /// `ransom_release` / `pad_ransom_release` (intimacy-keys.ini) was pressed since the last call.
 #[unsafe(no_mangle)]
 pub extern "C" fn visf_addon_ransom_release_v1() -> bool {

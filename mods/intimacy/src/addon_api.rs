@@ -13,8 +13,20 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 /// An add-on's prompt not refreshed for this long is taken down (the DLL stopped calling).
 const STALE_MS: u64 = 500;
 
+/// The add-on row (VISF's escort row, `[Y]` + `[X]`) was last written by us: while it is, no VISF
+/// feature has it.
 static OWNS: AtomicBool = AtomicBool::new(false);
-static LAST_CALL_MS: AtomicU64 = AtomicU64::new(0);
+/// What each add-on wants on the row: `[Y]` (Ragdoll's Knock Down) and `[X]` (Ransom's Take
+/// Ransom), each with its last refresh.
+static ROW: Mutex<AddonRow> = Mutex::new(AddonRow { want: [None, None], call_ms: [0, 0], shown: [None, None] });
+
+struct AddonRow {
+    want: [Option<String>; 2],
+    call_ms: [u64; 2],
+    /// What we last wrote (to see whether the row is still just ours).
+    shown: [Option<String>; 2],
+}
+
 /// Why the add-on prompt is not shown ("" = shown or not asked).
 static WHY: Mutex<&'static str> = Mutex::new("");
 
@@ -98,54 +110,97 @@ pub fn lt_ped(reach_m: f32) -> usize {
 }
 
 /// Shows `label` on the `[Y]` escort row (`None` takes it down). `true` = it is ours and up.
-/// Gives way to every VISF feature: a gated call drops ours without clearing theirs.
+/// Gives way to every VISF feature. Shares the row with [`x_prompt`] (each add-on its own slot).
 pub fn y_prompt(label: Option<&str>) -> bool {
-    if !on_frame() {
-        return false;
-    }
-    LAST_CALL_MS.store(crate::now_ms(), Ordering::Release);
-    let Some(label) = label else {
-        release(true);
-        set_why("");
-        return false;
-    };
-    let Some((player, ppos)) = player_pos() else {
-        release(true);
-        set_why("no player");
-        return false;
-    };
-    let why = gate(player, ppos);
-    if !why.is_empty() {
-        release(false);
-        set_why(why);
-        return false;
-    }
-    if OWNS.load(Ordering::Acquire) {
-        set_why("");
-        return true;
-    }
-    if crate::prompt::has_escort_prompts() {
-        set_why("another prompt has the Y row");
-        return false;
-    }
-    if crate::prompt::set_escort_prompts(Some(label), None, None) {
-        crate::prompt::reset_escort_latches();
-        OWNS.store(true, Ordering::Release);
-        set_why("");
-        return true;
-    }
-    false
+    row_prompt(0, label)
 }
 
 /// Our `[Y]` prompt was pressed this frame.
 pub fn y_pressed() -> bool {
-    on_frame() && OWNS.load(Ordering::Acquire) && crate::prompt::poll_escort_triggered().0
+    row_pressed(0)
 }
 
-fn release(clear: bool) {
-    if OWNS.swap(false, Ordering::AcqRel) && clear {
+/// The same on the row's `[X]` (Ransom's Take Ransom), beside an add-on's `[Y]`.
+pub fn x_prompt(label: Option<&str>) -> bool {
+    row_prompt(1, label)
+}
+
+/// Our `[X]` prompt was pressed this frame.
+pub fn x_pressed() -> bool {
+    row_pressed(1)
+}
+
+fn row_prompt(slot: usize, label: Option<&str>) -> bool {
+    if !on_frame() {
+        return false;
+    }
+    let Ok(mut row) = ROW.lock() else { return false };
+    row.call_ms[slot] = crate::now_ms();
+    let Some(label) = label else {
+        row.want[slot] = None;
+        set_why("");
+        apply_row(&mut row);
+        return false;
+    };
+    let why = match player_pos() {
+        None => "no player",
+        Some((player, ppos)) => gate(player, ppos),
+    };
+    if !why.is_empty() {
+        // A VISF feature comes first: take the whole add-on row down (only if it still shows just
+        // ours, so theirs is never wiped).
+        row.want = [None, None];
+        drop_row(&mut row);
+        set_why(why);
+        return false;
+    }
+    if !OWNS.load(Ordering::Acquire) && crate::prompt::has_escort_prompts() {
+        row.want[slot] = None;
+        set_why("another prompt has the Y row");
+        return false;
+    }
+    row.want[slot] = Some(label.to_owned());
+    set_why("");
+    apply_row(&mut row)
+}
+
+fn row_pressed(slot: usize) -> bool {
+    on_frame()
+        && OWNS.load(Ordering::Acquire)
+        && ROW.lock().is_ok_and(|r| r.shown[slot].is_some())
+        && crate::prompt::poll_escort_slot(slot)
+}
+
+/// Writes what the add-ons want to the row (only when it changed). `true` = it is ours and up.
+fn apply_row(row: &mut AddonRow) -> bool {
+    if row.want.iter().all(Option::is_none) {
+        drop_row(row);
+        return false;
+    }
+    if OWNS.load(Ordering::Acquire) && row.shown == row.want {
+        return true;
+    }
+    if !crate::prompt::set_escort_prompts(row.want[0].as_deref(), row.want[1].as_deref(), None) {
+        return false;
+    }
+    for i in 0..2 {
+        if row.want[i].is_some() && row.shown[i].is_none() {
+            crate::prompt::reset_escort_latch(i);
+        }
+    }
+    row.shown = row.want.clone();
+    OWNS.store(true, Ordering::Release);
+    true
+}
+
+/// Takes the add-on row down if it still shows just what we wrote.
+fn drop_row(row: &mut AddonRow) {
+    if OWNS.swap(false, Ordering::AcqRel)
+        && crate::prompt::escort_row_shows(row.shown[0].as_deref(), row.shown[1].as_deref())
+    {
         let _ = crate::prompt::set_escort_prompts(None, None, None);
     }
+    row.shown = [None, None];
 }
 
 /// The 16-byte entity ref natives take (BBCVIHook's mode 0, as `ambient/guard.rs`), if `ped` is a
@@ -228,18 +283,27 @@ pub fn toast(title: &str, body: &str, secs: f32) {
 
 /// An add-on's prompt is up but its DLL stopped refreshing it.
 pub(crate) fn has_script_work() -> bool {
-    OWNS.load(Ordering::Acquire) && crate::now_ms().saturating_sub(LAST_CALL_MS.load(Ordering::Acquire)) > STALE_MS
+    let now = crate::now_ms();
+    OWNS.load(Ordering::Acquire)
+        && ROW.try_lock().is_ok_and(|r| (0..2).any(|i| r.want[i].is_some() && now.saturating_sub(r.call_ms[i]) > STALE_MS))
 }
 
 /// Takes a stale add-on prompt down.
 ///
 /// # Safety
 /// Script thread, with the natives lock held (`undress::fork_pump`).
-pub(crate) unsafe fn pump_script_thread_locked(_now: u64) {
-    if has_script_work() {
-        tracing::info!("intimacy[addon]: an add-on's prompt went stale; taken down");
-        release(true);
+pub(crate) unsafe fn pump_script_thread_locked(now: u64) {
+    if !has_script_work() {
+        return;
     }
+    let Ok(mut row) = ROW.lock() else { return };
+    for i in 0..2 {
+        if row.want[i].is_some() && now.saturating_sub(row.call_ms[i]) > STALE_MS {
+            tracing::info!("intimacy[addon]: an add-on's prompt went stale; taken down");
+            row.want[i] = None;
+        }
+    }
+    apply_row(&mut row);
 }
 
 // ---------------------------------------------------------------------------------------------

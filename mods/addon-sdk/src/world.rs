@@ -861,8 +861,8 @@ mod native_tests {
 pub fn ransom_available() -> bool {
     [
         c"visf_addon_lt_ped_v1",
-        c"visf_addon_y_prompt_v1",
-        c"visf_addon_y_pressed_v1",
+        c"visf_addon_x_prompt_v1",
+        c"visf_addon_x_pressed_v1",
         c"visf_addon_claim_ped_v1",
         c"visf_addon_companion_v1",
         c"visf_addon_quiet_npc_scenes_v1",
@@ -882,16 +882,29 @@ pub fn lt_ped(reach_m: f32) -> usize {
 /// Shows `label` on VISF's `[Y]` prompt row (`None` takes it down); it gives way to every VISF
 /// feature. `true` = it is ours and up. Call every frame while it should show.
 pub fn y_prompt(label: Option<&str>) -> bool {
-    let Some(f) = core_fn!("visf_addon_y_prompt_v1", extern "C" fn(*const u8, usize) -> bool) else { return false };
-    match label {
-        Some(l) => f(l.as_ptr(), l.len()),
-        None => f(std::ptr::null(), 0),
-    }
+    row_prompt(core_fn!("visf_addon_y_prompt_v1", RowPrompt), label)
 }
 
 /// Our `[Y]` prompt was pressed this frame.
 pub fn y_pressed() -> bool {
     core_fn!("visf_addon_y_pressed_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+}
+
+/// [`y_prompt`] on the row's `[X]`, beside another add-on's `[Y]` (Ragdoll's Knock Down).
+pub fn x_prompt(label: Option<&str>) -> bool {
+    row_prompt(core_fn!("visf_addon_x_prompt_v1", RowPrompt), label)
+}
+
+type RowPrompt = extern "C" fn(*const u8, usize) -> bool;
+
+/// Calls a row prompt export with `label` (`None` = null: take it down).
+fn row_prompt(f: Option<RowPrompt>, label: Option<&str>) -> bool {
+    f.is_some_and(|f| label.map_or_else(|| f(std::ptr::null(), 0), |l| f(l.as_ptr(), l.len())))
+}
+
+/// Our `[X]` prompt was pressed this frame.
+pub fn x_pressed() -> bool {
+    core_fn!("visf_addon_x_pressed_v1", extern "C" fn() -> bool).is_some_and(|f| f())
 }
 
 /// A [`claim`]ed ped becomes the player's companion the way a flirt pickup does (`on`: they
