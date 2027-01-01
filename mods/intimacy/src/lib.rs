@@ -20,7 +20,7 @@ mod ambient;
 mod audio;
 mod bootycall;
 mod camera;
-mod addon_menu;
+pub mod addon_menu;
 mod toast_text;
 mod dualsense;
 mod encore;

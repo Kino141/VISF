@@ -12,7 +12,7 @@
 //! buttons off (`mandy_sink::hook_control_update`). A scene starting, the name box opening, or the
 //! add-on not refreshing for [`STALE_MS`] ends that at once.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::{gamepad, keybinds};
 
@@ -39,6 +39,14 @@ static HELD: AtomicU32 = AtomicU32::new(0);
 static PRESSED: AtomicU32 = AtomicU32::new(0);
 static FREE_AT_MS: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// Ransom's release bind, pressed since Ransom last read it (its own latch: the Cash Menu's reads
+/// empty [`PRESSED`]).
+static RANSOM_RELEASE_PRESSED: AtomicBool = AtomicBool::new(false);
+
+/// `ransom_release` / `pad_ransom_release` was pressed since the last call (Ransom, `ransom.dll`).
+pub fn take_ransom_release() -> bool {
+    RANSOM_RELEASE_PRESSED.swap(false, Ordering::AcqRel)
+}
 
 fn blocked_now() -> bool {
     crate::is_scene_active() || crate::name_entry::is_open()
@@ -148,6 +156,14 @@ pub(crate) fn frame(
             if pad.bind_pressed_ex(p.modifier, p.button, 0) || keys.action_pressed_ex(binds, a, &[]) {
                 pressed |= b;
             }
+        }
+    }
+    // Ransom (`ransom.dll`): let the hostage go, on foot or in a car. Read always; the add-on acts
+    // on it only while it holds a hostage.
+    if foreground && !game_paused && !crate::native_ui::is_modal_open() && !crate::rva::is_cellphone_active() {
+        let p = binds.get_pad(PadAction::RansomRelease);
+        if pad.bind_pressed_ex(p.modifier, p.button, 0) || keys.action_pressed_ex(binds, Action::RansomRelease, &[]) {
+            RANSOM_RELEASE_PRESSED.store(true, Ordering::Release);
         }
     }
     HELD.store(held, Ordering::Release);

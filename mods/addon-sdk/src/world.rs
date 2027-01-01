@@ -854,3 +854,72 @@ mod native_tests {
         assert_eq!(model_key("0x10"), 0x10);
     }
 }
+
+// ---- Hostages and companions (Ransom) ----------------------------------------------------------
+
+/// The core has what Ransom uses (`visf_addon_companion_v1`, the LT / `[Y]` prompt, ...).
+pub fn ransom_available() -> bool {
+    [
+        c"visf_addon_lt_ped_v1",
+        c"visf_addon_y_prompt_v1",
+        c"visf_addon_y_pressed_v1",
+        c"visf_addon_claim_ped_v1",
+        c"visf_addon_companion_v1",
+        c"visf_addon_quiet_npc_scenes_v1",
+        c"visf_addon_wanted_at_least_v1",
+        c"visf_addon_ransom_release_v1",
+        c"visf_addon_native_v1",
+    ]
+    .iter()
+    .all(|n| crate::core::sym(n).is_some())
+}
+
+/// The person LT (aim) is on within `reach_m`, or 0.
+pub fn lt_ped(reach_m: f32) -> usize {
+    core_fn!("visf_addon_lt_ped_v1", extern "C" fn(f32) -> usize).map_or(0, |f| f(reach_m))
+}
+
+/// Shows `label` on VISF's `[Y]` prompt row (`None` takes it down); it gives way to every VISF
+/// feature. `true` = it is ours and up. Call every frame while it should show.
+pub fn y_prompt(label: Option<&str>) -> bool {
+    let Some(f) = core_fn!("visf_addon_y_prompt_v1", extern "C" fn(*const u8, usize) -> bool) else { return false };
+    match label {
+        Some(l) => f(l.as_ptr(), l.len()),
+        None => f(std::ptr::null(), 0),
+    }
+}
+
+/// Our `[Y]` prompt was pressed this frame.
+pub fn y_pressed() -> bool {
+    core_fn!("visf_addon_y_pressed_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+}
+
+/// A [`claim`]ed ped becomes the player's companion the way a flirt pickup does (`on`: they
+/// follow the player and get into the car with them), or stops being one. `true` = in the group
+/// now (on) / out of it (off).
+pub fn companion(ped: usize, on: bool) -> bool {
+    core_fn!("visf_addon_companion_v1", extern "C" fn(usize, bool) -> bool).is_some_and(|f| f(ped, on))
+}
+
+/// No NPC Sex and no Sex Crowd while this is refreshed with `on` (lapses 2 s after the last).
+pub fn quiet_npc_scenes(on: bool) {
+    if let Some(f) = core_fn!("visf_addon_quiet_npc_scenes_v1", extern "C" fn(bool)) {
+        f(on);
+    }
+}
+
+/// [`quiet_npc_scenes`] holds now (an older core: never).
+pub fn npc_scenes_quiet() -> bool {
+    core_fn!("visf_addon_npc_scenes_quiet_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+}
+
+/// Raises the player's wanted level to at least `level`: the level now, or `None`.
+pub fn wanted_at_least(level: u32) -> Option<u32> {
+    let v = core_fn!("visf_addon_wanted_at_least_v1", extern "C" fn(u32) -> i32).map_or(-1, |f| f(level));
+    u32::try_from(v).ok()
+}
+
+/// `ransom_release` / `pad_ransom_release` was pressed since the last call.
+pub fn ransom_release_pressed() -> bool {
+    core_fn!("visf_addon_ransom_release_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+}

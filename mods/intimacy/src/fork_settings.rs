@@ -217,6 +217,8 @@ pub(super) fn register_cash_menu_buttons() {
             "Pad: Cash Menu Give All", "KB+M: Cash Menu Give All", "Gives the other one your whole wallet."),
         (PadAction::CashClose, Action::CashClose, "intimacy.pad_cash_close", "intimacy.key_cash_close",
             "Pad: Cash Menu Close", "KB+M: Cash Menu Close", "Closes the Cash Menu."),
+        (PadAction::RansomRelease, Action::RansomRelease, "intimacy.pad_ransom_release", "intimacy.key_ransom_release",
+            "Pad: Ransom Release", "KB+M: Ransom Release", "Lets the hostage go (ransom.dll), on foot or in a car."),
     ];
     macro_rules! row {
         ($i:literal) => {{
@@ -245,4 +247,5 @@ pub(super) fn register_cash_menu_buttons() {
     row!(1);
     row!(2);
     row!(3);
+    row!(4);
 }

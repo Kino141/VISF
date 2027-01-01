@@ -872,3 +872,110 @@ pub fn app_poll() -> Option<[u32; 3]> {
 pub fn keys_dir() -> Option<std::path::PathBuf> {
     crate::keybinds::ini_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
+
+// ---- Companions and hostages (Ransom, `ransom.dll`) ------------------------------------------
+
+/// A claimed ped made the player's companion by [`companion`]: its group and the relationship
+/// group it had before, put back by `companion(ped, false)`.
+#[derive(Clone, Copy)]
+struct Companion {
+    ped: usize,
+    handle: u32,
+    group: Option<rva::GroupId16>,
+    rel_before: u32,
+}
+
+static COMPANIONS: Mutex<Vec<Companion>> = Mutex::new(Vec::new());
+
+/// A [`claim`]ed ped becomes the player's companion (`on`) the way a flirt pickup does
+/// (`bootycall::join_player_group_locked`: player ally, no ambient reactions, the player's group,
+/// never leaves it), so the game walks them after the player and into and out of the car. `off`
+/// undoes all of it (`release_ped_from_player_group_locked`) and gives back their old relationship
+/// group. `true` = in the group now (on) / out of it (off).
+pub fn companion(ped: usize, on: bool) -> bool {
+    if !on_frame() || !rva::is_ped_live(ped) {
+        return false;
+    }
+    let Some(player) = rva::local_player_ped() else { return false };
+    let handle = unsafe { rva::rd::<u32>(ped + rva::ENT_HANDLE_OFF) }.unwrap_or(0);
+    let mut list = COMPANIONS.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|c| rva::is_ped_live(c.ped) && unsafe { rva::rd::<u32>(c.ped + rva::ENT_HANDLE_OFF) } == Some(c.handle));
+    if on {
+        if !is_claimed(ped) {
+            return false;
+        }
+        // SAFETY: on the script frame, which holds the natives lock.
+        let (group, rel) = unsafe { crate::bootycall::join_player_group_locked(player, ped, "addon_companion") };
+        let in_group = group.is_some_and(|g| unsafe { rva::is_ped_in_group_of_locked(ped, &g, false) });
+        match list.iter_mut().find(|c| c.ped == ped) {
+            // A rejoin keeps the relationship group from the first join (now it is the ally one).
+            Some(c) => c.group = group,
+            None => list.push(Companion { ped, handle, group, rel_before: rel }),
+        }
+        in_group
+    } else {
+        let Some(i) = list.iter().position(|c| c.ped == ped) else { return true };
+        let c = list.swap_remove(i);
+        let orig = (c.rel_before != 0).then_some(c.rel_before);
+        // SAFETY: on the script frame, which holds the natives lock.
+        unsafe { crate::bootycall::release_ped_from_player_group_locked(ped, c.group, Some(orig), true, "addon_companion") }
+    }
+}
+
+/// NPC Sex and Sex Crowd stay off until this time (refreshed by [`quiet_npc_scenes`]).
+static NPC_SCENES_QUIET_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// A quiet request lapses after this long without a refresh (the add-on stopped calling).
+const QUIET_STALE_MS: u64 = 2_000;
+
+/// No NPC Sex scene starts and Sex Crowd gathers no one while `on` is refreshed (Ransom, while a
+/// hostage is held). Any thread.
+pub fn quiet_npc_scenes(on: bool) {
+    let until = if on { crate::now_ms().saturating_add(QUIET_STALE_MS) } else { 0 };
+    NPC_SCENES_QUIET_UNTIL_MS.store(until, Ordering::Release);
+}
+
+/// [`quiet_npc_scenes`] holds now.
+pub fn npc_scenes_quiet() -> bool {
+    crate::now_ms() < NPC_SCENES_QUIET_UNTIL_MS.load(Ordering::Acquire)
+}
+
+/// The wanted component of a ped: `(entity id) -> *component` (VIper's `WANTED_COMPONENT`).
+const RVA_WANTED_COMPONENT: usize = 0x00D0_1E10;
+const ENTRY_WANTED_COMPONENT: &[u8] = &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+/// Sets the wanted level: `(ped, level, 1, 1, 1)` (VIper's `WANTED_SET_LEVEL`).
+const RVA_WANTED_SET_LEVEL: usize = 0x0236_7480;
+const ENTRY_WANTED_SET_LEVEL: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+/// The current level (i32) in the wanted component.
+const WANTED_CURRENT_LEVEL: usize = 0x5F2C;
+const WANTED_MAX_LEVEL: u32 = 6;
+
+fn entry_ok(rva_off: usize, entry: &[u8]) -> bool {
+    let b = rva::base();
+    b != 0 && entry.iter().enumerate().all(|(i, &e)| unsafe { rva::rd::<u8>(b + rva_off + i) } == Some(e))
+}
+
+/// Raises the player's wanted level to at least `level` (never lowers it). The level now, or -1
+/// (off the script frame, or this game's functions are not the expected ones).
+pub fn wanted_at_least(level: u32) -> i32 {
+    if !on_frame() || !entry_ok(RVA_WANTED_COMPONENT, ENTRY_WANTED_COMPONENT) || !entry_ok(RVA_WANTED_SET_LEVEL, ENTRY_WANTED_SET_LEVEL) {
+        return -1;
+    }
+    let Some(player) = rva::local_player_ped() else { return -1 };
+    let Some(id) = (unsafe { rva::rd::<u32>(player + rva::ENT_HANDLE_OFF) }) else { return -1 };
+    let b = rva::base();
+    // SAFETY: checked entries, VIper's verified signatures; on the script frame.
+    unsafe {
+        let comp: unsafe extern "win64" fn(u32) -> usize = std::mem::transmute(b + RVA_WANTED_COMPONENT);
+        let w = comp(id);
+        if !rva::is_valid_ptr(w) {
+            return -1;
+        }
+        let now = rva::rd::<i32>(w + WANTED_CURRENT_LEVEL).unwrap_or(0).max(0) as u32;
+        let level = level.min(WANTED_MAX_LEVEL);
+        if now < level {
+            let set: unsafe extern "win64" fn(usize, i32, u8, u8, u8) = std::mem::transmute(b + RVA_WANTED_SET_LEVEL);
+            set(player, level as i32, 1, 1, 1);
+        }
+        rva::rd::<i32>(w + WANTED_CURRENT_LEVEL).unwrap_or(-1)
+    }
+}

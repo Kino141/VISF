@@ -374,6 +374,37 @@ pub extern "C" fn visf_addon_set_player_group_v1(ped: usize, join: bool) -> bool
     intimacy::addon_api::set_player_group(ped, join)
 }
 
+/// A claimed ped becomes the player's companion the way a flirt pickup does (`on`), or stops being
+/// one. True = in the group now (on) / out of it (off). (Ransom, `ransom.dll`.)
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_companion_v1(ped: usize, on: bool) -> bool {
+    intimacy::addon_api::companion(ped, on)
+}
+
+/// No NPC Sex and no Sex Crowd while this is refreshed with `on` (lapses after 2 s without).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_quiet_npc_scenes_v1(on: bool) {
+    intimacy::addon_api::quiet_npc_scenes(on);
+}
+
+/// [`visf_addon_quiet_npc_scenes_v1`] holds now.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_npc_scenes_quiet_v1() -> bool {
+    intimacy::addon_api::npc_scenes_quiet()
+}
+
+/// Raises the player's wanted level to at least `level`: the level now, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_wanted_at_least_v1(level: u32) -> i32 {
+    intimacy::addon_api::wanted_at_least(level)
+}
+
+/// `ransom_release` / `pad_ransom_release` (intimacy-keys.ini) was pressed since the last call.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_ransom_release_v1() -> bool {
+    intimacy::addon_menu::take_ransom_release()
+}
+
 /// Puts a claimed ped's own outfit back on.
 #[unsafe(no_mangle)]
 pub extern "C" fn visf_addon_restore_outfit_v1(ped: usize) -> bool {

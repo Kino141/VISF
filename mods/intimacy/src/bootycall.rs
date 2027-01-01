@@ -1942,7 +1942,7 @@ pub(crate) unsafe fn resolve_player_group_locked(player: usize) -> (Option<Group
     (cached_player_group(), true)
 }
 
-unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -> (Option<GroupId16>, u32) {
+pub(crate) unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -> (Option<GroupId16>, u32) {
     let (rel_before, rel_after, block_ok) = unsafe { configure_companion_ped_locked(mandy, true) };
     let (group_opt, used_cache) = unsafe { resolve_player_group_locked(player) };
     let Some(group) = group_opt else {
@@ -1984,7 +1984,7 @@ unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -
 /// Removes `ped` from `player`'s native `CPedGroup`, clears `NeverLeavesGroup`, optionally
 /// reverses companion flags/relationship/event-blocking, and flushes stale follow tasks via the
 /// real `TASK::CLEAR_PED_TASKS_IMMEDIATELY` (`0x01C9_7670`) + `TASK::CLEAR_PED_TASKS` (`0x044F_75D0`).
-unsafe fn release_ped_from_player_group_locked(
+pub(crate) unsafe fn release_ped_from_player_group_locked(
     ped: usize,
     group: Option<GroupId16>,
     unconfigure_orig_rel: Option<Option<u32>>,
