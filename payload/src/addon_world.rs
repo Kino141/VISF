@@ -415,7 +415,27 @@ pub extern "C" fn visf_addon_x_pressed_v1() -> bool {
 /// `ransom_release` / `pad_ransom_release` (intimacy-keys.ini) was pressed since the last call.
 #[unsafe(no_mangle)]
 pub extern "C" fn visf_addon_ransom_release_v1() -> bool {
-    intimacy::addon_menu::take_ransom_release()
+    intimacy::addon_menu::take_ransom_bind(0)
+}
+
+/// Ransom's bind `which` (0 = release, 1 = save a drop spot) was pressed since the last call.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_ransom_bind_v1(which: u32) -> bool {
+    intimacy::addon_menu::take_ransom_bind(which as usize)
+}
+
+/// An objective blip at `pos` named `label` (`sprite` empty = the default), with the GPS route if
+/// `route`: its id, or 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_blip_v1(pos: *const [f32; 3], sprite: *const u8, sprite_len: usize, label: *const u8, label_len: usize, route: bool) -> i32 {
+    let Some(v) = addon_vec(pos) else { return 0 };
+    intimacy::addon_api::blip(v, addon_str(sprite, sprite_len).unwrap_or(""), addon_str(label, label_len).unwrap_or(""), route)
+}
+
+/// Removes a blip [`visf_addon_blip_v1`] made (and its GPS route).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_blip_remove_v1(id: i32) -> bool {
+    intimacy::addon_api::blip_remove(id)
 }
 
 /// Puts a claimed ped's own outfit back on.

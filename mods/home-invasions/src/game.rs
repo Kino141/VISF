@@ -47,8 +47,6 @@ pub const PLAY_ENTITY_SCRIPTED_ANIM: u64 = 0xB818_030E_885E_113A;
 pub const SPEAK: u64 = 0xD72B_DB9D_71FB_0122;
 /// TASK_GO_STRAIGHT_TO_COORD as the game's scripts fill it: (ped, then ten cells).
 pub const GO_STRAIGHT: u64 = 0xB0E1_9074_2894_A84B;
-const START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE: u64 = 0x5CE1_AA79_C886_F927;
-const GET_SHAPE_TEST_RESULT: u64 = 0xAEF7_04E2_1217_5383;
 
 /// The scenario VI Interiors has people lie in bed with at night.
 pub const ASLEEP: u32 = 0xCFA7_64BC;
@@ -194,17 +192,8 @@ pub fn say_one(r: Ref, lines: &[u32], from: usize) -> bool {
 
 /// One synchronous ray (flags 1|16|256), ignoring `ignore`: where it struck and the normal there.
 pub fn ray(from: At, to: At, ignore: Ref) -> Option<(At, At)> {
-    #[repr(C, align(16))]
-    #[derive(Default)]
-    struct C16([u32; 4]);
-    let test = call(START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE, &Cells::new().vec3(v3(from)).vec3(v3(to)).int(1 | 16 | 256).entity(ignore).int(7))?.int();
-    let (mut hit, mut end, mut normal, mut ent) = (C16::default(), C16::default(), C16::default(), C16::default());
-    call(
-        GET_SHAPE_TEST_RESULT,
-        &Cells::new().int(i64::from(test)).ptr(&raw mut hit).ptr(&raw mut end).ptr(&raw mut normal).ptr(&raw mut ent).bool(false),
-    )?;
-    let f = |c: &C16, i: usize| f32::from_bits(c.0[i]);
-    (hit.0[0] != 0).then(|| (At::new(f(&end, 0), f(&end, 1), f(&end, 2)), At::new(f(&normal, 0), f(&normal, 1), f(&normal, 2))))
+    let at = |v: Vec3| At::new(v.x, v.y, v.z);
+    world::ray(v3(from), v3(to), ignore).map(|(p, n)| (at(p), at(n)))
 }
 
 // ---- Fists: the game's own punches, thrown by the mod (inside a home the game's fights stop at the stance).

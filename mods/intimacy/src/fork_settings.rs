@@ -219,6 +219,8 @@ pub(super) fn register_cash_menu_buttons() {
             "Pad: Cash Menu Close", "KB+M: Cash Menu Close", "Closes the Cash Menu."),
         (PadAction::RansomRelease, Action::RansomRelease, "intimacy.pad_ransom_release", "intimacy.key_ransom_release",
             "Pad: Ransom Release", "KB+M: Ransom Release", "Lets the hostage go (ransom.dll), on foot or in a car."),
+        (PadAction::RansomMarkSpot, Action::RansomMarkSpot, "intimacy.pad_ransom_mark_spot", "intimacy.key_ransom_mark_spot",
+            "Pad: Ransom Save Drop Spot", "KB+M: Ransom Save Drop Spot", "Saves where you stand as a ransom drop spot (ransom-spots.ini)."),
     ];
     macro_rules! row {
         ($i:literal) => {{
@@ -248,4 +250,5 @@ pub(super) fn register_cash_menu_buttons() {
     row!(2);
     row!(3);
     row!(4);
+    row!(5);
 }

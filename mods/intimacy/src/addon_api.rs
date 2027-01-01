@@ -1043,3 +1043,56 @@ pub fn wanted_at_least(level: u32) -> i32 {
         rva::rd::<i32>(w + WANTED_CURRENT_LEVEL).unwrap_or(-1)
     }
 }
+
+// ---- Blips (Ransom's drop point) -------------------------------------------------------------
+
+const BLIP_STYLE_OBJECTIVE: u32 = 0x1857_A152;
+const BLIP_MODIFIER_GPS_WAYPOINT: u32 = 0x17A6_64B2;
+/// The one sprite seen to draw in VI so far.
+const BLIP_SPRITE_DEFAULT: &str = "blip_ambient_partner";
+
+/// Add-on blips (to remove only ours), and which one holds the GPS route.
+static BLIPS: Mutex<(Vec<i32>, i32)> = Mutex::new((Vec::new(), 0));
+
+/// An objective blip at `pos` named `label` (`sprite` "" = the default), with the GPS route on it
+/// if `route`. The blip id, or 0.
+pub fn blip(pos: Vec3, sprite: &str, label: &str, route: bool) -> i32 {
+    if !on_frame() {
+        return 0;
+    }
+    let sprite = if sprite.is_empty() { BLIP_SPRITE_DEFAULT } else { sprite };
+    let sprite_hash = crate::math::joaat32(&sprite.to_ascii_lowercase());
+    let id = unsafe { rva::create_native_blip_at_coords_locked(pos, BLIP_STYLE_OBJECTIVE, sprite_hash, label) };
+    let Ok(mut b) = BLIPS.lock() else { return id };
+    if id != 0 {
+        b.0.push(id);
+        if route {
+            unsafe {
+                rva::add_native_blip_modifier_locked(id, BLIP_MODIFIER_GPS_WAYPOINT);
+                rva::set_native_gps_blip_locked(id);
+                let _ = rva::set_native_blip_route_locked(id);
+            }
+            b.1 = id;
+        }
+    }
+    id
+}
+
+/// Removes an add-on blip (its GPS route too). False: not one of ours.
+pub fn blip_remove(id: i32) -> bool {
+    if !on_frame() || id == 0 {
+        return false;
+    }
+    let Ok(mut b) = BLIPS.lock() else { return false };
+    let Some(i) = b.0.iter().position(|&x| x == id) else { return false };
+    b.0.swap_remove(i);
+    if b.1 == id {
+        b.1 = 0;
+        unsafe {
+            rva::clear_native_blip_route_locked();
+            rva::set_native_gps_blip_locked(0);
+        }
+    }
+    unsafe { rva::remove_native_blip_locked(id) };
+    true
+}

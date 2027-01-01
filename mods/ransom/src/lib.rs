@@ -11,17 +11,27 @@
 //! * If the hostage dies the ransom is off and the police come (3 stars by default).
 //! * Losing them (despawned, or left far behind) or dying yourself ends it too.
 //!
-//! Coming next: the ransom text and the bag drop (step 2), the release point with the family's security and the second bag
+//!
+//! Step 2 (`drop.rs`, `bag.rs`, `spots.rs`): about 30 s after the take the family texts that the bag is left at a drop
+//! spot: a blip with the GPS route. Near it the bag is laid, a pile of the game's own marked bills or jewelry pickups (up
+//! to *Ransom Up To*, $10,000); picking it up pays the ransom. Drop spots are the player's own list: stand somewhere and
+//! press `ransom_mark_spot` (default 8), saved to `ransom-spots.ini`.
+//!
+//! Coming next: the real WhatUp! text (step 2c), the release point with the family's security and the second bag
 //! (step 3). Plan: `Docs/ransom.md`.
 //!
 //! Settings: Mod Settings > Ransom, `ransom.ini` beside `mods.ini`.
+
+mod bag;
+mod drop;
+mod spots;
 
 use std::ffi::CString;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use addon_sdk::settings::{self, Kind, Row, Table};
-use addon_sdk::world::{self, Cells, flag};
+use addon_sdk::world::{self, Cells, RansomBind, flag};
 use addon_sdk::core;
 
 // ---- Settings --------------------------------------------------------------------------------
@@ -30,6 +40,7 @@ const ENABLED: usize = 0;
 const REACH_M: usize = 1;
 const LOST_M: usize = 2;
 const DEATH_STARS: usize = 3;
+const BAG_MAX: usize = 4;
 
 static TABLE: Table = Table {
     tab: "Ransom",
@@ -64,6 +75,13 @@ static TABLE: Table = Table {
             label: "Stars If the Hostage Dies",
             help: "The wanted level you get at once when the hostage dies.",
             kind: Kind::Slider { min: 0, max: 5, step: 1, suffix: "", default: 3 },
+        },
+        Row {
+            key: "ransom_up_to",
+            mods_ini_key: "visf.ransom.ransom_up_to",
+            label: "Ransom Up To",
+            help: "The most a ransom bag holds, in marked bills or jewelry (at least 40% of this).",
+            kind: Kind::Slider { min: 1_000, max: 10_000, step: 500, suffix: " $", default: 10_000 },
         },
     ],
 };
@@ -133,24 +151,24 @@ fn ending(ped_flags: u32, same_handle: bool, player_flags: u32, dist: Option<f32
     }
 }
 
-/// The hint line while a hostage is held.
-fn hint(key: Option<&str>, pad: Option<&str>) -> String {
+/// The hint line while a hostage is held: what to do, and the release bind.
+fn hint(goal: &str, key: Option<&str>, pad: Option<&str>) -> String {
     match (pad, key) {
-        (Some(p), Some(k)) => format!("Hostage: [{p}] / [{k}] Release"),
-        (Some(b), None) | (None, Some(b)) => format!("Hostage: [{b}] Release"),
-        (None, None) => "Hostage: get them to your car".to_string(),
+        (Some(p), Some(k)) => format!("Hostage: {goal}. [{p}] / [{k}] Release"),
+        (Some(b), None) | (None, Some(b)) => format!("Hostage: {goal}. [{b}] Release"),
+        (None, None) => format!("Hostage: {goal}"),
     }
 }
 
 // ---- The frame -------------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug)]
 struct Hostage {
     ped: usize,
     /// Guards against a reused ped slot.
     handle: u32,
     next_rejoin_ms: u64,
     next_hint_ms: u64,
+    ransom: drop::Ransom,
 }
 
 /// A released hostage on the way out of the car, to be sent running once out.
@@ -180,8 +198,11 @@ extern "C" fn frame() {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let player = world::player();
     send_running(&mut st, now, player);
+    if world::ransom_bind(RansomBind::MarkSpot) && settings::on(ENABLED) {
+        mark_spot(player);
+    }
 
-    let Some(h) = st.hostage else {
+    let Some(h) = st.hostage.as_mut() else {
         // Presses of the release bind while no one is held count for nothing.
         let _ = world::ransom_release_pressed();
         offer(&mut st, now, player);
@@ -190,30 +211,79 @@ extern "C" fn frame() {
     world::quiet_npc_scenes(true);
     let release = world::ransom_release_pressed() || !settings::on(ENABLED);
     let pf = world::ped_flags(h.ped);
-    let dist = world::entity_pos(player).zip(world::entity_pos(h.ped)).map(|(a, b)| a.dist(b));
+    let ppos = world::entity_pos(player);
+    let dist = ppos.zip(world::entity_pos(h.ped)).map(|(a, b)| a.dist(b));
     let same = world::entity_handle(h.ped) == h.handle;
     if let Some(end) = ending(pf, same, world::ped_flags(player), dist, settings::get(LOST_M) as f32, release) {
-        finish(&mut st, now, player, h, end, pf & flag::LIVE != 0 && same);
+        let here = pf & flag::LIVE != 0 && same;
+        if let Some(h) = st.hostage.take() {
+            finish(&mut st, now, player, h, end, here);
+        }
         return;
     }
-
-    // The group can drop a member (a cutscene, a long swim): take them back in.
-    if now >= h.next_rejoin_ms {
-        if world::in_player_group(h.ped) == Some(false) {
-            let back = world::companion(h.ped, true);
-            core::log(&format!("hostage fell out of the player's group; rejoin {}", if back { "ok" } else { "refused" }));
-        }
-        if let Some(x) = st.hostage.as_mut() {
-            x.next_rejoin_ms = now + REJOIN_EVERY_MS;
-        }
+    keep_in_group(h, now);
+    if let Some(note) = ppos.and_then(|p| h.ransom.tick(now, p, settings::get(BAG_MAX).max(0) as u32)) {
+        tell(&note);
     }
-    if now >= h.next_hint_ms {
-        let text = hint(world::bind_label(c"ransom_release").as_deref(), world::bind_label(c"pad_ransom_release").as_deref());
-        if let Ok(c) = CString::new(text) {
-            world::objective_text(Some(&c), HINT_MS);
+    show_hint(h, now);
+}
+
+/// The group can drop a member (a cutscene, a long swim): take them back in.
+fn keep_in_group(h: &mut Hostage, now: u64) {
+    if now < h.next_rejoin_ms {
+        return;
+    }
+    h.next_rejoin_ms = now + REJOIN_EVERY_MS;
+    if world::in_player_group(h.ped) == Some(false) {
+        let back = world::companion(h.ped, true);
+        core::log(&format!("hostage fell out of the player's group; rejoin {}", if back { "ok" } else { "refused" }));
+    }
+}
+
+fn show_hint(h: &mut Hostage, now: u64) {
+    if now < h.next_hint_ms {
+        return;
+    }
+    h.next_hint_ms = now + HINT_EVERY_MS;
+    let text = hint(h.ransom.goal(), world::bind_label(c"ransom_release").as_deref(), world::bind_label(c"pad_ransom_release").as_deref());
+    if let Ok(c) = CString::new(text) {
+        world::objective_text(Some(&c), HINT_MS);
+    }
+}
+
+/// Word of the ransom (the family's text is a toast until step 2c's WhatUp! thread).
+fn tell(note: &drop::Note) {
+    let (title, body) = match note {
+        drop::Note::Texted(kind) => ("Text: The Family", format!("We'll pay. {} is in a bag at the marked spot. Please don't hurt them.", bag_words(*kind))),
+        drop::Note::NoSpots => ("Ransom", format!("No drop spots saved yet: press {} where a bag could be left.", mark_key())),
+        drop::Note::Paid(usd, kind) => ("Ransom", format!("You picked up the ransom: ${usd} in {}. Sell it to your fence.", bag_words(*kind).to_lowercase())),
+    };
+    world::toast(title, &body, 7.0);
+}
+
+fn bag_words(kind: bag::Kind) -> &'static str {
+    match kind {
+        bag::Kind::Bills => "Marked bills",
+        bag::Kind::Jewelry => "Jewelry",
+    }
+}
+
+/// The save-a-spot bind, as the player sees it.
+fn mark_key() -> String {
+    world::bind_label(c"ransom_mark_spot").map_or_else(|| "ransom_mark_spot (intimacy-keys.ini)".to_string(), |k| format!("[{k}]"))
+}
+
+/// Saves where the player stands as a drop spot.
+fn mark_spot(player: usize) {
+    let Some(at) = world::entity_pos(player) else { return };
+    match spots::save(at) {
+        Ok(n) => {
+            core::log(&format!("drop spot {n} saved at {at:?}"));
+            world::toast("Ransom", &format!("Drop spot {n} saved."), 3.0);
         }
-        if let Some(x) = st.hostage.as_mut() {
-            x.next_hint_ms = now + HINT_EVERY_MS;
+        Err(e) => {
+            core::log(&format!("drop spot not saved: {e}"));
+            world::toast("Ransom", "The drop spot could not be saved (see visf.log).", 4.0);
         }
     }
 }
@@ -241,14 +311,20 @@ fn take(st: &mut State, now: u64, ped: usize) {
         return;
     }
     let joined = world::companion(ped, true);
-    st.hostage = Some(Hostage { ped, handle: world::entity_handle(ped), next_rejoin_ms: now + REJOIN_EVERY_MS, next_hint_ms: now });
+    st.hostage = Some(Hostage {
+        ped,
+        handle: world::entity_handle(ped),
+        next_rejoin_ms: now + REJOIN_EVERY_MS,
+        next_hint_ms: now,
+        ransom: drop::Ransom::new(now),
+    });
     world::quiet_npc_scenes(true);
     core::log(&format!("hostage taken (ped {ped:#x}, companion join {})", if joined { "ok" } else { "refused" }));
     world::toast("Ransom", "You've taken a hostage. They'll follow you to your car.", 5.0);
 }
 
-fn finish(st: &mut State, now: u64, player: usize, h: Hostage, end: End, ped_here: bool) {
-    st.hostage = None;
+fn finish(st: &mut State, now: u64, player: usize, mut h: Hostage, end: End, ped_here: bool) {
+    h.ransom.end();
     world::quiet_npc_scenes(false);
     world::objective_text(None, 0);
     core::log(&format!("hold ended: {end:?}"));
@@ -261,7 +337,7 @@ fn finish(st: &mut State, now: u64, player: usize, h: Hostage, end: End, ped_her
         return;
     }
     if ped_here {
-        let_go(st, now, player, h);
+        let_go(st, now, player, &h);
     }
     if let Some(body) = end_text(end) {
         world::toast("Ransom", body, 5.0);
@@ -287,7 +363,7 @@ fn end_text(end: End) -> Option<&'static str> {
 }
 
 /// Out of the car first if they are in one, then away from the player at a run.
-fn let_go(st: &mut State, now: u64, player: usize, h: Hostage) {
+fn let_go(st: &mut State, now: u64, player: usize, h: &Hostage) {
     if world::ped_flags(h.ped) & flag::IN_VEHICLE != 0 {
         leave_vehicle(h.ped);
         st.leaving.push(Leaving { ped: h.ped, handle: h.handle, until_ms: now + LEAVE_CAR_MS });
@@ -349,10 +425,10 @@ mod tests {
 
     #[test]
     fn hint_names_the_binds_there_are() {
-        assert_eq!(hint(Some("6"), Some("DpadLeft")), "Hostage: [DpadLeft] / [6] Release");
-        assert_eq!(hint(None, Some("DpadLeft")), "Hostage: [DpadLeft] Release");
-        assert_eq!(hint(Some("6"), None), "Hostage: [6] Release");
-        assert_eq!(hint(None, None), "Hostage: get them to your car");
+        assert_eq!(hint("go", Some("6"), Some("DpadLeft")), "Hostage: go. [DpadLeft] / [6] Release");
+        assert_eq!(hint("go", None, Some("DpadLeft")), "Hostage: go. [DpadLeft] Release");
+        assert_eq!(hint("go", Some("6"), None), "Hostage: go. [6] Release");
+        assert_eq!(hint("go", None, None), "Hostage: go");
     }
 
     #[test]

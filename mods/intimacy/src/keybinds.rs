@@ -78,6 +78,8 @@ pub enum Action {
     CashClose,
     /// KINOS: Ransom add-on (`ransom.dll`): let the hostage go (on foot or in the car).
     RansomRelease,
+    /// KINOS: Ransom: save where the player stands as a drop spot (`ransom-spots.ini`).
+    RansomMarkSpot,
     /// KINOS: "hold to look at it" (stage pole, the other lead, LT+Y Knock Down). `None` = the
     /// game's aim key (`look_target.rs`).
     Look,
@@ -125,6 +127,7 @@ impl Action {
         Action::CashGiveAll,
         Action::CashClose,
         Action::RansomRelease,
+        Action::RansomMarkSpot,
         Action::Look,
     ];
 
@@ -170,6 +173,7 @@ impl Action {
             Self::CashGiveAll => "cash_give_all",
             Self::CashClose => "cash_close",
             Self::RansomRelease => "ransom_release",
+            Self::RansomMarkSpot => "ransom_mark_spot",
             Self::Look => "look",
         }
     }
@@ -434,6 +438,8 @@ pub enum PadAction {
     CashClose,
     /// KINOS: Ransom add-on (`ransom.dll`): let the hostage go (see [`Action::RansomRelease`]).
     RansomRelease,
+    /// KINOS: Ransom: save a drop spot (see [`Action::RansomMarkSpot`]).
+    RansomMarkSpot,
     /// KINOS: hold to look at it (`look_target.rs`). Default LT, the game's own aim.
     Look,
     /// KINOS: the context prompt row (`prompt_row.rs`): escort / dance / stage show / Knock Down.
@@ -476,6 +482,7 @@ impl PadAction {
         PadAction::CashGiveAll,
         PadAction::CashClose,
         PadAction::RansomRelease,
+        PadAction::RansomMarkSpot,
         PadAction::Look,
         PadAction::RowPrimary,
         PadAction::RowSecondary,
@@ -515,6 +522,7 @@ impl PadAction {
             Self::CashGiveAll => "pad_cash_give_all",
             Self::CashClose => "pad_cash_close",
             Self::RansomRelease => "pad_ransom_release",
+            Self::RansomMarkSpot => "pad_ransom_mark_spot",
             Self::Look => "pad_look",
             Self::RowPrimary => "pad_row_primary",
             Self::RowSecondary => "pad_row_secondary",
@@ -618,6 +626,7 @@ impl Bindings {
         keys[Action::CashGiveAll.idx()] = KeyPair::single(0x24); // Home
         keys[Action::CashClose.idx()] = KeyPair::single(0x08); // Backspace
         keys[Action::RansomRelease.idx()] = KeyPair::single(0x36); // 6 (Ransom: let the hostage go)
+        keys[Action::RansomMarkSpot.idx()] = KeyPair::single(0x38); // 8 (Ransom: save a drop spot)
         keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
         // Bootycall hangout prompts: None = use the Xbox title native CUiPrompt button ([Y/F] and [X/R]);
         // bind any key here (e.g. E / G) to also trigger with a custom keyboard hotkey.
@@ -709,6 +718,7 @@ impl Bindings {
         pad[PadAction::CashClose.idx()] = PadBind::single(gamepad::BTN_B);
         // Ransom: let the hostage go (D-pad Right alone is the Cash Menu's).
         pad[PadAction::RansomRelease.idx()] = PadBind::single(gamepad::BTN_DPAD_LEFT);
+        pad[PadAction::RansomMarkSpot.idx()] = PadBind::NONE; // a setup tool: keyboard 8 by default
         pad[PadAction::EndScene.idx()] = PadBind::combo(act, gamepad::BTN_B);
         pad[PadAction::NextStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_RIGHT);
         pad[PadAction::PrevStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_LEFT);
@@ -892,6 +902,7 @@ impl Bindings {
              ; cash_give / cash_take / cash_give_all / cash_close (+ pad_ ones) = the Cash Menu panel's buttons\r\n\
              ; (cash_menu.dll), used only while the panel is open.\r\n\
              ; ransom_release / pad_ransom_release = let the hostage go (ransom.dll), on foot or in a car.\r\n\
+             ; ransom_mark_spot / pad_ransom_mark_spot = save where you stand as a ransom drop spot (ransom-spots.ini).\r\n\
              ; pad_name_* = the name typing box (Mod Settings > Names): next / previous letter, add, delete, save, cancel.\r\n\r\n",
         );
         s.push_str(&format!("preset = {}\r\n", self.detect_preset().id()));
@@ -1716,6 +1727,11 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::single(0x0D),                    // Enter
         KeyPair::single(VK_MBUTTON),              // MMB
     ];
+    const RANSOM_MARK_SPOT: &[KeyPair] = &[
+        KeyPair::single(0x38),                    // 8
+        KeyPair::single(0x39),                    // 9
+        KeyPair::NONE,
+    ];
     const RANSOM_RELEASE: &[KeyPair] = &[
         KeyPair::single(0x36),                    // 6
         KeyPair::single(0x37),                    // 7
@@ -1746,6 +1762,7 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         Action::CashGiveAll => CASH_GIVE_ALL,
         Action::CashClose => CASH_CLOSE,
         Action::RansomRelease => RANSOM_RELEASE,
+        Action::RansomMarkSpot => RANSOM_MARK_SPOT,
         Action::Look => LOOK,
         Action::SpendTime => SPEND_TIME,
         Action::SendHome => SEND_HOME,
@@ -1984,6 +2001,7 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
     const CASH_TAKE: &[PadBind] = &[PadBind::single(BTN_LT), PadBind::single(BTN_LB), PadBind::single(BTN_DPAD_DOWN)];
     const CASH_GIVE_ALL: &[PadBind] = &[PadBind::single(BTN_A), PadBind::single(BTN_Y), PadBind::single(BTN_X)];
     const CASH_CLOSE: &[PadBind] = &[PadBind::single(BTN_B), PadBind::single(BTN_BACK)];
+    const RANSOM_MARK_SPOT: &[PadBind] = &[PadBind::NONE, PadBind::combo(BTN_LB, BTN_DPAD_DOWN)];
     const RANSOM_RELEASE: &[PadBind] = &[
         PadBind::single(BTN_DPAD_LEFT),
         PadBind::single(BTN_DPAD_DOWN),
@@ -2009,6 +2027,7 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadAction::CashGiveAll => CASH_GIVE_ALL,
         PadAction::CashClose => CASH_CLOSE,
         PadAction::RansomRelease => RANSOM_RELEASE,
+        PadAction::RansomMarkSpot => RANSOM_MARK_SPOT,
         PadAction::SpendTime => SPEND_TIME,
         PadAction::SendHome => SEND_HOME,
         PadAction::OpenModal => OPEN_MODAL,

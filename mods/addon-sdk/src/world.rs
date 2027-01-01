@@ -24,7 +24,7 @@ impl Vec3 {
         (dx * dx + dy * dy + dz * dz).sqrt()
     }
 
-    fn arr(self) -> [f32; 3] {
+    pub fn arr(self) -> [f32; 3] {
         [self.x, self.y, self.z]
     }
 
@@ -867,7 +867,7 @@ pub fn ransom_available() -> bool {
         c"visf_addon_companion_v1",
         c"visf_addon_quiet_npc_scenes_v1",
         c"visf_addon_wanted_at_least_v1",
-        c"visf_addon_ransom_release_v1",
+        c"visf_addon_ransom_bind_v1",
         c"visf_addon_native_v1",
     ]
     .iter()
@@ -934,5 +934,75 @@ pub fn wanted_at_least(level: u32) -> Option<u32> {
 
 /// `ransom_release` / `pad_ransom_release` was pressed since the last call.
 pub fn ransom_release_pressed() -> bool {
-    core_fn!("visf_addon_ransom_release_v1", extern "C" fn() -> bool).is_some_and(|f| f())
+    ransom_bind(RansomBind::Release)
+}
+
+/// Ransom's binds in `intimacy-keys.ini`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RansomBind {
+    /// `ransom_release` / `pad_ransom_release`.
+    Release = 0,
+    /// `ransom_mark_spot` / `pad_ransom_mark_spot`: save a drop spot.
+    MarkSpot = 1,
+}
+
+/// `bind` was pressed since the last call (on foot or in a car).
+pub fn ransom_bind(bind: RansomBind) -> bool {
+    core_fn!("visf_addon_ransom_bind_v1", extern "C" fn(u32) -> bool).is_some_and(|f| f(bind as u32))
+}
+
+// ---- Blips, rays, entities -------------------------------------------------------------------
+
+/// The core can make blips (`visf_addon_blip_v1`).
+pub fn blip_available() -> bool {
+    crate::core::sym(c"visf_addon_blip_v1").is_some() && crate::core::sym(c"visf_addon_blip_remove_v1").is_some()
+}
+
+/// An objective blip at `pos` named `label` (`sprite` "" = the default), with the GPS route on it
+/// if `route`. Its id, or `None`.
+pub fn blip(pos: Vec3, sprite: &str, label: &str, route: bool) -> Option<i32> {
+    type F = unsafe extern "C" fn(*const [f32; 3], *const u8, usize, *const u8, usize, bool) -> i32;
+    let f = core_fn!("visf_addon_blip_v1", F)?;
+    let p = pos.arr();
+    let id = unsafe { f(&p, sprite.as_ptr(), sprite.len(), label.as_ptr(), label.len(), route) };
+    (id != 0).then_some(id)
+}
+
+/// Removes a [`blip`] (and its GPS route).
+pub fn blip_remove(id: i32) -> bool {
+    core_fn!("visf_addon_blip_remove_v1", extern "C" fn(i32) -> bool).is_some_and(|f| f(id))
+}
+
+const START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE: u64 = 0x5CE1_AA79_C886_F927;
+const GET_SHAPE_TEST_RESULT: u64 = 0xAEF7_04E2_1217_5383;
+const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
+
+/// A ray from `from` to `to` against the world, vehicles and objects, skipping `ignore` (an
+/// entity ref, `[0, 0]` = none): where it struck and the surface normal there.
+pub fn ray(from: Vec3, to: Vec3, ignore: [u64; 2]) -> Option<(Vec3, Vec3)> {
+    #[repr(C, align(16))]
+    #[derive(Default)]
+    struct C16([u32; 4]);
+    // SAFETY: NativeDB signatures (the probe: from, to, flags, ignore, options; the result: out pointers).
+    let test = unsafe { native(START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE, &Cells::new().vec3(from).vec3(to).int(1 | 16 | 256).entity(ignore).int(7)) }?.int();
+    let (mut hit, mut end, mut normal, mut ent) = (C16::default(), C16::default(), C16::default(), C16::default());
+    unsafe {
+        native(
+            GET_SHAPE_TEST_RESULT,
+            &Cells::new().int(i64::from(test)).ptr(&raw mut hit).ptr(&raw mut end).ptr(&raw mut normal).ptr(&raw mut ent).bool(false),
+        )
+    }?;
+    let v = |c: &C16| Vec3::new(f32::from_bits(c.0[0]), f32::from_bits(c.0[1]), f32::from_bits(c.0[2]));
+    (hit.0[0] != 0).then(|| (v(&end), v(&normal)))
+}
+
+/// The ground under `at` (a ray from 1 m above to `depth` m below), or `None`.
+pub fn ground_below(at: Vec3, depth: f32) -> Option<Vec3> {
+    ray(Vec3::new(at.x, at.y, at.z + 1.0), Vec3::new(at.x, at.y, at.z - depth), [0, 0]).map(|(p, _)| p)
+}
+
+/// The entity `r` still exists (a taken pickup does not). An older core: assumed yes.
+pub fn entity_exists(r: [u64; 2]) -> bool {
+    // SAFETY: DOES_ENTITY_EXIST takes one entity.
+    unsafe { native(DOES_ENTITY_EXIST, &Cells::new().entity(r)) }.is_none_or(|x| x.bool())
 }

@@ -247,7 +247,6 @@ impl Loot {
 
 // ---- The game, through the core's natives ----------------------------------------------------
 
-const N_DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
 const N_SET_ENTITY_HEADING: u64 = 0xBA3B_9AE4_30D4_63F9;
 
 /// The game's world through VISF, with the player's ref (the rays ignore the player).
@@ -280,7 +279,7 @@ impl World for Game {
 
     fn exists(&mut self, r: [u64; 2]) -> bool {
         // SAFETY: (entity). Not answered (off the frame): taken as there.
-        unsafe { world::native(N_DOES_ENTITY_EXIST, &Cells::new().entity(r)) }.is_none_or(|x| x.bool())
+        world::entity_exists(r)
     }
 
     fn delete(&mut self, r: [u64; 2]) {
