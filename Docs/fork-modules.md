@@ -38,7 +38,9 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
   `face_sculpt.rs` + `face_settings.rs` (42 percent sliders, -300 .. +300 %: head shape (width / height / depth / size, `SKEL_Head` scaled from
   the neck, listed first because it rebuilds every face bone), chin, jaw, cheek, ear, back-of-head with
   left / right and width / height / depth rows, three left / right asymmetry rows, plus nose / brow test rows;
-  edits of one bone merge into one rebuild, per character; values in
+  edits of one bone merge into one rebuild, per character; child bones get the parent's full 3x3
+  stretch (not its scale copied axis by axis), so a side squeeze of the head reaches the eyes and teeth,
+  which hang off turned bones (`BM_Head` -> `FACIAL_C_FacialRoot`), on the right axis; values in
   `mods\body_studio\kino_face.ini`, a `; values: percent` line marks the format, older -5 .. +5 files load x 20),
   `ranges.rs` ("Extreme Slider Limits" switch: body morphs to +-400 %, lips to +-300 %; hook lines in `morphs.rs`,
   `wardrobe_studio.rs` `morph_bounds` and lip rows, `face_lips.rs` clamps; `mod_settings.rs` morph rows list -400 .. +400 %;
