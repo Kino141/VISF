@@ -14,6 +14,9 @@ rebuilt on VISF's own game access instead of ViceHook, because the original slow
 - **Native lookup by hash (R2)** in the core (done, step 2): `visf_addon_native_v1(hash, args, argc, ret, ret_cells)`,
   `visf_addon_native_exists_v1`, `visf_addon_native_count_v1`, `visf_addon_entity_ref_v1`; SDK: `world::native`, `Cells`, `Ret`,
   `entity_ref`. See "Natives by hash" below.
+- **Props by ticket** in the core (done, step 3): `visf_addon_object_spawn_v1`, `visf_addon_spawn_poll_v1`,
+  `visf_addon_spawn_forget_v1`, `visf_addon_entity_delete_v1`; SDK: `world::spawn_object`, `spawn_poll`, `spawn_forget`,
+  `entity_delete`, `model_key`. See "Props by ticket" below.
 
 ## Why the original was slow (static read of `homeinvasions.cpp`)
 
@@ -41,8 +44,12 @@ rebuilt on VISF's own game access instead of ViceHook, because the original slow
    walk nets loaded at start, "nobody home" rhythm sent to VI Interiors hourly, a toast when the player comes near a home.
 2. **Native lookup by hash** (done): `mods/intimacy/src/natives.rs`. Home Invasions checks it once in game (log line
    `natives: N by hash; ... agrees`).
-3. **Loot**: spawn the loot props on baked places (one ray each, spread over frames); taken = prop gone;
-   `home-invasions.sav` keeps emptied homes for a week of play.
+3. **Loot** (done, untested in game): `loot.rs`, `book.rs`. Inside or with the door open, the things of this week
+   (`rules::stock`, dice of the player's seed, the week and the home, rolled in the original's order) go on the baked places
+   of the kind each wants; one synchronous ray down a tick says how high the furniture is (up to 5 s waited for it), one spawn
+   or one answer a tick. A thing gone 1.5 s after it was laid was taken (toast + log); all of several gone at once is a
+   save loaded, not counted. Left: the rest deleted. `home-invasions-book.ini` (beside the ini) keeps play minutes, the seed
+   and emptied homes for `empty_for` minutes (336 = a week of the game). Settings: `loot`, `empty_for`.
 4. **Residents**: perception, characters (flees, hides, gives up, fights, armed, shouts), flee or hide over the walk net, cower.
 5. **The call**: phone scenario, stopped by aiming or a knock-down; wanted level after the delay.
 6. **Alarm**: keypad prop at a baked spot, button prompt, beep then siren, police.
@@ -65,6 +72,24 @@ at start (on a thread of its own, `natives::warm`) the core reads `.pdata` of th
 - Until the table is read (a fraction of a second after start) a call answers false instead of waiting.
 - Not there: VISE's own natives (`VISEGIV1` give weapon, `VISEIPT1` prompt text) the original used; those are ViceHook plug-ins.
 
+## Props by ticket
+
+There is no CREATE_OBJECT: `VI_CREATE_OBJECT_ASYNC` returns a task, and the entity lands in it a frame or two later. ViceHook
+worked the recipe out (`docs/SPAWNING.md` of 0x000NULL/vicehook, MIT); `mods/intimacy/src/spawn.rs` is the same, without waiting:
+
+- The last cell is the calling program's token for the task type `0x5A67CA801EB43EC7`. Program: the game's TLS block
+  (`gs:[0x58]` + `_tls_index` * 8; the index from the pin helper's own `mov eax, [rip+..]`, checked against the TLS directory)
+  has the script context at `+0x1478`, whose vtable `fn[4]` gives the program; its type ranges (`+0x148`, count `+0x144`) point
+  at 136-byte type records, hash at `+0x10`. Cached per program.
+- VISF's frame runs inside a game script's `GET_GAME_TIMER` call, with a script handler: a real running program, as ViceHook's
+  tick inside `PLAYER_PED_ID`. The prop belongs to that script.
+- The task is pinned at once (`0x14381A110`, bytes checked) and followed through its strong slot (`[heap+0x1610] + slot *
+  [heap+0x161C]`, heap = TLS block `+0x1470`) as the GC moves it. Status byte `+0x12`: 5 done (`+0x20` error, `+0x28` the
+  entity ref), 6 cancelled, 7 turned down. Unpinned (`0x14205D410`) only once ended, and only under the heap it was pinned in.
+- A ticket not polled any more (`forget`, or 300 frames) stays pinned until its task ends; its prop is then deleted. A slot
+  that holds another type record (a save loaded) is forgotten without unpinning, as ViceHook does.
+- Model keys are 64-bit: the low half of MurmurHash3 x64 128 (seed 0) of the lowercase name (`world::model_key`).
+
 ## Files
 
 | File | What |
@@ -74,7 +99,10 @@ at start (on a thread of its own, `natives::warm`) the core reads `.pdata` of th
 | `mods/home-invasions/src/data.rs` | generated: homes, squats, recipes, places, doors, room signs, dog places |
 | `mods/home-invasions/src/vi.rs` | VI Interiors exports |
 | `mods/home-invasions/src/ways.rs` | walk net: read, nearest, Dijkstra, ways out / to hide / to somebody |
+| `mods/home-invasions/src/loot.rs` | loot: stock, placing, taken, cleared (pure, tested with a fake world) |
+| `mods/home-invasions/src/book.rs` | `home-invasions-book.ini`: play minutes, seed, emptied homes |
 | `mods/intimacy/src/natives.rs` | the core's table of natives by hash, and the call |
+| `mods/intimacy/src/spawn.rs` | the core's props by ticket (async create task, pin, follow, unpin) |
 | `tools/hi_data.py` | regenerates `data.rs` from the original's headers |
 
 Credits: the logic and the computed tables come from Home Invasions (MIT, "The Home Invasions authors"); the homes and the people

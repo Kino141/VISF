@@ -166,6 +166,8 @@ mod lucia_standin;
 pub mod addon_api;
 // KINOS: every script native by its hash, for the add-ons. See `natives.rs`.
 pub mod natives;
+// KINOS: props made as the title's scripts make them, for the add-ons. See `spawn.rs`.
+pub mod spawn;
 // KINOS: hold LT and look at a thing (stage pole, the other lead). See `look_target.rs`.
 mod look_target;
 // KINOS: the context prompt row's buttons from intimacy-keys.ini. See `prompt_row.rs`.

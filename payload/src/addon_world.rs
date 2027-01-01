@@ -597,3 +597,38 @@ pub unsafe extern "C" fn visf_addon_entity_ref_v1(ent: usize, out: *mut [u64; 2]
         _ => false,
     }
 }
+
+// ---- Props made by ticket (`intimacy/src/spawn.rs`). Script frame only. --------------------------
+
+/// Starts making the prop `model_key` (the low 64 bits of MurmurHash3 x64 128 of its lowercase name) at x, y, z. A ticket
+/// for `visf_addon_spawn_poll_v1`, 0 if refused (the log says why).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_object_spawn_v1(model_key: u64, x: f32, y: f32, z: f32) -> u32 {
+    intimacy::addon_api::object_spawn(model_key, intimacy::math::Vec3 { x, y, z })
+}
+
+/// 0 still coming, 1 there (its entity ref to `out`), -1 it failed or no such ticket. A final answer comes once.
+///
+/// # Safety
+/// `out` null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visf_addon_spawn_poll_v1(ticket: u32, out: *mut [u64; 2]) -> i32 {
+    let mut r = [0u64; 2];
+    let v = intimacy::addon_api::spawn_poll(ticket, &mut r);
+    if v == 1 && !out.is_null() {
+        unsafe { *out = r };
+    }
+    v
+}
+
+/// Not waited for any more: a prop that still comes is deleted.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_spawn_forget_v1(ticket: u32) {
+    intimacy::addon_api::spawn_forget(ticket)
+}
+
+/// Deletes an entity by its 16-byte ref (made no longer a script's first).
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_addon_entity_delete_v1(a: u64, b: u64) -> bool {
+    intimacy::addon_api::entity_delete([a, b])
+}

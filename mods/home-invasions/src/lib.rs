@@ -3,17 +3,20 @@
 //!
 //! Step 1 of `Docs/home-invasions.md`: the homes are matched to the tables, one home at a time is "visited" (the nearest within
 //! 35 m, left past 90 m or next door), breaking in is noticed, and standing still at a door tells what can be heard inside.
-//! Loot, residents, the call and the alarm follow once the core can call natives by hash.
+//! Step 3: loot on the furniture (`loot.rs`), made by ticket through the core; what is taken is kept in `book.rs`.
+//! Residents, the call and the alarm follow.
 //!
 //! Rules of this port: no searches while playing, no file reads on the script frame, at most a few rays a frame.
 //!
 //! Settings: Mod Settings > Home Invasions, `home-invasions.ini` beside `mods.ini`.
 
 // The tables, rules and ways are ported whole; loot, residents, the call, the alarm, dogs and safes use the rest in later steps.
+mod book;
 #[allow(dead_code)]
 mod data;
 #[allow(dead_code)]
 mod homes;
+mod loot;
 #[allow(dead_code)]
 mod rules;
 #[allow(dead_code)]
@@ -39,6 +42,8 @@ const RESIDENTS: usize = 2;
 const ALARMS: usize = 3;
 const DOOR_ICONS: usize = 4;
 const DEBUG: usize = 5;
+const LOOT: usize = 6;
+const EMPTY_FOR: usize = 7;
 
 static TABLE: Table = Table {
     tab: "Home Invasions",
@@ -88,6 +93,20 @@ static TABLE: Table = Table {
             help: "More lines in the log, and a toast for every home you come near.",
             kind: Kind::Switch { default: false },
         },
+        Row {
+            key: "loot",
+            mods_ini_key: "visf.home_invasions.loot",
+            label: "Loot",
+            help: "Cash, jewelry and drugs lie on the furniture of a home: tables, drawers, beds. What you take stays taken.",
+            kind: Kind::Switch { default: true },
+        },
+        Row {
+            key: "empty_for",
+            mods_ini_key: "visf.home_invasions.empty_for",
+            label: "Emptied For",
+            help: "Minutes of play a home you took from stays empty, and the loot of a home stays the same meanwhile (336: a week of the game).",
+            kind: Kind::Slider { min: 60, max: 1440, step: 12, suffix: " min", default: 336 },
+        },
     ],
 };
 
@@ -120,6 +139,7 @@ struct Visit {
     people: Vec<ViPed>,
     at_door: u64,
     scouted: bool,
+    loot: Option<loot::Loot>,
 }
 
 #[derive(Default)]
@@ -135,6 +155,9 @@ struct State {
     ran_at: u64,
     visit: Option<Visit>,
     natives_checked: bool,
+    /// Play counted into the book, and when it was last written.
+    played_at: u64,
+    saved_at: u64,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -196,10 +219,94 @@ fn find_homes(s: &mut State, now: u64) {
     });
 }
 
+fn empty_for() -> f64 {
+    f64::from(settings::get(EMPTY_FOR).max(60))
+}
+
+fn me_ref() -> [u64; 2] {
+    world::entity_ref(world::player()).unwrap_or_default()
+}
+
 fn leave(s: &mut State, homes: &[Known]) {
-    if let Some(v) = s.visit.take() {
+    if let Some(mut v) = s.visit.take() {
         let k = &homes[v.home];
-        core::log(&format!("left {}{}", k.home.name, if v.trespass { " (trespassed)" } else { "" }));
+        let mut tail = String::new();
+        if let Some(l) = v.loot.as_mut() {
+            let left = l.clear(&mut loot::Game { me: me_ref() });
+            tail = format!(": {} taken, about ${}, {left} left", l.taken, l.worth);
+            if l.taken > 0 {
+                book::save(empty_for());
+            }
+        }
+        core::log(&format!("left {}{}{tail}", k.home.name, if v.trespass { " (trespassed)" } else { "" }));
+    }
+}
+
+/// Play minutes into the book; written every five minutes.
+fn count_play(s: &mut State, now: u64) {
+    let dt = if s.played_at == 0 { 0 } else { (now - s.played_at).min(1_000) };
+    s.played_at = now;
+    if book::with(|b| b.minutes += dt as f64 / 60_000.0).is_some() && now - s.saved_at > 300_000 {
+        s.saved_at = now;
+        book::save(empty_for());
+    }
+}
+
+/// Inside, or the door open: the things go on the furniture, one step a tick; what goes later was taken.
+fn do_loot(vis: &mut Visit, k: &Known, now: u64) {
+    if !settings::on(LOOT) || !world::spawn_available() || world::native_count() == 0 {
+        return;
+    }
+    if vis.loot.is_none() {
+        if !(vis.inside || vis.open) {
+            return;
+        }
+        let ef = empty_for();
+        let Some((emptied, seed, week)) = book::with(|b| (b.empty(k.home.name, ef), b.seed, b.week(ef))) else { return };
+        if emptied {
+            core::log(&format!("{}: emptied before", k.home.name));
+            vis.loot = Some(loot::Loot::empty(now));
+            return;
+        }
+        let l = loot::Loot::new(k.home.kind, k.places.first, k.places.count, loot::dice_of(seed, week, k.home.name), now);
+        if debug() {
+            let names: Vec<&str> = l.planned().iter().map(|&i| rules::ITEMS[i].name).collect();
+            core::log(&format!("{}: to lay {}", k.home.name, names.join(", ")));
+        }
+        vis.loot = Some(l);
+    }
+    let Some(l) = vis.loot.as_mut() else { return };
+    let mut g = loot::Game { me: me_ref() };
+    let was = l.stage;
+    l.step(&mut g, now);
+    if debug() {
+        for line in l.log.drain(..) {
+            core::log(&line);
+        }
+    } else {
+        l.log.clear();
+    }
+    if l.stage == loot::Stage::Done && was != loot::Stage::Done {
+        core::log(&format!("{} ({:?}): {} things on {} places", k.home.name, k.home.kind, l.things.len(), k.places.count));
+    }
+    let taken = l.check(&mut g, now);
+    for item in &taken {
+        let it = &rules::ITEMS[*item];
+        core::log(&format!("taken: {}", it.name));
+        say(&format!("Taken: {} (about ${}).", it.name, it.worth));
+    }
+    if !taken.is_empty() {
+        let minutes = book::with(|b| {
+            b.done.insert(k.home.name.to_owned(), b.minutes);
+            b.minutes
+        });
+        if minutes.is_some() {
+            book::save(empty_for());
+        }
+        if !vis.trespass {
+            vis.trespass = true;
+            core::log(&format!("trespassing in {}", k.home.name));
+        }
     }
 }
 
@@ -258,6 +365,7 @@ fn tick(s: &mut State, v: Vi, homes: &[Known], now: u64) {
             people: Vec::new(),
             at_door: 0,
             scouted: false,
+            loot: None,
         });
     }
     let ran = s.ran_at != 0 && now - s.ran_at < RAN_WITHIN_MS;
@@ -286,6 +394,7 @@ fn tick(s: &mut State, v: Vi, homes: &[Known], now: u64) {
         core::log(&format!("{}: {}", k.home.name, if ran { "door broken open" } else { "lock picked" }));
     }
     scout(vis, k, pos, speed, now);
+    do_loot(vis, k, now);
 }
 
 /// Standing still at the door: what can be heard inside.
@@ -349,6 +458,9 @@ fn natives_check(s: &mut State) {
     let me = world::player();
     let (Some(r), Some(pos)) = (world::entity_ref(me), world::entity_pos(me)) else { return };
     s.natives_checked = true;
+    if !world::spawn_available() {
+        core::log("this BBC Mods core cannot make props (visf_addon_object_spawn_v1): no loot");
+    }
     // SAFETY: both take what is given: nothing, and (an entity ref, a bool).
     let timer = unsafe { world::native(N_GET_GAME_TIMER, &world::Cells::new()) };
     let coords = unsafe { world::native(N_GET_ENTITY_COORDS, &world::Cells::new().entity(r).bool(true)) };
@@ -376,6 +488,7 @@ extern "C" fn frame() {
     }
     s.next_tick = now + TICK_MS;
     natives_check(s);
+    count_play(s, now);
     find_homes(s, now);
     let (Some(found), Some(v)) = (FOUND.get(), s.vi) else { return };
     if found.homes.is_empty() {
@@ -410,8 +523,9 @@ fn init(_base: usize) {
         return;
     }
     WORLD_OK.store(true, Ordering::Relaxed);
+    book::load();
     core::join_script_frame(frame);
-    core::log(&format!("loaded v{} (Home Invasions, step 1: homes and visits)", env!("CARGO_PKG_VERSION")));
+    core::log(&format!("loaded v{} (Home Invasions, step 3: homes, visits and loot)", env!("CARGO_PKG_VERSION")));
 }
 
 addon_sdk::addon_entry!("home-invasions", init);

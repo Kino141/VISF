@@ -180,6 +180,47 @@ pub unsafe fn native(hash: u64, args: &[u64], ret: &mut [u64; crate::natives::RE
     on_frame() && unsafe { crate::natives::call(hash, args, ret) }
 }
 
+/// Starts making a prop (the game's 64-bit model key) at `pos`: a ticket for [`spawn_poll`], 0 if refused (the log says why).
+pub fn object_spawn(model_key: u64, pos: Vec3) -> u32 {
+    if !on_frame() {
+        return 0;
+    }
+    // SAFETY: on the script frame, under the natives lock of the frame bus.
+    match unsafe { crate::spawn::spawn_object(model_key, pos) } {
+        Ok(t) => t,
+        Err(why) => {
+            tracing::info!("add-on spawn of {model_key:#018x} refused: {why}");
+            0
+        }
+    }
+}
+
+/// 0 pending, 1 done (the entity ref in `out`), -1 failed or unknown.
+pub fn spawn_poll(ticket: u32, out: &mut [u64; 2]) -> i32 {
+    match crate::spawn::poll(ticket) {
+        crate::spawn::Outcome::Pending => 0,
+        crate::spawn::Outcome::Done(r) => {
+            *out = r;
+            1
+        }
+        crate::spawn::Outcome::Failed(_) => -1,
+    }
+}
+
+pub fn spawn_forget(ticket: u32) {
+    crate::spawn::forget(ticket);
+}
+
+/// Deletes an entity by its ref (made no longer the script's first). Script frame.
+pub fn entity_delete(r: [u64; 2]) -> bool {
+    if !on_frame() {
+        return false;
+    }
+    // SAFETY: script frame.
+    unsafe { crate::spawn::delete(r) };
+    true
+}
+
 /// A VISF toast. Any thread.
 pub fn toast(title: &str, body: &str, secs: f32) {
     crate::undress::request_toast(title, body, secs);

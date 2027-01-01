@@ -733,6 +733,99 @@ pub unsafe fn native(hash: u64, args: &Cells) -> Option<Ret> {
     unsafe { f(hash, args.0.as_ptr(), args.0.len() as u32, r.0.as_mut_ptr(), r.0.len() as u32) }.then_some(r)
 }
 
+// ---- Props made by ticket (`visf_addon_object_spawn_v1`) ------------------------------------
+
+/// The game's 64-bit key of a model: the low half of MurmurHash3 x64 128 (seed 0) of its lowercase name. `0x...` is taken as is.
+pub fn model_key(name: &str) -> u64 {
+    if let Some(hex) = name.strip_prefix("0x") {
+        return u64::from_str_radix(hex, 16).unwrap_or(0);
+    }
+    const C1: u64 = 0x87c3_7b91_1142_53d5;
+    const C2: u64 = 0x4cf5_ad43_2745_937f;
+    fn mix(mut k: u64) -> u64 {
+        k ^= k >> 33;
+        k = k.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        k ^= k >> 33;
+        k = k.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        k ^ (k >> 33)
+    }
+    let b = name.to_ascii_lowercase().into_bytes();
+    let (mut h1, mut h2) = (0u64, 0u64);
+    let (blocks, rest) = b.as_chunks::<16>();
+    for c in blocks {
+        let mut k1 = u64::from_le_bytes(c[0..8].try_into().unwrap_or_default());
+        let mut k2 = u64::from_le_bytes(c[8..16].try_into().unwrap_or_default());
+        k1 = k1.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
+        h1 ^= k1;
+        h1 = h1.rotate_left(27).wrapping_add(h2).wrapping_mul(5).wrapping_add(0x52dc_e729);
+        k2 = k2.wrapping_mul(C2).rotate_left(33).wrapping_mul(C1);
+        h2 ^= k2;
+        h2 = h2.rotate_left(31).wrapping_add(h1).wrapping_mul(5).wrapping_add(0x3849_5ab5);
+    }
+    let mut tail = [0u8; 16];
+    tail[..rest.len()].copy_from_slice(rest);
+    if rest.len() > 8 {
+        let k2 = u64::from_le_bytes(tail[8..16].try_into().unwrap_or_default());
+        h2 ^= k2.wrapping_mul(C2).rotate_left(33).wrapping_mul(C1);
+    }
+    if !rest.is_empty() {
+        let k1 = u64::from_le_bytes(tail[0..8].try_into().unwrap_or_default());
+        h1 ^= k1.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
+    }
+    let n = b.len() as u64;
+    h1 ^= n;
+    h2 ^= n;
+    h1 = h1.wrapping_add(h2);
+    h2 = h2.wrapping_add(h1);
+    mix(h1).wrapping_add(mix(h2))
+}
+
+/// The core can make props.
+pub fn spawn_available() -> bool {
+    [c"visf_addon_object_spawn_v1", c"visf_addon_spawn_poll_v1", c"visf_addon_spawn_forget_v1", c"visf_addon_entity_delete_v1"]
+        .iter()
+        .all(|n| crate::core::sym(n).is_some())
+}
+
+/// Starts making a prop at `pos`: a ticket for [`spawn_poll`]. `None`: refused (the core's log says why).
+pub fn spawn_object(model_key: u64, pos: Vec3) -> Option<u32> {
+    let f = core_fn!("visf_addon_object_spawn_v1", extern "C" fn(u64, f32, f32, f32) -> u32)?;
+    let t = f(model_key, pos.x, pos.y, pos.z);
+    (t != 0).then_some(t)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spawn {
+    Coming,
+    /// Its entity ref.
+    Here([u64; 2]),
+    Failed,
+}
+
+/// What became of a ticket; a final answer comes once.
+pub fn spawn_poll(ticket: u32) -> Spawn {
+    type F = unsafe extern "C" fn(u32, *mut [u64; 2]) -> i32;
+    let Some(f) = core_fn!("visf_addon_spawn_poll_v1", F) else { return Spawn::Failed };
+    let mut r = [0u64; 2];
+    match unsafe { f(ticket, &mut r) } {
+        0 => Spawn::Coming,
+        1 => Spawn::Here(r),
+        _ => Spawn::Failed,
+    }
+}
+
+/// Not waited for any more: a prop that still comes is deleted.
+pub fn spawn_forget(ticket: u32) {
+    if let Some(f) = core_fn!("visf_addon_spawn_forget_v1", extern "C" fn(u32)) {
+        f(ticket);
+    }
+}
+
+/// Deletes an entity by its ref. Script frame.
+pub fn entity_delete(r: [u64; 2]) -> bool {
+    core_fn!("visf_addon_entity_delete_v1", extern "C" fn(u64, u64) -> bool).is_some_and(|f| f(r[0], r[1]))
+}
+
 #[cfg(test)]
 mod native_tests {
     use super::*;
@@ -750,5 +843,14 @@ mod native_tests {
         r.0[0] = c.0[3];
         r.0[1] = c.0[4];
         assert_eq!(r.vec3(), Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    #[test]
+    fn model_keys_are_the_games() {
+        // From ViceHook's spawn list (docs/SPAWNING.md).
+        assert_eq!(model_key("player_story000_00"), 0x6B13_B6B4_3F95_9856);
+        assert_eq!(model_key("prop_am_gurney_01a"), 0x69A9_0EE1_8852_48A2);
+        assert_eq!(model_key("PROP_AM_GURNEY_01A"), 0x69A9_0EE1_8852_48A2);
+        assert_eq!(model_key("0x10"), 0x10);
     }
 }
