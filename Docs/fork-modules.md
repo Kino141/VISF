@@ -58,8 +58,16 @@ port lines); merge conflicts are resolved by keeping upstream's code and re-addi
   units (ms, %, m, cm, $); `extra_switches::get()` returns them as one `Tuning` in game units,
   clamped.
 - **`extra_ini.rs`** (`intimacy-extras.ini`, next to `intimacy-keys.ini`): the text settings only:
-  `[names]`, `[hurt_anim]` game animations, `[sounds]` files.
+  `[names]`, `[toasts] style`, `[hurt_anim]` game animations, `[sounds]` files.
   Written on first run with every line commented out; re-read when it changes.
+- **Toasts** (`undress::post_toast_locked`): every VISF toast (intimacy's and the add-ons' through
+  `visf_addon_toast_v1`) shows as one line `Title: body` in the game's small hint-text box
+  (`rva::post_hint_text_locked`: `UiMsgQueue_ShowTextTimed` `0x0225_CAA0` on the UI message queue
+  `0x078A_EF28`, the same object as the feed; addresses from VIper's `viper-layout`). A newer toast
+  replaces one still up (`UiMsgQueue_ClearKind` `0x0225_D2C0`, kind 4; this also takes down a game
+  hint showing then). `[toasts] style = feed` in `intimacy-extras.ini` brings back the big feed card
+  (`post_feed_toast_locked`); the feed is also used when the hint functions' prologues do not match
+  (logged once) or the queue is not up yet.
 - **Old `intimacy-tuning.ini`**: still read first for its text settings (`intimacy-extras.ini` wins).
   Its numbers are copied into Mod Settings once, when `intimacy-extras.ini` is first created.
 - `tuning.rs`, `ini_menu.rs` and the core's `Indexed` switch/choice kinds are gone; `src/switches.rs`

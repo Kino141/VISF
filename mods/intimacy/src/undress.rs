@@ -1764,9 +1764,34 @@ pub fn request_pole_unlock(ped: usize, exit_pos: Vec3, exit_yaw: f32) {
 }
 
 struct ActiveToast {
+    /// The feed item's handle, or [`HINT_HANDLE`] for the hint box.
     handle: u32,
     until: u64,
     timed_offer: bool,
+}
+
+/// [`ActiveToast::handle`] of a toast shown in the hint box (feed handles are never 0).
+const HINT_HANDLE: u32 = 0;
+/// VIper's cap for the hint box's text.
+const HINT_MAX_BYTES: usize = 250;
+
+/// One hint-box line from a toast's title and body: `Title: body` (either alone when the other is
+/// empty), cut at [`HINT_MAX_BYTES`] on a character boundary.
+fn hint_line(title: &str, body: &str) -> String {
+    let (title, body) = (title.trim(), body.trim());
+    let mut s = match (title.is_empty(), body.is_empty()) {
+        (false, false) => format!("{title}: {body}"),
+        (false, true) => title.to_owned(),
+        _ => body.to_owned(),
+    };
+    if s.len() > HINT_MAX_BYTES {
+        let mut cut = HINT_MAX_BYTES;
+        while !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        s.truncate(cut);
+    }
+    s
 }
 
 static LAST_TOAST: Mutex<Option<ActiveToast>> = Mutex::new(None);
@@ -1779,17 +1804,32 @@ fn take_toast(slot: &mut Option<ActiveToast>, now: u64, only_offer: bool) -> Opt
 
 fn dismiss_toast_locked(now: u64, only_offer: bool) {
     let handle = take_toast(&mut LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()), now, only_offer);
-    if let Some(handle) = handle {
-        unsafe { dismiss_feed_toast_locked(handle) };
+    match handle {
+        Some(HINT_HANDLE) => unsafe { crate::rva::clear_hint_text_locked() },
+        Some(handle) => unsafe { dismiss_feed_toast_locked(handle) },
+        None => {}
     }
 }
 
+/// Shows `msg` in the hint box (`[toasts] style = hint`, the default) or, when that is off or not
+/// available, as a feed toast. The new toast replaces the one still up.
 fn post_toast_locked(msg: &ToastMsg, now: u64, timed_offer: bool) {
     dismiss_toast_locked(now, false);
+    let secs = msg.duration.clamp(1.5, 15.0);
+    let until = now.saturating_add((secs * 1000.0) as u64);
+    let remember = |handle| *LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveToast { handle, until, timed_offer });
+    if crate::extra_ini::get().toast_style == crate::extra_ini::ToastStyle::Hint {
+        let line = hint_line(&msg.title.to_string_lossy(), &msg.body.to_string_lossy());
+        if let Ok(line) = CString::new(line)
+            && unsafe { crate::rva::post_hint_text_locked(&line, secs) }
+        {
+            remember(HINT_HANDLE);
+            return;
+        }
+    }
     let handle = unsafe { post_feed_toast_locked(&msg.title, &msg.body, msg.duration) };
     if handle != 0 {
-        let until = now.saturating_add((msg.duration.clamp(1.5, 15.0) * 1000.0) as u64);
-        *LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveToast { handle, until, timed_offer });
+        remember(handle);
     } else {
         tracing::debug!("intimacy: feed toast skipped (feed system not initialized yet)");
     }
@@ -3226,6 +3266,15 @@ mod tests {
         assert_eq!(take_toast(&mut slot, 1030, false), Some(42));
         slot = Some(ActiveToast { handle: 43, until: 5000, timed_offer: true });
         assert_eq!(take_toast(&mut slot, 5000, true), None);
+    }
+
+    #[test]
+    fn hint_line_joins_title_and_body_and_stays_short() {
+        assert_eq!(hint_line("MIKE'S CUT", "+$50"), "MIKE'S CUT: +$50");
+        assert_eq!(hint_line("INTIMACY", " "), "INTIMACY");
+        assert_eq!(hint_line("", "Nobody around"), "Nobody around");
+        let long = hint_line("T", &"é".repeat(300));
+        assert!(long.len() <= HINT_MAX_BYTES && long.starts_with("T: é"));
     }
 
     #[test]

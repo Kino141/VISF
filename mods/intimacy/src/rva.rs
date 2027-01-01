@@ -693,6 +693,19 @@ pub const ENTRY_FEED_POST_TYPE1: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0
 pub const RVA_FEED_GUARD: usize = 0x074F_6B00;
 pub const RVA_FEED_OBJ_PTR: usize = 0x078A_EF28;
 
+/// The game's small hint-text box, on the same UI message queue as the feed (`RVA_FEED_OBJ_PTR`).
+/// Addresses and prologues from VIper's `viper-layout` (`UI_SHOW_TEXT_TIMED`, `UI_CLEAR_KIND`),
+/// checked in game there. Not in [`verify_all_entries`]: a mismatch only sends toasts back to the feed.
+/// - `UiMsgQueue_ShowTextTimed(queue, f32 seconds (xmm1), const char* utf8)`: copies the text.
+/// - `UiMsgQueue_ClearKind(queue, u32 kind)`: takes down every message of `kind` (4 = hint text).
+pub const RVA_UI_SHOW_TEXT_TIMED: usize = 0x0225_CAA0;
+pub const ENTRY_UI_SHOW_TEXT_TIMED: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA8, 0x00, 0x00, 0x00, 0xC5, 0xF8, 0x29, 0xB4];
+pub const RVA_UI_CLEAR_KIND: usize = 0x0225_D2C0;
+pub const ENTRY_UI_CLEAR_KIND: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x38, 0x48, 0x8D, 0x44, 0x24, 0x20, 0x48, 0x81, 0xC1, 0x18, 0x14, 0x00, 0x00];
+pub const UI_MSG_KIND_HINT_TEXT: u32 = 4;
+
 /// the Xbox title native Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) verified against 1.0.2.1:
 /// - `ModalItemCtor(item_0xf8)` (`0x14237F610`): initializes the 0xF8-byte `ModalDialogItem` & 8 button slots.
 /// - `PostModalDialog(feed_mgr, item_0xf8) -> u32 handle` (`0x14225CCB0`): posts Channel 7 modal dialog.
@@ -3356,6 +3369,63 @@ pub unsafe fn post_feed_toast_locked(title: &std::ffi::CStr, body: &std::ffi::CS
         let post: unsafe extern "win64" fn(usize, *const FeedMsgType1) -> u32 =
             std::mem::transmute(b + RVA_FEED_POST_TYPE1);
         post(feed_obj, &msg)
+    }
+}
+
+/// The UI message queue, once the game built it (same guard and pointer as the feed).
+fn ui_msg_queue() -> Option<usize> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    let guard = unsafe { rd::<i32>(b + RVA_FEED_GUARD) }?;
+    if ((guard.wrapping_add(1)) & !1) == 0 {
+        return None;
+    }
+    let q = unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }?;
+    is_valid_ptr(q).then_some(q)
+}
+
+/// Whether both hint-text functions still have the prologues VIper's layout names (checked once).
+pub fn hint_text_available() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    *OK.get_or_init(|| {
+        let ok = check_bytes(b + RVA_UI_SHOW_TEXT_TIMED, ENTRY_UI_SHOW_TEXT_TIMED)
+            && check_bytes(b + RVA_UI_CLEAR_KIND, ENTRY_UI_CLEAR_KIND);
+        if !ok {
+            tracing::warn!("intimacy: hint-text functions do not match this game build; toasts use the feed");
+        }
+        ok
+    })
+}
+
+/// Shows `text` in the game's small hint box for `secs` seconds. `false` when the queue is not up
+/// yet or this build's prologues differ (the caller then uses the feed).
+pub unsafe fn post_hint_text_locked(text: &std::ffi::CStr, secs: f32) -> bool {
+    if !hint_text_available() {
+        return false;
+    }
+    let Some(queue) = ui_msg_queue() else { return false };
+    unsafe {
+        let show: unsafe extern "win64" fn(usize, f32, *const i8) = std::mem::transmute(base() + RVA_UI_SHOW_TEXT_TIMED);
+        show(queue, secs, text.as_ptr());
+    }
+    true
+}
+
+/// Takes the hint box down (ours and any game hint showing at the time).
+pub unsafe fn clear_hint_text_locked() {
+    if !hint_text_available() {
+        return;
+    }
+    let Some(queue) = ui_msg_queue() else { return };
+    unsafe {
+        let clear: unsafe extern "win64" fn(usize, u32) = std::mem::transmute(base() + RVA_UI_CLEAR_KIND);
+        clear(queue, UI_MSG_KIND_HINT_TEXT);
     }
 }
 
