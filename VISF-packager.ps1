@@ -40,6 +40,8 @@ $dlls = [ordered]@{
     'cash_menu.dll' = "$path\mods\cash-menu\target\release\cash_menu.dll"
     # Lucia Shift (send Lucia to work a club shift); settings in lucia-shift.ini, buttons in intimacy-keys.ini.
     'lucia_shift.dll' = "$path\mods\lucia-shift\target\release\lucia_shift.dll"
+    # Home Invasions (break into the homes of VI Interiors; needs VI Interiors); settings in home-invasions.ini.
+    'home_invasions.dll' = "$path\mods\home-invasions\target\release\home_invasions.dll"
 }
 
 for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
@@ -91,6 +93,7 @@ function Build-Release {
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\sex-crowd\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\cash-menu\Cargo.toml")
     Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\lucia-shift\Cargo.toml")
+    Invoke-Cargo @('build', '--release', '--manifest-path', "$path\mods\home-invasions\Cargo.toml")
 }
 
 # Copies each DLL from $SourceDir (or from its cargo output when $SourceDir is empty) to the game,
@@ -135,6 +138,7 @@ Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\witness\Cargo.tom
 Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\sex-crowd\Cargo.toml")
 Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\cash-menu\Cargo.toml")
 Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\lucia-shift\Cargo.toml")
+Invoke-Cargo @('test', '--lib', '--manifest-path', "$path\mods\home-invasions\Cargo.toml")
 Invoke-Cargo @('clippy', '--manifest-path', "$path\payload\Cargo.toml")
 Build-Release
 
